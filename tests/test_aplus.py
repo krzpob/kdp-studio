@@ -695,9 +695,11 @@ def test_marker_themes_match_the_single_sided_spread(repo_config: AppConfig) -> 
         for t in age.aplus_features
         if t.fact == "single_sided" and "open" in t.scene
     ]
-    assert len(themes) >= 3
+    assert len(themes) == 4  # wczesnoszkolne, szkolne, nastolatki, dorosli
     for theme in themes:
         assert "right-hand page is the coloring page" in theme.scene
         assert "left-hand page is completely blank" in theme.scene
         assert any("right-hand page" in c for c in theme.checks)
+        assert "slipped under the right-hand page" in theme.scene  # podkładka (FR-23)
+        assert any("slipped under" in c for c in theme.checks)
         assert "uncapped" not in theme.scene  # kontrola odrzucała markery z zatyczkami
