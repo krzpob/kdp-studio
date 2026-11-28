@@ -22,7 +22,14 @@ QA_SIDE_PX = 768  # wysokość każdej części obrazu do kontroli
 GAP_PX = 24
 
 FeatureCriterion = Literal[
-    "text", "people", "page_mismatch", "binding", "theme_mismatch", "protected_character", "other"
+    "text",
+    "people",
+    "page_mismatch",
+    "format",
+    "binding",
+    "theme_mismatch",
+    "protected_character",
+    "other",
 ]
 
 
@@ -65,6 +72,8 @@ garbled pseudo-letters.
 - page_mismatch: the coloring page in the photo shows a different drawing than the book page on \
 the left (other subject, other composition, missing or added main elements). Colour added on \
 top of the same drawing is fine.
+- format: the pages of the book in the photo have other proportions than the real book: \
+{format}
 - binding: a spiral or ring binding, perforated tear-out edges, thick card pages or anything \
 else that a glued paperback with plain white paper does not have.
 - protected_character: a well-known character or a brand from films, games or toys.
@@ -81,9 +90,26 @@ is in the photo.
 DEFAULT_CHECK = "  - the photo clearly shows the benefit above."
 
 
-def qa_instructions(theme: AplusFeatureTheme, page_scene: str) -> str:
+def page_format(trim_in: tuple[float, float]) -> str:
+    """Proporcje stron książki po angielsku, do promptu grafiki i do kontroli."""
+    width, height = trim_in
+    size = f"{width:g} × {height:g} in"
+    if abs(width - height) < 0.01:
+        return (
+            f"every page is square ({size}), so the closed book is square and the open book "
+            "is twice as wide as it is tall"
+        )
+    shape = "portrait" if height > width else "landscape"
+    return (
+        f"every page is {shape}, {size} (width : height = {width / height:.2f}), so the open "
+        f"book is {2 * width / height:.2f} times as wide as it is tall"
+    )
+
+
+def qa_instructions(theme: AplusFeatureTheme, page_scene: str, trim_in: tuple[float, float]) -> str:
     checks = "\n".join(f"  - {c.strip()}" for c in theme.checks) or DEFAULT_CHECK
     return QA_INSTRUCTIONS.format(
+        format=page_format(trim_in),
         scene=theme.scene.strip().rstrip("."),
         benefit=theme.benefit.strip().rstrip("."),
         page_scene=page_scene,
@@ -115,9 +141,12 @@ def check_feature(
     photo: Image.Image,
     theme: AplusFeatureTheme,
     page_scene: str,
+    trim_in: tuple[float, float],
 ) -> tuple[FeatureQAResult, Usage]:
     verdict, usage = vision.assess(
-        side_by_side(page, photo), qa_instructions(theme, page_scene), _LLMFeatureVerdict
+        side_by_side(page, photo),
+        qa_instructions(theme, page_scene, trim_in),
+        _LLMFeatureVerdict,
     )
     issues = list(verdict.issues)
     if not verdict.passed and not issues:

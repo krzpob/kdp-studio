@@ -52,7 +52,7 @@ from kdp_studio.pipeline.aplus_preview import (
     PreviewModule,
     render_preview,
 )
-from kdp_studio.pipeline.aplus_qa import FeatureQAResult, check_feature
+from kdp_studio.pipeline.aplus_qa import FeatureQAResult, check_feature, page_format
 from kdp_studio.pipeline.aplus_text import (
     AplusWriter,
     alt_issues,
@@ -89,7 +89,8 @@ FEATURE_ASPECT = "1:1"
 FEATURE_PROMPT = (
     "A realistic, softly lit photo for the product page of a printed coloring book: {scene}. "
     "The coloring page in the photo is the reference image: keep its drawing, every line and "
-    "shape, unchanged. The page shows {page_scene}.{theme} Any blank sheet or back of a sheet "
+    "shape, unchanged. The page shows {page_scene}. The book's format: {format}.{theme} "
+    "Any blank sheet or back of a sheet "
     "stays plain white paper with nothing on it. Only hands may appear: no faces, "
     "no heads, no whole people. The book is a glued paperback with plain white paper: no "
     "spiral binding, no perforated edges, no thick card pages. No text, no letters, no "
@@ -470,6 +471,7 @@ class AplusRun:
         return FEATURE_PROMPT.format(
             scene=theme.scene.strip().rstrip("."),
             page_scene=self._page_scene(page),
+            format=page_format(self.manifest.layout.trim_in),
             theme=(
                 f" Props around the book may match its theme ({', '.join(anchors)})."
                 if anchors
@@ -535,7 +537,14 @@ class AplusRun:
             Image.open(self.book_dir / f"{page.name}.png") as book_page,
             Image.open(raw) as photo,
         ):
-            result, usage = check_feature(vision, book_page, photo, theme, self._page_scene(page))
+            result, usage = check_feature(
+                vision,
+                book_page,
+                photo,
+                theme,
+                self._page_scene(page),
+                self.manifest.layout.trim_in,
+            )
         if self.costs is not None:
             self.costs.add("qa", vision.model, usage)
         return result

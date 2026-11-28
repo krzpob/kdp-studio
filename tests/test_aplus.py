@@ -18,6 +18,7 @@ from kdp_studio.cli import ExitCode, main
 from kdp_studio.config import AplusSettings, AppConfig, ConfigError, load_config
 from kdp_studio.pipeline import aplus_images as ai
 from kdp_studio.pipeline.aplus_models import AplusCopy, ColumnCopy, FeaturesCopy, OverlayCopy
+from kdp_studio.pipeline.aplus_qa import page_format
 from kdp_studio.pipeline.aplus_text import alt_issues, apply_limits, banned_hits, clip, copy_issues
 from kdp_studio.pipeline.cmyk import NaiveConverter
 from kdp_studio.providers.base import ProviderError
@@ -541,6 +542,8 @@ def test_feature_images_from_age_themes(
         assert theme.scene in request.prompt
         assert "no faces" in request.prompt and "no spiral binding" in request.prompt
         assert "No text" in request.prompt
+        fmt = page_format(tuple(_manifest()["layout"]["trim_in"]))
+        assert f"The book's format: {fmt}." in request.prompt
     aplus = _manifest()["aplus"]
     assert [f["theme"] for f in aplus["feature_images"]] == [t.key for t in themes]
     for k in (1, 2, 3):
@@ -651,6 +654,7 @@ def test_feature_qa_retries_a_rejected_image(book: Path, monkeypatch: pytest.Mon
     assert len(fake.requests) == 2 and len(vision.calls) == 2
     assert "LEFT: the real black-and-white page" in vision.calls[0]
     assert "- the turned-over sheet shows a completely blank back" in vision.calls[0]
+    assert "- format: the pages of the book in the photo have other proportions" in vision.calls[0]
     entry = _manifest()["aplus"]["feature_images"][0]
     assert entry["attempts"] == 2 and entry["qa"] == {"pass": True, "issues": []}
     assert (book / "aplus/rejected/features_1_try1.png").is_file()
@@ -703,3 +707,11 @@ def test_marker_themes_match_the_single_sided_spread(repo_config: AppConfig) -> 
         assert "slipped under the right-hand page" in theme.scene  # podkładka (FR-23)
         assert any("slipped under" in c for c in theme.checks)
         assert "uncapped" not in theme.scene  # kontrola odrzucała markery z zatyczkami
+
+
+def test_page_format_names_the_book_proportions() -> None:
+    assert page_format((8.5, 8.5)).startswith("every page is square (8.5 × 8.5 in)")
+    assert "twice as wide as it is tall" in page_format((8.5, 8.5))
+    letter = page_format((8.5, 11.0))
+    assert letter.startswith("every page is portrait, 8.5 × 11 in (width : height = 0.77)")
+    assert "1.55 times as wide" in letter
