@@ -684,3 +684,20 @@ def test_feature_qa_checks_images_made_without_it(
     assert len(vision.calls) == 2  # zapisana grafika odrzucona, nowa przyjęta
     assert len(fake.requests) == 2
     assert _manifest()["aplus"]["feature_images"][0]["qa"]["pass"] is True
+
+
+def test_marker_themes_match_the_single_sided_spread(repo_config: AppConfig) -> None:
+    """Obrazek w druku jednostronnym leży na prawej stronie, pusta strona po lewej: tak samo
+    musi go pokazać grafika z motywu, który przejmuje fakt o druku jednostronnym."""
+    themes = [
+        t
+        for age in repo_config.ages.values()
+        for t in age.aplus_features
+        if t.fact == "single_sided" and "open" in t.scene
+    ]
+    assert len(themes) >= 3
+    for theme in themes:
+        assert "right-hand page is the coloring page" in theme.scene
+        assert "left-hand page is completely blank" in theme.scene
+        assert any("right-hand page" in c for c in theme.checks)
+        assert "uncapped" not in theme.scene  # kontrola odrzucała markery z zatyczkami
