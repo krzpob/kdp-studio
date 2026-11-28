@@ -99,13 +99,14 @@ wczesnoszkolne:
       benefit: "scenes with characters that invite the child to tell their own story"
     - key: markers
       label: Pisaki nie zniszczą następnego obrazka
-      scene: "the coloring page from the book coloured with bright felt-tip markers, the uncapped markers lying beside it; next to it a second loose sheet lies turned over, its back completely blank white paper"
-      benefit: "single-sided pages: markers can bleed through, but never onto the next picture"
+      scene: "the coloring book lying open and flat on a table: the right-hand page is the coloring page from the book, coloured with bright felt-tip markers, and the facing left-hand page is completely blank white paper; a few markers lie beside the book; a separate sheet of plain white paper is slipped under the right-hand page as a protective backing, its edge sticking out slightly beyond the page's outer right edge"
+      benefit: "single-sided pages: with a spare sheet slipped under the page, markers can bleed through, but never onto the next picture"
       requires: single_sided
       fact: single_sided
       checks:
-        - "the coloring page is coloured with felt-tip markers (solid, even ink, markers visible next to it), not with wax crayons or coloured pencils"
-        - "the turned-over sheet shows a completely blank white back: no drawing, no stars, no decorations, no bleed-through picture"
+        - "the picture is coloured with felt-tip markers or pens (flat, even ink, not wax crayon or pencil texture) and markers lie nearby; capped or uncapped markers are both fine"
+        - "the coloured picture is on the right-hand page and the facing left-hand page is completely blank white paper: no drawing, no stars, no decorations"
+        - "a separate plain white sheet is slipped under the right-hand page and sticks out slightly beyond its outer edge"
     - key: screen_free
       label: Spokojna chwila bez ekranu
       scene: "the open coloring book on a kitchen table with crayons and a mug of cocoa, decorated in the mood of the book's theme"
@@ -148,13 +149,14 @@ szkolne:
       benefit: "detailed scenes that keep a child busy for longer"
     - key: fineliners
       label: Pisaki i cienkopisy
-      scene: "the coloring page from the book coloured with fine-liners and felt-tip markers, the uncapped pens lying beside it; next to it a second loose sheet lies turned over, its back completely blank white paper"
-      benefit: "single-sided pages: markers and fine-liners never spoil the next picture"
+      scene: "the coloring book lying open and flat on a table: the right-hand page is the coloring page from the book, coloured with bright fine-liners and felt-tip markers, and the facing left-hand page is completely blank white paper; a few pens lie beside the book; a separate sheet of plain white paper is slipped under the right-hand page as a protective backing, its edge sticking out slightly beyond the page's outer right edge"
+      benefit: "single-sided pages: with a spare sheet slipped under the page, markers and fine-liners never spoil the next picture"
       requires: single_sided
       fact: single_sided
       checks:
-        - "the coloring page is coloured with felt-tip markers (solid, even ink, markers visible next to it), not with wax crayons or coloured pencils"
-        - "the turned-over sheet shows a completely blank white back: no drawing, no stars, no decorations, no bleed-through picture"
+        - "the picture is coloured with felt-tip markers or pens (flat, even ink, not wax crayon or pencil texture) and markers lie nearby; capped or uncapped markers are both fine"
+        - "the coloured picture is on the right-hand page and the facing left-hand page is completely blank white paper: no drawing, no stars, no decorations"
+        - "a separate plain white sheet is slipped under the right-hand page and sticks out slightly beyond its outer edge"
     - key: own_colors
       label: Własne kolory
       scene: "two copies of the coloring page from the book side by side on a desk, coloured in two different colour palettes"
@@ -202,13 +204,14 @@ nastolatki:
       benefit: "space for the teen's own style and colour choices"
     - key: markers
       label: Pisaki nie zniszczą następnej strony
-      scene: "the coloring page from the book coloured with felt-tip markers, the uncapped markers lying beside it; next to it a second loose sheet lies turned over, its back completely blank white paper"
-      benefit: "single-sided pages: markers never spoil the next picture"
+      scene: "the coloring book lying open and flat on a table: the right-hand page is the coloring page from the book, coloured with bright felt-tip markers, and the facing left-hand page is completely blank white paper; a few markers lie beside the book; a separate sheet of plain white paper is slipped under the right-hand page as a protective backing, its edge sticking out slightly beyond the page's outer right edge"
+      benefit: "single-sided pages: with a spare sheet slipped under the page, markers never spoil the next picture"
       requires: single_sided
       fact: single_sided
       checks:
-        - "the coloring page is coloured with felt-tip markers (solid, even ink, markers visible next to it), not with wax crayons or coloured pencils"
-        - "the turned-over sheet shows a completely blank white back: no drawing, no stars, no decorations, no bleed-through picture"
+        - "the picture is coloured with felt-tip markers or pens (flat, even ink, not wax crayon or pencil texture) and markers lie nearby; capped or uncapped markers are both fine"
+        - "the coloured picture is on the right-hand page and the facing left-hand page is completely blank white paper: no drawing, no stars, no decorations"
+        - "a separate plain white sheet is slipped under the right-hand page and sticks out slightly beyond its outer edge"
     - key: phone_down
       label: Odpoczynek od telefonu
       scene: "the open coloring book on a bed with coloured pencils, a smartphone lying face down next to it"
@@ -249,13 +252,14 @@ dorosli:
       benefit: "intricate areas for precise, mindful colouring"
     - key: markers
       label: Pisaki z podłożoną kartką
-      scene: "the coloring page from the book coloured with felt-tip markers, the uncapped markers lying beside it, a spare blank sheet of paper slipped under the page"
+      scene: "the coloring book lying open and flat on a table: the right-hand page is the coloring page from the book, coloured with felt-tip markers, and the facing left-hand page is completely blank white paper; a few markers lie beside the book; a separate sheet of plain white paper is slipped under the right-hand page as a protective backing, its edge sticking out slightly beyond the page's outer right edge"
       benefit: "single-sided pages: with a spare sheet underneath, markers never spoil the next design"
       requires: single_sided
       fact: single_sided
       checks:
-        - "the coloring page is coloured with felt-tip markers (solid, even ink, markers visible next to it), not with wax crayons or coloured pencils"
-        - "the spare sheet under the page is blank white paper: no drawing, no decorations"
+        - "the picture is coloured with felt-tip markers or pens (flat, even ink, not wax crayon or pencil texture) and markers lie nearby; capped or uncapped markers are both fine"
+        - "the coloured picture is on the right-hand page and the facing left-hand page is completely blank white paper: no drawing, no stars, no decorations"
+        - "a separate plain white sheet is slipped under the right-hand page and sticks out slightly beyond its outer edge"
     - key: framed
       label: Obrazek do oprawienia
       scene: "the coloring page from the book, fully coloured, in a simple wooden frame on a wall"
