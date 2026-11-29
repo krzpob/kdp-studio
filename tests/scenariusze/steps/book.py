@@ -1,0 +1,198 @@
+"""Kroki scenariuszy o książce (NFR-14). Wołają tylko `Driver`, nigdy CLI ani UI wprost.
+
+Fixture'y kroków: `before` to stan z kroku „Zakładając”, sprzed akcji z „Kiedy”, `result` to
+wynik ostatniej akcji, `redone_page` to strona generowana ponownie, `price` to sprawdzona cena.
+
+Nieudane przygotowanie albo akcja pośrednia to RuntimeError, nie assert: `@planowane` przepuszcza
+tylko AssertionError, więc nie ukryje takiego błędu.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+
+import pytest
+from pytest_bdd import given, parsers, then, when
+
+from kdp_studio.cli import ExitCode
+from tests.conftest import FAKE_IMAGE_COST
+from tests.scenariusze.driver import BookState, Driver, Price, Result
+
+# Słowa, którymi UI pokazuje kody wyjścia z §9.3 (docs/ui.md, „Wynik”).
+OUTCOMES = {
+    "gotowe": ExitCode.OK,
+    "błąd danych": ExitCode.VALIDATION_ERROR,
+    "częściowo": ExitCode.PARTIAL,
+    "przekroczony limit kosztu": ExitCode.BUDGET_EXCEEDED,
+    "błąd dostawcy": ExitCode.PROVIDER_ERROR,
+}
+
+
+@dataclass(frozen=True)
+class Before:
+    """Książka i liczba wywołań API sprzed akcji z „Kiedy”."""
+
+    book: BookState
+    api_calls: int
+
+
+def _book(driver: Driver) -> BookState:
+    state = driver.book_state()
+    assert state is not None, "książka nie powstała"
+    return state
+
+
+def _require_ok(result: Result) -> None:
+    if result.code != ExitCode.OK:
+        raise RuntimeError(f"akcja nie powiodła się (kod {result.code}):\n{result.output}")
+
+
+# --- Zakładając ----------------------------------------------------------------------------
+
+
+@given(parsers.parse("mam gotową książkę z {pages:d} grafikami"), target_fixture="before")
+def finished_book(driver: Driver, pages: int) -> Before:
+    _require_ok(driver.new_book("Dinozaury", pages))
+    return Before(_book(driver), driver.api_calls())
+
+
+# --- Kiedy ---------------------------------------------------------------------------------
+
+
+@when(
+    parsers.re(r"tworzę książkę „(?P<theme>[^”]+)” z (?P<pages>\d+) grafikami"),
+    converters={"pages": int},
+    target_fixture="result",
+)
+def new_book(driver: Driver, theme: str, pages: int) -> Result:
+    return driver.new_book(theme, pages)
+
+
+@when(
+    parsers.re(
+        r"tworzę książkę „(?P<theme>[^”]+)” z (?P<pages>\d+) grafikami"
+        r" i limitem (?P<limit>[\d.]+) USD"
+    ),
+    converters={"pages": int},
+    target_fixture="result",
+)
+def new_book_with_limit(driver: Driver, theme: str, pages: int, limit: str) -> Result:
+    return driver.new_book(theme, pages, max_cost=limit)
+
+
+@when(
+    parsers.re(r"tworzę książkę „(?P<theme>[^”]+)” z (?P<pages>\d+) grafikami w trybie ścisłym"),
+    converters={"pages": int},
+    target_fixture="result",
+)
+def new_book_strict(driver: Driver, theme: str, pages: int) -> Result:
+    return driver.new_book(theme, pages, strict=True)
+
+
+@when(parsers.parse("generuję ponownie stronę {page:d}"), target_fixture="redone_page")
+def redo_page(driver: Driver, page: int) -> int:
+    _require_ok(driver.redo_pages([page]))
+    return page
+
+
+@when("składam książkę", target_fixture="result")
+def finish_book(driver: Driver) -> Result:
+    return driver.finish_book()
+
+
+@when(parsers.parse("sprawdzam cenę książki na rynku {market}"), target_fixture="price")
+def check_price(driver: Driver, market: str) -> Price:
+    return driver.book_price(market)
+
+
+# --- Wtedy ---------------------------------------------------------------------------------
+
+
+@then(parsers.parse("wynik to „{outcome}”"))
+def outcome_is(result: Result, outcome: str) -> None:
+    assert result.code == OUTCOMES[outcome], result.output
+
+
+@then(parsers.parse("komunikat wymienia „{text}”"))
+def message_mentions(result: Result, text: str) -> None:
+    assert text in result.output
+
+
+@then(parsers.re(r"wszystkie (?P<count>\d+) stron(y)? są gotowe"), converters={"count": int})
+def all_pages_ready(driver: Driver, count: int) -> None:
+    book = _book(driver)
+    assert book.status == "completed"
+    assert [page.status for page in book.pages.values()] == ["ok"] * count
+    assert all(page.final for page in book.pages.values())
+
+
+@then(parsers.re(r"plik wnętrza ma (?P<count>\d+) stron(y)?"), converters={"count": int})
+def interior_has_pages(driver: Driver, count: int) -> None:
+    assert _book(driver).interior_pages == count
+
+
+@then("nie ma pliku wnętrza")
+def no_interior(driver: Driver) -> None:
+    assert _book(driver).interior_pages is None
+
+
+@then(parsers.parse("strona {page:d} ma nową grafikę"))
+def page_is_new(driver: Driver, before: Before, page: int) -> None:
+    old, new = before.book.pages[page], _book(driver).pages[page]
+    assert new.raw is not None and new.raw != old.raw
+    assert new.final is not None and new.final != old.final
+
+
+@then("pozostałe strony są bez zmian")
+def other_pages_unchanged(driver: Driver, before: Before, redone_page: int) -> None:
+    def others(book: BookState) -> dict[int, object]:
+        return {number: page for number, page in book.pages.items() if number != redone_page}
+
+    assert others(_book(driver)) == others(before.book)
+
+
+@then("koszt książki wzrósł o koszt jednej grafiki")
+def cost_grew_by_one_image(driver: Driver, before: Before) -> None:
+    growth = _book(driver).cost_usd - before.book.cost_usd
+    assert growth == pytest.approx(FAKE_IMAGE_COST)
+
+
+@then("książka ma zapisane zatrzymanie na limicie kosztu")
+def stopped_at_budget(driver: Driver) -> None:
+    book = _book(driver)
+    assert book.status == "budget_exceeded"
+    assert book.error is not None and "przekroczony limit kosztu" in book.error
+
+
+@then("część stron ma grafikę, a reszta na nią czeka")
+def some_pages_pending(driver: Driver) -> None:
+    pages = _book(driver).pages.values()
+    assert {page.status for page in pages} == {"raw_ok", "pending"}
+    assert all((page.raw is not None) == (page.status == "raw_ok") for page in pages)
+
+
+@then("nie było żadnych wywołań API")
+def no_api_calls(driver: Driver) -> None:
+    assert driver.api_calls() == 0
+
+
+@then("książka nie powstała")
+def no_book(driver: Driver) -> None:
+    assert driver.book_state() is None
+
+
+@then(parsers.parse("koszt druku to {amount} {currency:w}"))
+def printing_cost_is(price: Price, amount: str, currency: str) -> None:
+    assert (price.printing_cost, price.currency) == (Decimal(amount), currency)
+
+
+@then(parsers.parse("cena minimalna to {amount} {currency:w}"))
+def min_price_is(price: Price, amount: str, currency: str) -> None:
+    assert (price.min_price, price.currency) == (Decimal(amount), currency)
+
+
+@then("sprawdzenie nic nie kosztowało")
+def check_was_free(driver: Driver, before: Before) -> None:
+    assert driver.api_calls() == before.api_calls
+    assert _book(driver).cost_usd == before.book.cost_usd

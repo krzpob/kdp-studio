@@ -9,9 +9,18 @@ from typing import Any
 import pytest
 import yaml
 
-from kdp_studio.config import DEFAULT_CONFIG_DIR, AppConfig, load_config
+from kdp_studio import cli
+from kdp_studio.config import CMYK_PROFILE_ENV, DEFAULT_CONFIG_DIR, AppConfig, load_config
+from kdp_studio.providers.base import TextProvider
+from kdp_studio.providers.fake import FakeImageProvider, FakeTextProvider, FakeVisionProvider
+
+# NFR-14: tagi scenariuszy i kroki są wtyczkami, bo pytest-bdd rejestruje kroki jako fixture'y
+# modułu (`import *` by je pominął), a pytest czyta `pytest_plugins` tylko z głównego conftest.
+pytest_plugins = ["pytester", "tests.scenariusze.tags", "tests.scenariusze.steps.book"]
 
 ConfigDirFactory = Callable[..., Path]
+
+TEST_DPI = 30
 
 
 @pytest.fixture(scope="session")
@@ -130,6 +139,41 @@ def review_response(user: str, **verdicts: dict[str, Any]) -> dict[str, Any]:
 
 def approve_all(system: str, user: str) -> dict[str, Any]:
     return review_response(user)
+
+
+def install_fake_cli(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    config_dir: ConfigDirFactory,
+    settings: dict[str, Any],
+) -> FakeTextProvider:
+    """CLI bez sieci i bez zapisu w repo: fałszywi dostawcy, kopia config/ i katalog tmp_path.
+
+    Formaty mają te same wymiary w calach, ale 30 DPI zamiast 300, żeby obróbka
+    setek stron w testach CLI trwała ułamek sekundy. Pełną rozdzielczość sprawdza
+    tests/test_postprocess.py. Wspólne dla testów CLI i sterownika CLI scenariuszy (NFR-14).
+    """
+    formats = yaml.safe_load((DEFAULT_CONFIG_DIR / "formats.yaml").read_text(encoding="utf-8"))
+    for fmt in formats.values():
+        fmt["dpi"] = TEST_DPI
+        fmt["page_px"] = [round(side * TEST_DPI) for side in fmt["trim_in"]]
+    directory = config_dir(formats=formats, settings=settings)
+    monkeypatch.setenv("KDP_STUDIO_CONFIG_DIR", str(directory))
+    monkeypatch.delenv(CMYK_PROFILE_ENV, raising=False)  # własny profil z .env użytkownika
+    provider = FakeTextProvider([llm_ideas_response(300)], routes={"_Review": approve_all})
+
+    def create(name: str, model: str) -> TextProvider:
+        return provider
+
+    monkeypatch.setattr(cli, "create_text_provider", create)
+    monkeypatch.setattr(cli, "create_image_provider", lambda name, model: FakeImageProvider())
+
+    def no_vision(name: str, model: str) -> FakeVisionProvider:
+        raise AssertionError("bez --qa model z wizją nie powinien powstać")
+
+    monkeypatch.setattr(cli, "create_vision_provider", no_vision)
+    monkeypatch.chdir(tmp_path)
+    return provider
 
 
 # --- FR-15 etap 3: model z wizją przy okładce ---------------------------------------------

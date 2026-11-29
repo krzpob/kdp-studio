@@ -9,13 +9,14 @@ import yaml
 
 from kdp_studio import cli
 from kdp_studio.cli import ExitCode, main
-from kdp_studio.config import CMYK_PROFILE_ENV, DEFAULT_CONFIG_DIR
-from kdp_studio.providers.base import ImageRequest, ProviderError, TextProvider
+from kdp_studio.config import DEFAULT_CONFIG_DIR
+from kdp_studio.providers.base import ImageRequest, ProviderError
 from kdp_studio.providers.fake import FakeImageProvider, FakeTextProvider, FakeVisionProvider
 from tests.conftest import (
+    TEST_DPI,
     ConfigDirFactory,
-    approve_all,
     fake_settings,
+    install_fake_cli,
     llm_ideas_response,
     review_response,
 )
@@ -24,40 +25,12 @@ BASE = ["generate", "--theme", "Dinozaury", "--age", "przedszkole", "--style", "
 BOOK_DIR = Path("output/dinozaury_przedszkole_kawaii_letter")
 
 
-TEST_DPI = 30
-
-
 @pytest.fixture(autouse=True)
 def fake_text_provider(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config_dir: ConfigDirFactory
 ) -> FakeTextProvider:
-    """Bez sieci i bez zapisu w repo: fałszywi dostawcy i katalog roboczy w tmp_path.
-
-    Formaty mają te same wymiary w calach, ale 30 DPI zamiast 300, żeby obróbka
-    setek stron w testach CLI trwała ułamek sekundy. Pełną rozdzielczość sprawdza
-    tests/test_postprocess.py.
-    """
-    formats = yaml.safe_load((DEFAULT_CONFIG_DIR / "formats.yaml").read_text(encoding="utf-8"))
-    for fmt in formats.values():
-        fmt["dpi"] = TEST_DPI
-        fmt["page_px"] = [round(side * TEST_DPI) for side in fmt["trim_in"]]
-    directory = config_dir(formats=formats, settings=fake_settings())
-    monkeypatch.setenv("KDP_STUDIO_CONFIG_DIR", str(directory))
-    monkeypatch.delenv(CMYK_PROFILE_ENV, raising=False)  # własny profil z .env użytkownika
-    provider = FakeTextProvider([llm_ideas_response(300)], routes={"_Review": approve_all})
-
-    def create(name: str, model: str) -> TextProvider:
-        return provider
-
-    monkeypatch.setattr(cli, "create_text_provider", create)
-    monkeypatch.setattr(cli, "create_image_provider", lambda name, model: FakeImageProvider())
-
-    def no_vision(name: str, model: str) -> FakeVisionProvider:
-        raise AssertionError("bez --qa model z wizją nie powinien powstać")
-
-    monkeypatch.setattr(cli, "create_vision_provider", no_vision)
-    monkeypatch.chdir(tmp_path)
-    return provider
+    """Bez sieci i bez zapisu w repo: fałszywi dostawcy i katalog roboczy w tmp_path."""
+    return install_fake_cli(monkeypatch, tmp_path, config_dir, fake_settings())
 
 
 def test_valid_input_exits_ok(capsys: pytest.CaptureFixture[str]) -> None:

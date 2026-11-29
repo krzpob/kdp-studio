@@ -26,6 +26,7 @@ uv run kdp-studio price output/<book> [--market US,UK] [--price 9.99]   # FR-16,
 uv run kdp-studio price --format square --pages 50 [--market US]       # before generating
 uv run pytest                              # all tests
 uv run pytest tests/test_validation.py::test_pages_out_of_range   # single test
+uv run pytest tests/scenariusze            # NFR-14 Gherkin scenarios (CLI driver); -m ui will need a browser (#100)
 uv run pytest --cov=kdp_studio --cov-report=term-missing
 uv run ruff check . && uv run ruff format .
 uv run mypy                                # strict, covers src/ and tests/ (configured in pyproject)
@@ -86,6 +87,8 @@ Invariants the design depends on:
 - **Exit codes** (§9.3): 0 success, 1 validation or config error, 2 partial (missing `ok` pages), 3 budget exceeded, 4 provider error after retries.
 
 ## Testing approach (NFR-03)
+
+NFR-14 scenarios (stage 1 built, Selenium driver is #100): Polish Gherkin files in `docs/scenariusze/*.feature` (part of the spec; a behaviour change starts there) run by `pytest-bdd` ≥ 9 (`gherkin-official` reads `# language: pl`). `tests/scenariusze/test_scenariusze.py` picks up every file. Steps in `tests/scenariusze/steps/` describe intent and call only the `Driver` protocol (`driver.py`: `new_book`, `redo_pages`, `finish_book`, `book_price`, `book_state`, `api_calls`; one book per scenario), never the CLI; step modules must be listed in `pytest_plugins` in `tests/conftest.py`. `cli_driver.py` runs `cli.main([...])` with `install_fake_cli()` (`tests/conftest.py`, shared with `tests/test_cli.py`), repo front-matter defaults (so 24 images = 52 pages) and `NumberedImageProvider`, whose images still differ after despeckle; `redo_pages()` sets `action: regenerate` until `images --redo` (#89). `tags.py` (a plugin): `@cli`/`@ui` become values of the `driver_name` parameter that carry the `cli`/`ui` mark, not marks on the whole test, because the default `-m 'not ui'` (pyproject `addopts`) would otherwise drop the CLI run of a `@cli @ui` scenario; its `pytest_bdd_apply_tag` is `tryfirst` so it beats pytest-bdd's default whatever the plugin order. Requirement tags must exist in §0 and are plain marks (`-m "FR-17 and not ui"`, a custom `-m` replaces the default); unknown tags are errors. `@planowane` (requirement not built yet, e.g. FR-21) is a strict `xfail` on `AssertionError` only, so setup failures in steps and drivers raise `RuntimeError`; remove the tag when the requirement lands. `test_tagi.py` tests the plugin with `pytester`.
 
 Unit tests run offline against fake providers (`providers/fake.py`, where `FakeImageProvider` returns prepared PNGs). Post-processing is tested against golden image files. The target is ≥ 80% pipeline coverage.
 
