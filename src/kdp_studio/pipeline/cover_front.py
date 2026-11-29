@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from kdp_studio.characters import without_names
 from kdp_studio.config import AppConfig, CoverSettings
 from kdp_studio.models import BookSpec
 from kdp_studio.pipeline.cover import CoverError
@@ -50,8 +51,9 @@ def color_prompt(spec: BookSpec, config: AppConfig, scene: str | None = None) ->
     lines = [" ".join(config.settings.cover.color_prompt.split())]
     lines.append(f"Style of the book: {book_style(spec, config)}.")
     if scene:
+        shown = without_names(scene, spec.characters)  # FR-27
         lines.append(
-            f"The picture shows: {scene.strip().rstrip('.')}. Choose colors that fit this "
+            f"The picture shows: {shown.strip().rstrip('.')}. Choose colors that fit this "
             "description (place, season, weather, time of day), not a different setting."
         )
     return "\n".join(lines)

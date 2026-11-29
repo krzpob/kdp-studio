@@ -39,7 +39,8 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
 | FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. |
 | FR-25 | ⬜ | — | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki CLI z przeglądarki z planem kosztu przed płatną akcją. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
-| FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52), imiona bohaterów na `--character` (#73). |
+| FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52). |
+| FR-27 | ✅ | — | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Kontrola chronionych nazw w opisach czeka na FR-21 (#52). |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -188,7 +189,8 @@ Weryfikacja z FR-03a ocenia każdy pomysł osobno, a powtarzalność to cecha ca
 - **Rozkład liczy program, nie model.** Model wiarygodnie opisuje jedną scenę, ale słabo liczy w kilkudziesięciu naraz. Liczone są tylko strony książki (pierwsze `pages` pomysłów), bez zapasu.
 - **Limity** (kod porównuje rozkład z konfiguracją, profile to dane):
   - co najmniej `multi_subject_share` stron z 2+ postaciami, z profilu wieku (`ages.yaml`): `przedszkole` 0 (jeden duży obiekt), `wczesnoszkolne` 0,25, `szkolne` 0,3, `nastolatki` 0,2, `dorosli` 0 (wzory). Ten sam udział trafia do promptu generowania jako cel;
-  - najwyżej `max_action_share` (0,3) stron z tą samą czynnością, `max_setting_share` (0,3) z tym samym miejscem i `max_element_share` (0,35) z tym samym przedmiotem (`settings.yaml`, `diversity`). Przedmiot to rdzeń nazwy z `elements` (ostatnie słowo w liczbie pojedynczej, „decorated trees” → `tree`), bez głównej postaci, która z założenia jest na każdej stronie.
+  - najwyżej `max_action_share` (0,3) stron z tą samą czynnością, `max_setting_share` (0,3) z tym samym miejscem i `max_element_share` (0,35) z tym samym przedmiotem (`settings.yaml`, `diversity`). Przedmiot to rdzeń nazwy z `elements` (ostatnie słowo w liczbie pojedynczej, „decorated trees” → `tree`), bez głównej postaci, która z założenia jest na każdej stronie;
+  - w książce z bohaterami (FR-27) co najmniej `character_share` (0,7) stron z bohaterem. Słowa z opisu ich wyglądu nie mają limitu przedmiotów.
 - **Motywy tematu.** Generator zwraca `theme_anchors`: miejsca, przedmioty lub czynności, które nazywa sam temat (dla „Kotki w kuchni” `kitchen`). Nie podlegają limitom. Dla większości tematów lista jest pusta („Świąteczne kotki” nie nazywają miejsca ani przedmiotu).
 - **Wyrównanie** (tylko przy włączonej weryfikacji FR-03a, po jej rundach):
   1. Zamiana stron z zapasem, dopóki każda zamiana zmniejsza przekroczenia limitów. Bez wywołań API.
@@ -243,7 +245,7 @@ Przykłady przy `safe_margin_in: 0.5` i `front_matter_pages: 2`:
 ### ✅ FR-07: Kontrola jakości (QA), opcjonalna
 - Włączana flagą `--qa` (domyślnie wyłączona w MVP).
 - Model z wizją ocenia każdą grafikę po FR-06 i zwraca JSON: `{pass: bool, issues: [...]}`.
-- Kryteria odrzucenia: kilka paneli, siatka lub kolaż; cieniowanie lub szarości; tekst lub litery; otwarte kontury uniemożliwiające kolorowanie; poziom szczegółowości niezgodny z profilem wieku; elementy niezgodne z opisem sceny; **temat książki niewidoczny w samym rysunku** (`theme_unclear`, zmiana z 17.11.2026); po FR-21 także **podobieństwo do znanej postaci, maskotki, zabawki lub logo** (`protected_character`).
+- Kryteria odrzucenia: kilka paneli, siatka lub kolaż; cieniowanie lub szarości; tekst lub litery; otwarte kontury uniemożliwiające kolorowanie; poziom szczegółowości niezgodny z profilem wieku; elementy niezgodne z opisem sceny; **temat książki niewidoczny w samym rysunku** (`theme_unclear`, zmiana z 17.11.2026); w książce z bohaterami także **wygląd bohatera niezgodny z opisem** (`character_mismatch`, FR-27); po FR-21 także **podobieństwo do znanej postaci, maskotki, zabawki lub logo** (`protected_character`).
 - `theme_unclear`: z czarno-białego rysunku, bez kolorów, dziecko ma się domyślić tematu kolorowanki. Na okładce zimowej książki z kucykami strona „snowy shore, winter waves, ice” bez kolorów wyglądała jak letnia plaża, i tak ją pokolorował model. Model z wizją dostaje temat po angielsku: tytuł z metadanych i słowa kluczowe tematu (`theme_anchors`, FR-03b). Wystarczy jedna wyraźnie narysowana wskazówka (płatki śniegu, sople, śnieg na ziemi, szaliki w zimowej książce); kryterium nie dotyczy strony FR-14, gdzie temat sprawdza `scene_mismatch`.
 - Odrzucona strona jest generowana ponownie **z tego samego pomysłu**, bez rozróżniania powodu (wada rysunku albo niewidoczny temat): model obrazu za każdym razem rysuje inaczej. Maks. `qa_max_retries` (domyślnie 2) ponowień na pomysł. Gdy żadna próba nie przejdzie, pozycja bierze **zapasowy pomysł** i znów ma `qa_max_retries` ponowień; łącznie najwyżej `qa_max_ideas` (domyślnie 2) pomysłów na pozycję, potem strona dostaje status `failed` w manifeście. Najgorszy przypadek to `qa_max_ideas × (1 + qa_max_retries)` grafik na stronę (domyślnie 6, ok. 0,27 USD przy `medium`). Do 17.11 każde odrzucenie od razu brało zapasowy pomysł.
 - Program kończy się sukcesem, jeśli jest co najmniej `--pages` stron ze statusem `ok`. W przeciwnym razie zwraca kod wyjścia 2 (sekcja 9.3).
@@ -1038,7 +1040,8 @@ Plik nie jest konfiguracją programu (`config/`, `KDP_STUDIO_CONFIG_DIR`, §7). 
 - `belongs_to.enabled` odpowiada `generate --belongs-to-page`, a `cover.enabled` odpowiada `generate --cover`. Skrót `cover: true` znaczy `cover: {enabled: true}`.
 - Pozostałe klucze sekcji `cover` to flagi polecenia `cover` (`page`, `thumbnails`, `template`, `color`, `select_pages`, `back_text`, `spine_band`, `qa`, `image_quality`, `max_cost`). `generate --cover` działa bez wskazanej strony (FR-15), więc `page` i `thumbnails` czyta tylko polecenie `cover`.
 - `scenes` (FR-26) to lista scen w miejscu albo ścieżka do pliku scen.
-- Gdy pomysły z sekcji 14a staną się wymaganiami, dochodzą klucze `humanize` i `characters`. W pliku bohater ma osobne pola na wygląd (do promptu obrazu) oraz imię i charakter (tylko do generatora pomysłów), czego jeden napis we fladze `--character` nie oddaje.
+- `characters` (FR-27) to lista bohaterów. Każdy ma pola `look`, `name` i `personality` albo samo `file` ze ścieżką do pliku bohatera.
+- Gdy `--humanize` z sekcji 14a stanie się wymaganiem, dojdzie klucz `humanize`.
 
 ```yaml
 # ksiazki/kotki.yaml
@@ -1061,13 +1064,13 @@ cover:
   back_text: true
   qa: true
   max_cost: 1.00
-# po przyjęciu pomysłów z sekcji 14a:
+characters:                 # FR-27
+  - name: Feliks
+    look: small ginger kitten with a striped scarf and a bell on the collar
+    personality: ciekawski, trochę niezdarny
+  - file: bohaterowie/mruczka.yaml
+# po przyjęciu pomysłu z sekcji 14a:
 # humanize: true
-# characters:
-#   - name: Feliks
-#     look: small ginger kitten with a striped scarf and a bell on the collar
-#     personality: ciekawski, trochę niezdarny
-#   - file: bohaterowie/mruczka.yaml
 ```
 
 **Pierwszeństwo**
@@ -1083,7 +1086,7 @@ cover:
 
 **Polecenia**
 - `ideas` i `generate`: plik opisuje nową książkę. `ideas` bierze klucze potrzebne w kroku 1 i nie zgłasza pozostałych, bo ten sam plik służy kolejnym krokom.
-- `images`, `belongs-to` i `cover` przyjmują ten sam plik razem z katalogiem książki i biorą z niego ustawienia swojego kroku. Klucze opisujące książkę (`theme`, `age`, `style`, `format`, `pages`, `market`, `scenes`, a w przyszłości `humanize`, `characters`) muszą wtedy zgadzać się z `input` w manifeście. Różnica kończy się kodem 1 z listą różnic, bo plik opisuje inną książkę, a zmiana tych wartości wymaga nowej książki albo `ideas --redo`.
+- `images`, `belongs-to` i `cover` przyjmują ten sam plik razem z katalogiem książki i biorą z niego ustawienia swojego kroku. Klucze opisujące książkę (`theme`, `age`, `style`, `format`, `pages`, `market`, `scenes`, `characters`, a w przyszłości `humanize`) muszą wtedy zgadzać się z `input` w manifeście. Różnica kończy się kodem 1 z listą różnic, bo plik opisuje inną książkę, a zmiana tych wartości wymaga nowej książki albo `ideas --redo`.
 - `finalize` i `price` nie przyjmują pliku.
 
 **Manifest**
@@ -1100,7 +1103,7 @@ cover:
 - **Sekcje:** `front_matter` (`enabled` = `generate --front-matter`; `qa`, `image_quality`, `max_cost` polecenia `front-matter`), `belongs_to` (`enabled` = `generate --belongs-to-page`; `qa`, `image_quality`, `max_cost` polecenia `belongs-to`) i `cover` (jak w specyfikacji, `cover: true` to skrót). Strony wstępne FR-23 powstały po tej specyfikacji, stąd sekcja `front_matter`. W `generate --cover` sekcja `cover` daje też `color`, `select_pages`, `qa`, `back_text`, `spine_band` i `image_quality` kroku okładki; `page`, `thumbnails`, `template` i `max_cost` czyta tylko polecenie `cover`. Sekcje nie dziedziczą wartości z najwyższego poziomu pliku.
 - **Scalanie:** `resolve_input()` układa warstwy `settings.yaml` (z wartościami domyślnymi z kodu: `letter`, 30 stron, `output`), plik i flagi, i zwraca skuteczne `BookInput` z mapą źródeł. Flagi nie są walidowane przy scalaniu, bo sprawdzają je polecenia z dotychczasowymi komunikatami; plik jest walidowany przy wczytaniu. Błędy FR-01/FR-02 z wartością z pliku mają prefiks pliku (`kotki.yaml: pages: …`), z flagi zostają przy nazwie flagi. Profil w kolejności pierwszeństwa nie ma jeszcze żadnego klucza (dojdzie z `humanize`).
 - **Opcje typer:** `--format`, `--pages`, `--strict` (teraz `--strict/--no-strict`) i `--output-dir` mają domyślnie `None`; wartości domyślne są w kroku scalania.
-- **Polecenia:** `--config-file` w `ideas`, `generate`, `images`, `belongs-to`, `front-matter` i `cover`; `ideas --redo` go nie przyjmuje. `front-matter` zachowuje swoje pierwszeństwo z FR-23: flaga albo plik, potem wartość z manifestu, potem `settings.yaml`. Niezgodność kluczy `theme`, `age`, `style`, `format`, `pages` i `market` z manifestem to kod 1 z listą różnic; `front_matter_pages` nie jest kluczem pliku (wynika z `instructions`).
+- **Polecenia:** `--config-file` w `ideas`, `generate`, `images`, `belongs-to`, `front-matter` i `cover`; `ideas --redo` go nie przyjmuje. `front-matter` zachowuje swoje pierwszeństwo z FR-23: flaga albo plik, potem wartość z manifestu, potem `settings.yaml`. Niezgodność kluczy `theme`, `age`, `style`, `format`, `pages` i `market` (od FR-26 także `scenes`, od FR-27 `characters`) z manifestem to kod 1 z listą różnic; `front_matter_pages` nie jest kluczem pliku (wynika z `instructions`).
 - **Manifest:** `input` zapisuje skuteczne wartości wszystkich kluczy; `output_dir` i `cover.template` jako ścieżki bezwzględne, żeby `manifest.json` użyty jako plik parametrów wskazywał te same miejsca. Plik z sekcją `input` jest czytany bez `front_matter_pages`, `config_file` i `overrides`. `overrides` to klucze podane flagami, gdy był plik.
 
 ### ⬜ FR-21: Chronione postacie, marki i produkty
@@ -1142,7 +1145,7 @@ Dziś zakaz z FR-03 jest tylko zdaniem w prompcie. Reguła tematu (FR-03) każe 
 
 **Kontrola tekstów w kodzie**
 - Lista nazw do sprawdzenia dla książki to `config/protected_names.yaml` plus `protected_terms` od modelu. Nazwy od modelu sprawdzane są tylko jako całe słowa.
-- Kod sprawdza tytuł, podtytuł, opis, słowa kluczowe, `theme_anchors`, tytuły stron, `scene` i `elements` każdego pomysłu, prompty obrazu, teksty strony z FR-14 i okładki z FR-15 (tytuł, podtytuł, tekst na tyle) oraz opisy bohaterów z sekcji 14a, gdy powstaną.
+- Kod sprawdza tytuł, podtytuł, opis, słowa kluczowe, `theme_anchors`, tytuły stron, `scene` i `elements` każdego pomysłu, prompty obrazu, teksty strony z FR-14 i okładki z FR-15 (tytuł, podtytuł, tekst na tyle) oraz opisy bohaterów z FR-27 (wygląd, imię i charakter). Nazwa w opisie bohatera to kod 1 z jego numerem, przed pierwszym wywołaniem API.
 - Dopasowanie bez wielkości liter i polskich znaków (to samo składanie co `slugify`), tylko całe słowa, plus odmiany z pola `forms`. Fragment słowa się nie liczy: „Lego” nie łapie „legowiska”. Samo imię „Kubuś” też nie, bo to zwykłe imię; złapie je dopiero forma z listy („Kubuś Puchatek”, „Kubusia Puchatka”).
 - Nazwa w metadanych: jedno ponowienie wywołania z informacją, które pole zawiera którą nazwę. Gdy to nie pomoże, `ProviderError` (kod 4), jak przy błędnych metadanych w FR-03.
 - Nazwa w pomyśle: kod daje mu werdykt `reject` z powodem `chroniona nazwa: Grinch`, bez wywołania LLM, i pomysł jest zastępowany jak w FR-03a. Bez weryfikacji pomysłów (`--no-review-ideas`) taki pomysł trafia na koniec rezerwy i nie dostaje strony.
@@ -1540,7 +1543,7 @@ Specyfikacja w osobnym pliku: [`docs/ui.md`](ui.md) (etap 4 roadmapy, zgłoszeni
 Zgłoszenie: #74. Wymaganie powstało z pomysłu w sekcji 14a. Użytkownik sam opisuje sceny, a model ich nie wymyśla. Zastosowanie: zbiór własnych opowiadań z kolorowankami do wybranych scen.
 
 **Plik scen**
-- YAML (albo JSON) w UTF-8: lista scen, każda z polami `title`, `scene` i opcjonalnie `elements`, w dowolnym języku. Pole `characters` (imiona bohaterów) dojdzie z `--character` (#73); dziś to nieznany klucz.
+- YAML (albo JSON) w UTF-8: lista scen, każda z polami `title`, `scene` i opcjonalnie `elements`, w dowolnym języku. Opcjonalne `characters` to imiona bohaterów książki w tej scenie (FR-27).
 - Pusta lista, pusta scena, brak pola, nieznany klucz albo zły typ to kod 1 przed wywołaniem API. Komunikat podaje numer sceny (`sceny.yaml: scena 3: scene: nie może być puste`), a jeden raport obejmuje wszystkie sceny.
 - `--scenes <plik>` w `ideas` i `generate`. W pliku książki (FR-20) `scenes` to lista w miejscu albo ścieżka liczona od katalogu tego pliku. Flaga zastępuje całą listę z pliku. `theme` jest nadal wymagany: opisuje książkę w metadanych i nazywa jej katalog.
 
@@ -1580,6 +1583,62 @@ Zgłoszenie: #74. Wymaganie powstało z pomysłu w sekcji 14a. Użytkownik sam o
 **Poza zakresem:** kontrola chronionych nazw w scenach powstanie z FR-21 (#52). Do tego czasu nazwy w scenach użytkownika może tylko wskazać weryfikacja, jako ostrzeżenie.
 
 **Implementacja:** `UserScene`, `BookSpec.scenes`, `PageIdea.source` i `FlaggedIdea` w `models.py`; `load_scenes()` i `parse_scenes()` w `book_input.py`; `build_scenes_prompts()` i schemat `_LLMUserScenes` w `pipeline/ideas.py`; ostrzeżenie o zamianie sceny w `cli._replaced_scenes()`. Prompty książek bez `--scenes` się nie zmieniły. Testy: `tests/test_scenes.py` i scenariusz `wlasne-sceny.feature`.
+
+### ✅ FR-27: Bohaterowie `--character` (poza MVP)
+
+Zgłoszenie: #73. Wymaganie powstało z pomysłu w sekcji 14a. Użytkownik opisuje bohaterów, którzy są na większości stron książki. Zastosowania: konkretny bohater dla nastolatków, maskotka serii, postacie z własnych opowiadań (razem z `--scenes`, FR-26).
+
+**Dwie warstwy opisu**
+- **Wygląd** (`look`, wymagany, po angielsku): sylwetka, ubranie, znaki szczególne. Jest w każdym prompcie strony, więc jest taki sam w całej książce.
+- **Imię** (`name`) i **charakter** (`personality`), opcjonalne, w dowolnym języku. Dostaje je tylko model tekstowy (FR-03, FR-03a, FR-03b), bo model obrazu mógłby napisać imię na stronie. Imię może być w tytule strony oraz w tytule, podtytule i opisie książki.
+
+**Podawanie bohaterów**
+- `--character` w `ideas` i `generate`, powtarzalna: jedno wystąpienie to jeden bohater. Tekst flagi to sam wygląd. `--character @plik` wczytuje plik z obiema warstwami, liczony od katalogu roboczego.
+- Plik bohatera w UTF-8: YAML albo JSON (`.yaml`, `.yml`, `.json`) z polami `look`, `name` i `personality`, a każdy inny plik (np. `.md`) z nagłówkami `# Look`, `# Name` i `# Personality`. Tekst bez nagłówka to błąd, bo mógłby zanieść imię do promptów obrazu.
+- W pliku książki (FR-20) `characters` to lista opisów albo `file: ścieżka`, liczona od katalogu tego pliku. Flagi zastępują całą listę z pliku.
+- Najwyżej 3 bohaterów (`MAX_CHARACTERS`), bo linia `Characters:` wydłuża każdy prompt.
+- Kod 1 przed wywołaniem API: za dużo bohaterów, zły plik, pusty wygląd, powtórzone imię albo wygląd, imię któregokolwiek bohatera w opisie wyglądu. Ostrzeżenia: znaki spoza ASCII w wyglądzie (pewnie nie jest po angielsku, a program go nie tłumaczy) i wygląd dłuższy niż 300 znaków.
+
+```md
+# Look
+small ginger kitten with a striped scarf and a bell on the collar
+
+# Name
+Feliks
+
+# Personality
+ciekawski, trochę niezdarny
+```
+
+**Prompty obrazu (FR-04)**
+- Blok stylu dostaje linię `Characters: …` z wyglądem wszystkich bohaterów. Ma ją też strona bez bohatera, więc linia każe rysować tylko postacie ze sceny. Z bloku stylu korzystają też strony z FR-14 i FR-23. Ich główną postacią jest wtedy bohater z największej liczby stron.
+- Scena nazywa bohatera odnośnikiem z początku opisu wyglądu, np. `the small ginger kitten`. Odnośnik kończy się przed pierwszym znakiem `, ; : . (` albo słowem `with`, `wearing`, `who` lub `whose`. Gdy dwa są takie same, każdy z nich to cały opis wyglądu. Konsola pokazuje odnośniki przed pierwszym wywołaniem API.
+- Model dostaje zakaz imion w scenach, ale pilnuje tego kod: `without_names()` zamienia imiona na odnośniki w promptach obrazu. Dotyczy to scen stron (także po ręcznej edycji `ideas.json`), tytułu książki i przedmiotów w FR-14 i FR-23, sceny na przodzie okładki (FR-15) i grafik A+ (FR-24). Motywy tematu z imieniem nie trafiają do promptów tyłu okładki ani A+. Bohater bez imienia nazywa się `character 1`, i ta nazwa też jest zamieniana.
+- Kod szuka całego imienia jako osobnego słowa, także bez polskich znaków (`Zabek` to `Żabek`). Pierwsza litera musi być wielka albo zapis taki, jak podał użytkownik. Dzięki temu bohaterka Cookie może piec `a cookie`. Ograniczenie: kod nie rozpoznaje odmienionego imienia ani części imienia z kilku słów (`Luna` w `Luna Mae`), więc lepiej podać imię jednym słowem.
+
+**Pomysły (FR-03, FR-03b)**
+- Każdy pomysł ma pole `cast`: bohaterowie widoczni w scenie. Kod zapisuje imiona tak, jak w książce, i pomija inne postacie. W książce bez bohaterów `cast` to `null`.
+- Co najmniej `diversity.character_share` stron (domyślnie 0,7, 0 wyłącza) ma pokazywać co najmniej jednego bohatera. Ten udział jest w prompcie, a mierzy go kod, tak jak inne limity FR-03b: zamiana z zapasem, jedno wywołanie wyrównania, a potem ostrzeżenie. `--redo` podpowiada modelowi, ilu stron z bohaterem brakuje. Strony bez `cast` nie są mierzone.
+- Słowa z opisu wyglądu nie mają limitu przedmiotów, bo szalik bohatera jest na jego stronach z założenia.
+- `ideas.json` i konsola podają liczbę stron każdego bohatera, także zero.
+- Z własnymi scenami (FR-26) scena może mieć `characters` z imionami bohaterów. Nieznane imię to kod 1. Ta lista jest ważniejsza niż `cast` od modelu. Jedyna dozwolona zmiana przy tłumaczeniu to odnośnik zamiast imienia bohatera. Udział stron program wtedy tylko mierzy i o nim ostrzega.
+
+**Weryfikacja (FR-03a)**
+- Recenzent sprawdza zgodność sceny z wyglądem, odnośniki zamiast imion i `cast`. Nie odrzuca ani nie poprawia sceny tylko za brak bohatera. Ma zachować bohaterów w poprawianej scenie.
+
+**QA (FR-07)**
+- Kryterium `character_mismatch`: brakuje bohatera, jest inną postacią albo nie ma stroju lub znaków szczególnych. Kolory z opisu oraz drobne różnice twarzy, proporcji i pozy się nie liczą. Gdy `cast` jest pustą listą, kryterium nie ma. Strony wstępne i sceny bez `cast` nie muszą pokazywać bohatera, ale narysowany musi się zgadzać z opisem.
+
+**Kroki i manifest**
+- `input.characters` w manifeście zapisuje całe opisy, nie ścieżki. `ideas --redo` bierze z niego bohaterów i nie przyjmuje `--character`. Plik książki z innymi bohaterami w kolejnych krokach to kod 1.
+- `images` sprawdza `cast` w `ideas.json`. Nieznane imię to kod 1, bo literówka wyłączyłaby kontrolę bohatera w QA.
+
+**Ograniczenia**
+- Opis tekstowy daje ten sam strój i znaki szczególne, ale twarz i proporcje różnią się między stronami. Pomysł na to jest w sekcji 14a (karta postaci).
+- Opis nie może odwoływać się do postaci chronionych ani do prawdziwych osób. Dziś pilnuje tego tylko reguła w promptach. Kontrola chronionych nazw w kodzie powstanie z FR-21 (#52), a prawdziwych osób kod nie wykryje.
+- Jeśli powstanie `--humanize` (sekcja 14a), użyje tej samej linii `Characters:`.
+
+**Implementacja:** `Character` w `models.py`; imiona, odnośniki i ich zamiana w `characters.py`; `load_character()`, `parse_characters()` i `parse_character_flags()` w `book_input.py`; `check_characters()` w `validation.py`; `characters_line()` w `pipeline/prompts.py`; `characters_prompt()` w `pipeline/ideas.py`. Prompty książek bez bohaterów się nie zmieniły, więc gotowe strony nie są rysowane od nowa. Testy: `tests/test_characters.py` (także każdy prompt obrazu całej książki z okładką i A+) i scenariusz `bohaterowie.feature`.
 
 ## 7. Profile (konfiguracja YAML)
 
@@ -1746,6 +1805,9 @@ kdp-studio ideas --theme "Dinozaury" --age przedszkole --style kawaii --format s
 kdp-studio ideas ./output/dinozaury_przedszkole_kawaii_square --redo idea_07,idea_19
 # Własne sceny (FR-26, poza MVP), także w generate; liczba stron to liczba scen
 kdp-studio ideas --theme "Przygody liska" --age przedszkole --style kawaii --scenes sceny.yaml
+# Bohaterowie (FR-27, poza MVP), także w generate; flagę można powtórzyć
+kdp-studio ideas --theme "Zimowe przygody" --age przedszkole --style kawaii \
+  --character @bohaterowie/feliks.md --character "plump badger with round glasses"
 kdp-studio images ./output/dinozaury_przedszkole_kawaii_square \
   [--qa] [--image-quality low|medium|high] [--concurrency 4] [--max-cost 5.00]
 kdp-studio finalize ./output/dinozaury_przedszkole_kawaii_square
@@ -1949,13 +2011,11 @@ Kierunki do rozważenia po MVP, jeszcze bez wymagań.
 - Reguła trafia do generatora pomysłów (FR-03), do weryfikacji pomysłów (FR-03a), do kontroli jakości (FR-07) i jako linia `Characters: …` do wspólnego bloku stylu (FR-04), więc obowiązuje jednakowo na każdej stronie. Jedna wartość na całą książkę, bo mieszanie zwierząt naturalnych i uczłowieczonych wygląda niespójnie.
 - Wartość domyślna w profilu stylu (`humanize` w `styles.yaml`), flaga ją nadpisuje.
 
-**`--character`: opis bohaterów**
-- Tekst albo plik (`--character @bohaterowie/lisek.md`), flaga powtarzalna: jedno wystąpienie to jeden bohater. Przykłady: konkretny bohater dla nastolatków, maskotka serii, postacie z własnych opowiadań.
-- Opis ma dwie warstwy. Wygląd (sylwetka, ubranie, znaki szczególne) trafia do każdego promptu obrazu. Imię i charakter trafiają tylko do generatora pomysłów, nigdy do promptu obrazu, bo model mógłby próbować napisać imię.
-- Generator umieszcza bohaterów na większości stron, a weryfikacja pomysłów sprawdza zgodność z opisem.
-- Ograniczenie: opis tekstowy zapewnia ten sam strój i znaki szczególne, ale twarz i proporcje różnią się między stronami. Pełną spójność dałaby karta postaci generowana raz i podawana jako `reference_image` do każdej strony.
-- Opis nie może odwoływać się do postaci chronionych prawem autorskim ani do prawdziwych osób.
-- W pliku parametrów książki (FR-20) bohater ma osobne pola `look` (wygląd) oraz `name` i `personality`, więc obie warstwy da się podać bez umownego formatu napisu.
+**`--character`:** przeniesione do wymagań jako FR-27 (#73).
+
+**Karta postaci**
+- Karta bohatera (FR-27) rysowana raz i podawana jako `reference_image` do każdej strony, żeby twarz i proporcje też były takie same. Kontrakt `ImageRequest` już to przewiduje.
+- Do sprawdzenia przed wymaganiem: czy `images.edit` z referencją utrzymuje styl linii bez koloru i ile kosztuje strona.
 
 **A+ Content:** przeniesione do wymagań jako FR-24 (#71).
 

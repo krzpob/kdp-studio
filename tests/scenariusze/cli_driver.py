@@ -20,6 +20,7 @@ from kdp_studio.pipeline.manifest import MANIFEST_FILE, ManifestWriter, sha256_b
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from kdp_studio.providers.base import ImageRequest, ImageResult
 from kdp_studio.providers.fake import FakeImageProvider, FakeTextProvider
+from tests.conftest import llm_ideas_response
 from tests.scenariusze.driver import BookState, PageState, Price, Result
 
 OUTPUT_DIR = Path("output")
@@ -95,6 +96,17 @@ class CliDriver:
         data = [{"title": f"Scena {i}", "scene": scene} for i, scene in enumerate(scenes, 1)]
         path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
         args = ["generate", "--theme", theme, "--scenes", str(path)]
+        return self._run(*args, "--age", "przedszkole", "--style", "kawaii")
+
+    def new_book_with_character(self, theme: str, pages: int, name: str, look: str) -> Result:
+        # Model łamie tu zakaz imion w scenach, więc imię musi usunąć program.
+        response = llm_ideas_response(300)
+        for page in response["pages"]:
+            page.update(scene=f"{name}: {page['scene']}", cast=[name])
+        self._text.routes["_LLMIdeas"] = response
+        path = Path("bohater.md")
+        path.write_text(f"# Look\n{look}\n\n# Name\n{name}\n", encoding="utf-8")
+        args = ["generate", "--theme", theme, "--pages", str(pages), "--character", f"@{path}"]
         return self._run(*args, "--age", "przedszkole", "--style", "kawaii")
 
     def redo_pages(self, pages: list[int]) -> Result:

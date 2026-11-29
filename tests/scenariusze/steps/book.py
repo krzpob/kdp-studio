@@ -29,6 +29,9 @@ OUTCOMES = {
 }
 
 
+CHARACTER_LOOK = "small red fox with a striped scarf"
+
+
 @dataclass(frozen=True)
 class Before:
     """Książka i liczba wywołań API sprzed akcji z „Kiedy”."""
@@ -103,6 +106,18 @@ def new_book_from_scenes(driver: Driver, theme: str, pages: int) -> Result:
     return driver.new_book_from_scenes(theme, own_scenes(pages))
 
 
+@when(
+    parsers.re(
+        r"tworzę książkę „(?P<theme>[^”]+)” z (?P<pages>\d+) grafikami"
+        r" i bohaterem o imieniu „(?P<name>[^”]+)”"
+    ),
+    converters={"pages": int},
+    target_fixture="result",
+)
+def new_book_with_character(driver: Driver, theme: str, pages: int, name: str) -> Result:
+    return driver.new_book_with_character(theme, pages, name, CHARACTER_LOOK)
+
+
 @when(parsers.parse("generuję ponownie stronę {page:d}"), target_fixture="redone_page")
 def redo_page(driver: Driver, page: int) -> int:
     _require_ok(driver.redo_pages([page]))
@@ -150,6 +165,16 @@ def pages_follow_own_scenes(driver: Driver) -> None:
     pages = _book(driver).pages
     for number, scene in enumerate(own_scenes(len(pages)), start=1):
         assert f"{scene}." in pages[number].prompt
+
+
+@then("opis każdej grafiki podaje wygląd bohatera")
+def prompts_have_the_look(driver: Driver) -> None:
+    assert all(CHARACTER_LOOK in page.prompt for page in _book(driver).pages.values())
+
+
+@then(parsers.parse("opis żadnej grafiki nie zawiera imienia „{name}”"))
+def prompts_have_no_name(driver: Driver, name: str) -> None:
+    assert not any(name in page.prompt for page in _book(driver).pages.values())
 
 
 @then("nie ma pliku wnętrza")

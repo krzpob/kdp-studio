@@ -29,7 +29,13 @@ from kdp_studio.config import (
     TitlePageSettings,
 )
 from kdp_studio.models import BookIdeas, BookSpec
-from kdp_studio.pipeline.belongs_to import Layout, Rect, ink_ratio, theme_elements
+from kdp_studio.pipeline.belongs_to import (
+    Layout,
+    Rect,
+    ink_ratio,
+    prompt_theme,
+    theme_elements,
+)
 from kdp_studio.pipeline.fonts import FontError, load_font
 from kdp_studio.pipeline.ideas import _respell
 from kdp_studio.pipeline.postprocess import (
@@ -243,8 +249,8 @@ def draw_title(
 def title_prompt(spec: BookSpec, config: AppConfig, ideas: BookIdeas) -> tuple[str, list[str]]:
     """Prompt sceny z pustym górnym pasem na tytuł i użyte elementy motywu."""
     settings = config.settings.title_page
-    elements = theme_elements(ideas, spec.pages)
-    theme = " ".join(ideas.book.title.lower().split())
+    elements = theme_elements(ideas, spec.pages, characters=spec.characters)
+    theme = prompt_theme(spec, ideas)
     decorated = f", with {', '.join(elements)}" if elements else ""
     composition = " ".join(settings.composition.split()).rstrip(" .")
     scene = (
@@ -337,15 +343,15 @@ class TitleRenderer:
 # --- Instrukcja ----------------------------------------------------------------------------------
 
 
-def main_subject(ideas: BookIdeas, pages: int) -> str:
-    """Główna postać książki: najczęstszy `subject` stron (jak w FR-14)."""
-    elements = theme_elements(ideas, pages, count=1)
+def main_subject(spec: BookSpec, ideas: BookIdeas) -> str:
+    """Główna postać książki (jak w FR-14): bohater albo najczęstszy `subject` stron."""
+    elements = theme_elements(ideas, spec.pages, count=1, characters=spec.characters)
     return elements[0] if elements else "character"
 
 
 def instructions_prompt(spec: BookSpec, config: AppConfig, ideas: BookIdeas) -> tuple[str, str]:
     """Prompt ilustracji instrukcji i główna postać, z blokiem stylu stron (FR-04)."""
-    subject = main_subject(ideas, spec.pages)
+    subject = main_subject(spec, ideas)
     composition = " ".join(config.settings.instructions.composition.split()).rstrip(" .")
     scene = f"Scene: {composition.format(subject=f'a friendly {subject}')}.\n"
     return scene + PromptBuilder(spec, config).style_block, subject

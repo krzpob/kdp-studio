@@ -7,10 +7,19 @@ ten wspólny blok, nie pamięć modelu: każda grafika to osobne wywołanie API 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
+from kdp_studio.characters import without_names
 from kdp_studio.config import AppConfig
-from kdp_studio.models import BookIdeas, BookPrompts, BookSpec, PageIdea, PagePrompt
+from kdp_studio.models import (
+    BookIdeas,
+    BookPrompts,
+    BookSpec,
+    Character,
+    PageIdea,
+    PagePrompt,
+)
 
 FIXED_CONSTRAINTS = (
     "black and white line art, coloring book page, single illustration, one scene, "
@@ -40,13 +49,15 @@ class PromptBuilder:
             f"Style: {_sentence(style.prompt_fragment)}\n"
             f"Line work and detail: {_sentence(age.prompt_fragment)}\n"
             f"Composition: {_sentence(fmt.composition_hint)}\n"
+            f"{characters_line(self.spec.characters)}"
             f"Requirements: {_sentence(constraints)}"
         )
 
     def page_prompt(self, idea: PageIdea) -> PagePrompt:
         return PagePrompt(
             idea_id=idea.id,
-            prompt=f"Scene: {_sentence(idea.scene)}\n{self.style_block}",
+            prompt=f"Scene: {_sentence(without_names(idea.scene, self.spec.characters))}\n"
+            f"{self.style_block}",
         )
 
     def build(self, ideas: BookIdeas) -> BookPrompts:
@@ -55,6 +66,21 @@ class PromptBuilder:
             style_block=self.style_block,
             pages=[self.page_prompt(idea) for idea in ideas.pages],
         )
+
+
+def characters_line(characters: Sequence[Character]) -> str:
+    """Wygląd bohaterów (FR-27), taki sam na każdej stronie, bez imion i charakteru. Blok
+    stylu mają też strony bez bohaterów, więc linia mówi, kiedy ich nie rysować."""
+    if not characters:
+        return ""
+    looks = "; ".join(
+        f"({i}) {_sentence(c.look).rstrip('.')}" for i, c in enumerate(characters, start=1)
+    )
+    return (
+        "Characters: whenever the scene shows one of these characters, draw it exactly as "
+        f"described, with the same outfit and distinguishing marks: {looks}. Do not add a "
+        "character that the scene does not mention.\n"
+    )
 
 
 def _sentence(text: str) -> str:

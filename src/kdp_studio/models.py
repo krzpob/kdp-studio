@@ -4,12 +4,30 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 PAGES_MIN = 1
 PAGES_MAX = 200
+MAX_CHARACTERS = 3  # FR-27: wygląd każdego bohatera wydłuża każdy prompt obrazu
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class Character(BaseModel):
+    """Bohater książki (FR-27)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    # Wygląd trafia do każdego promptu obrazu, po angielsku. Imię i charakter nigdy: model
+    # obrazu mógłby napisać imię, więc dostaje je tylko model tekstowy.
+    look: NonEmptyStr
+    name: NonEmptyStr | None = None
+    personality: NonEmptyStr | None = None
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _one_line(cls, value: object) -> object:
+        return " ".join(value.split()) if isinstance(value, str) else value
 
 
 class UserScene(BaseModel):
@@ -20,6 +38,7 @@ class UserScene(BaseModel):
     title: NonEmptyStr
     scene: NonEmptyStr
     elements: list[NonEmptyStr] = Field(default_factory=list)
+    characters: list[NonEmptyStr] = Field(default_factory=list)  # FR-27: bohaterowie w scenie
 
 
 class BookSpec(BaseModel):
@@ -41,6 +60,7 @@ class BookSpec(BaseModel):
     single_sided: bool = True  # FR-22, D8: grafika na prawej stronie, pusty tył
     # FR-26: własne sceny, po jednej na stronę; puste: sceny wymyśla model.
     scenes: tuple[UserScene, ...] = ()
+    characters: tuple[Character, ...] = ()  # FR-27
 
     @property
     def pages_in_book(self) -> int:
@@ -83,6 +103,8 @@ class PageIdea(BaseModel):
     characters: Annotated[int, Field(ge=0)] | None = None  # liczba postaci w scenie
     action: str | None = None  # główna czynność, czasownik w formie podstawowej
     setting: str | None = None  # miejsce akcji, np. "living room"
+    # FR-27: bohaterowie książki widoczni w scenie (`characters.cast_ids()`); None: nie podano.
+    cast: list[NonEmptyStr] | None = None
     # FR-26: `user` to scena użytkownika (tylko przetłumaczona), `model` to scena wymyślona.
     source: Literal["user", "model"] = "model"
 
@@ -139,6 +161,7 @@ class DiversityReport(BaseModel):
     actions: dict[str, int] = {}  # najczęstsze wartości, malejąco
     settings: dict[str, int] = {}
     elements: dict[str, int] = {}
+    cast: dict[str, int] = {}  # FR-27: bohater → liczba stron, także 0
     issues: list[str] = []  # problemy, które zostały po wyrównaniu (po polsku)
     moved_from_reserve: int = 0  # pomysły zamienione z zapasem
     revised: int = 0  # pomysły poprawione przez LLM dla różnorodności

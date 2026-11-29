@@ -8,7 +8,8 @@ dla stron. Pierwszeństwo: flaga > plik > `settings.yaml` > wartość domyślna 
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import re
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
@@ -25,13 +26,16 @@ from kdp_studio.config import (
     ImageQuality,
     LogLevel,
 )
-from kdp_studio.models import UserScene
+from kdp_studio.models import Character, UserScene
 
 DEFAULT_FORMAT = "letter"
 DEFAULT_PAGES = 30
 DEFAULT_OUTPUT_DIR = "output"
 # Klucze opisujące książkę: w krokach z katalogiem muszą się zgadzać z manifestem.
-BOOK_KEYS = ("theme", "age", "style", "format", "pages", "market", "scenes")
+BOOK_KEYS = ("theme", "age", "style", "format", "pages", "market", "scenes", "characters")
+# Flagi, których nazwa różni się od klucza (powtarzana `--character` to lista `characters`).
+FLAG_NAMES = {"characters": "--character"}
+CHARACTER_YAML = (".yaml", ".yml", ".json")  # inne pliki bohatera to tekst z nagłówkami
 # Pola `input` w manifeście, których nie ma w pliku parametrów.
 MANIFEST_ONLY_KEYS = ("front_matter_pages", "config_file", "overrides")
 
@@ -88,6 +92,8 @@ class BookInput(_Input):
     market: str | None = None  # FR-19
     # FR-26: w pliku parametrów także ścieżka do pliku scen; po wczytaniu zawsze lista.
     scenes: list[UserScene] | None = None
+    # FR-27: w pliku parametrów także `file: ścieżka`; po wczytaniu zawsze opisy.
+    characters: list[Character] | None = None
     strict: bool | None = None
     output_dir: str | None = None
     single_sided: bool | None = None  # FR-22
@@ -221,6 +227,98 @@ def load_scenes(path: Path, source: str = "--scenes") -> list[UserScene]:
     return parse_scenes(data, path.name)
 
 
+_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
+
+
+def _character(data: Any, label: str) -> Character:
+    if not isinstance(data, dict):
+        raise BookInputError([f"{label}: oczekiwano pól look, name i personality"])
+    try:
+        return Character.model_validate(data)
+    except ValidationError as e:
+        raise BookInputError(
+            [f"{label}: {_loc(err['loc'])}: {_message(err)}" for err in e.errors()]
+        ) from e
+
+
+def _character_sections(text: str, label: str) -> dict[str, str]:
+    """Nagłówki `# Look`, `# Name` i `# Personality` z tekstem pod każdym."""
+    sections: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if heading := _HEADING.match(line):
+            key = heading.group(1).casefold()
+            if key in sections:
+                raise BookInputError([f"{label}: powtórzony nagłówek {heading.group(1)}"])
+            current = sections[key] = []
+        elif current is not None:
+            current.append(line)
+        elif line.strip():
+            # Tekst bez nagłówka mógłby zanieść imię do promptów obrazu, więc to błąd.
+            raise BookInputError(
+                [f"{label}: tekst bez nagłówka; użyj nagłówków # Look, # Name i # Personality"]
+            )
+    return {key: "\n".join(lines) for key, lines in sections.items()}
+
+
+def load_character(path: Path, source: str = "--character") -> Character:
+    """Plik bohatera w UTF-8 (FR-27): YAML albo JSON z polami look, name i personality,
+    a każdy inny plik (np. `.md`) z takimi nagłówkami."""
+    try:
+        text = path.read_bytes().decode("utf-8")
+        if path.suffix.lower() not in CHARACTER_YAML:
+            return _character(_character_sections(text, path.name), path.name)
+        data = yaml.safe_load(text)
+    except OSError as e:
+        raise BookInputError([f"{source}: nie można odczytać {path}: {e.strerror}"]) from e
+    except UnicodeDecodeError as e:
+        raise BookInputError([f"{path.name}: to nie jest plik w UTF-8 ({e})"]) from e
+    except yaml.YAMLError as e:
+        raise BookInputError([f"{path.name}: to nie jest poprawny YAML ({e})"]) from e
+    return _character(data, path.name)
+
+
+def parse_characters(data: Any, label: str, base: Path) -> list[Character]:
+    """Lista `characters` z pliku parametrów (FR-27). Element `file: ścieżka` wczytuje plik
+    bohatera, liczony od `base`. Zbiera błędy wszystkich bohaterów."""
+    if not isinstance(data, list):
+        raise BookInputError([f"{label}: oczekiwano listy bohaterów z polem look albo file"])
+    characters: list[Character] = []
+    errors: list[str] = []
+    for number, item in enumerate(data, start=1):
+        who = f"{label}: bohater {number}"
+        try:
+            if not isinstance(item, dict) or "file" not in item:
+                characters.append(_character(item, who))
+            elif len(item) > 1 or not isinstance(item["file"], str):
+                errors.append(f"{who}: file to ścieżka i nie łączy się z innymi polami")
+            else:
+                characters.append(load_character(base / item["file"], who))
+        except BookInputError as e:
+            errors += e.errors
+    if errors:
+        raise BookInputError(errors)
+    return characters
+
+
+def parse_character_flags(values: Sequence[str]) -> list[Character]:
+    """Wartości `--character` (FR-27): opis wyglądu albo `@plik`, liczony od katalogu
+    roboczego. Imię i charakter da się podać tylko w pliku."""
+    characters: list[Character] = []
+    errors: list[str] = []
+    for number, value in enumerate(values, start=1):
+        try:
+            if value.startswith("@"):
+                characters.append(load_character(Path(value[1:])))
+            else:
+                characters.append(_character({"look": value}, f"--character: bohater {number}"))
+        except BookInputError as e:
+            errors += e.errors
+    if errors:
+        raise BookInputError(errors)
+    return characters
+
+
 def load_book_file(path: Path) -> LoadedFile:
     """Plik YAML (albo JSON) parametrów książki. Plik z sekcją `input` (jak `manifest.json`)
     daje tylko ją. Ścieżki względne liczą się od katalogu pliku. Błędy mają ścieżkę klucza."""
@@ -254,6 +352,15 @@ def load_book_file(path: Path) -> LoadedFile:
                 scenes = parse_scenes(raw_scenes, source)
         except BookInputError as e:
             errors += e.errors
+    characters: list[Character] | None = None
+    raw_characters = data.get("characters")
+    if raw_characters is not None:  # osobno, bo element może być ścieżką do pliku
+        data = {k: v for k, v in data.items() if k != "characters"}
+        try:
+            # Pusta lista to książka bez bohaterów, jak brak klucza.
+            characters = parse_characters(raw_characters, f"{label}: characters", base) or None
+        except BookInputError as e:
+            errors += e.errors
     try:
         book = BookInput.model_validate(data)
     except ValidationError as e:
@@ -264,6 +371,7 @@ def load_book_file(path: Path) -> LoadedFile:
     update: dict[str, Any] = {
         "output_dir": _relative_to(book.output_dir, base),
         "scenes": scenes,
+        "characters": characters,
     }
     if book.cover is not None:
         template = _relative_to(book.cover.template, base)
@@ -356,7 +464,7 @@ class Resolved:
 
 
 def _flag(key: str) -> str:
-    return "--" + key.rsplit(".", 1)[-1].replace("_", "-")
+    return FLAG_NAMES.get(key) or "--" + key.rsplit(".", 1)[-1].replace("_", "-")
 
 
 def _items(model: BaseModel | None, prefix: str = "") -> Iterator[tuple[str, Any]]:
@@ -429,7 +537,7 @@ def source_errors(errors: list[str], resolved: Resolved) -> list[str]:
     out = []
     for error in errors:
         for key in BOOK_KEYS:
-            prefix = f"--{key}:"
+            prefix = f"{_flag(key)}:"
             if error.startswith(prefix) and resolved.source(key) == resolved.file.label:
                 error = f"{resolved.file.label}: {key}:{error[len(prefix) :]}"
                 break
@@ -455,6 +563,8 @@ def book_mismatch(file: LoadedFile, manifest_input: BaseModel) -> list[str]:
                 f"{file.label}: scenes: {_scenes_diff(value, saved or [])}; "
                 f"poprawkę sceny gotowej książki wpisz w ideas.json"
             )
+        elif key == "characters" and value is not None and value != saved:
+            problems.append(f"{file.label}: characters: inni bohaterowie niż w książce")
         elif value is not None and value != saved:
             problems.append(f"{file.label}: {key}: {value!r}, a książka ma {saved!r}")
     if problems:

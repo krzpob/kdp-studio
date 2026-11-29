@@ -15,10 +15,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from kdp_studio.characters import scene_cast
 from kdp_studio.config import AppConfig
 from kdp_studio.models import (
     BookIdeas,
     BookSpec,
+    Character,
     FlaggedIdea,
     IdeaReview,
     PageIdea,
@@ -36,6 +38,7 @@ from kdp_studio.pipeline.diversity import (
 )
 from kdp_studio.pipeline.ideas import (
     ACTION_HELP,
+    CAST_HELP,
     CHARACTERS_HELP,
     SETTING_HELP,
     SUBJECT_HELP,
@@ -61,6 +64,9 @@ class _Verdict(BaseModel):
     revised_characters: int = Field(description="Only for revise; otherwise 0. " + CHARACTERS_HELP)
     revised_action: str = Field(description="Only for revise; otherwise empty. " + ACTION_HELP)
     revised_setting: str = Field(description="Only for revise; otherwise empty. " + SETTING_HELP)
+    revised_cast: list[str] = Field(
+        default_factory=list, description="Only for revise; otherwise empty. " + CAST_HELP
+    )
 
 
 class _Review(BaseModel):
@@ -77,6 +83,7 @@ class _BalancedIdea(BaseModel):
     characters: int = Field(description=CHARACTERS_HELP)
     action: str = Field(description=ACTION_HELP)
     setting: str = Field(description=SETTING_HELP)
+    cast: list[str] = Field(default_factory=list, description=CAST_HELP)
     reason: str = Field(description="Short reason in Polish.")
 
 
@@ -125,6 +132,16 @@ idea repeats an author's scene, reject the reserve idea.
 """
 AUTHOR_MARK = "(author's scene)"
 
+# FR-27: dopisek do REVIEW_SYSTEM, gdy książka ma bohaterów.
+CHARACTERS_REVIEW_RULE = """
+7. Recurring characters: the idea follows the rules for them given below. Its scene agrees with \
+their `look`, `scene` and `elements` use the `reference` and never a name, and `cast` lists \
+exactly the recurring characters that the scene shows. Fix a small mistake with revise. An idea \
+without any of them is fine: never reject or revise it for that, because a program counts these \
+pages. When you revise an idea, keep its recurring characters and return all of them in \
+`revised_cast`.
+"""
+
 REVIEW_USER = """\
 {profile}
 Already accepted ideas (do not judge; use only to spot duplicates):
@@ -151,6 +168,11 @@ or the same character in a new place.
 - Return each changed idea in full, with its tags. Write `reason` in Polish.
 """
 
+# FR-27: dopisek do BALANCE_SYSTEM, gdy książka ma bohaterów.
+CHARACTERS_BALANCE_RULE = """\
+- Follow the rules for the recurring characters. Keep those that an idea already shows.
+"""
+
 BALANCE_USER = """\
 {profile}
 Problems:
@@ -170,6 +192,8 @@ def _listing(ideas: Sequence[PageIdea], *, tags: bool = False) -> str:
                 f" | subject: {idea.subject}, characters: {idea.characters}, "
                 f"action: {idea.action}, setting: {idea.setting}"
             )
+        if idea.cast is not None:
+            line += f" | cast: {', '.join(idea.cast) or 'none'}"
         if idea.source == "user":
             line += f" {AUTHOR_MARK}"
         lines.append(line)
@@ -184,6 +208,8 @@ def build_balance_prompts(
     budget: int,
 ) -> tuple[str, str]:
     system = BALANCE_SYSTEM.format(budget=budget, theme_rule=THEME_RULE)
+    if spec.characters:
+        system += CHARACTERS_BALANCE_RULE
     problems = "\n".join(
         f"- {issue.instruction()} Candidates: {', '.join(issue.ids)}." for issue in issues
     )
@@ -197,6 +223,8 @@ def build_review_prompts(
     spec: BookSpec, config: AppConfig, pending: Sequence[PageIdea], accepted: Sequence[PageIdea]
 ) -> tuple[str, str]:
     system = REVIEW_SYSTEM.format(theme_rule=THEME_RULE)
+    if spec.characters:
+        system += CHARACTERS_REVIEW_RULE
     if any(idea.source == "user" for idea in pending):
         system += AUTHOR_SCENES_RULE.format(mark=AUTHOR_MARK)
     user = REVIEW_USER.format(
@@ -248,6 +276,7 @@ class IdeaReviewer:
         rejected: list[RejectedIdea],
         revised: list[tuple[PageIdea, RevisedIdea]],
         seen: set[str],
+        characters: Sequence[Character],
     ) -> None:
         """Werdykty jednej rundy: przyjęte i poprawione do `accepted`, reszta do `rejected`."""
         for idea in pending:
@@ -274,6 +303,7 @@ class IdeaReviewer:
                     characters=verdict.revised_characters or idea.characters,
                     action=tag(verdict.revised_action) or idea.action,
                     setting=tag(verdict.revised_setting) or idea.setting,
+                    cast=scene_cast(characters, verdict.revised_cast),
                 )
             if _key(final.scene) in seen:
                 rejected.append(RejectedIdea(title=idea.title, scene=idea.scene, reason="duplikat"))
@@ -334,6 +364,7 @@ class IdeaReviewer:
                 characters=max(proposal.characters, 0),
                 action=tag(proposal.action),
                 setting=tag(proposal.setting),
+                cast=scene_cast(spec.characters, proposal.cast),
             )
             trial = [*pages[:i], new, *pages[i + 1 :]]
             score = total_excess(measure(trial, limits))
@@ -377,7 +408,7 @@ class IdeaReviewer:
                 accepted += own
                 seen |= {_key(idea.scene) for idea in own}
                 pending = [idea for idea in pending if idea.source != "user"]
-            self._apply(pending, verdicts, accepted, rejected, revised, seen)
+            self._apply(pending, verdicts, accepted, rejected, revised, seen, spec.characters)
 
             missing = expected - len(accepted)
             if missing <= 0 or rounds > self.max_topups:
@@ -497,7 +528,7 @@ class IdeaReviewer:
             if review:
                 verdicts, call_usage = self._judge(spec, pending, others + fresh)
                 usage += call_usage
-            self._apply(pending, verdicts, fresh, rejected, revised, seen)
+            self._apply(pending, verdicts, fresh, rejected, revised, seen, spec.characters)
 
         if len(fresh) < len(targets):
             raise ProviderError(

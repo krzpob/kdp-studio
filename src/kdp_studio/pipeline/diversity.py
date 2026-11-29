@@ -14,10 +14,11 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
+from kdp_studio.characters import cast_ids
 from kdp_studio.config import AppConfig
 from kdp_studio.models import BookSpec, DiversityReport, PageIdea
 
-Kind = Literal["characters", "action", "setting", "element"]
+Kind = Literal["characters", "cast", "action", "setting", "element"]
 TOP_VALUES = 6  # tyle najczęstszych wartości trafia do raportu
 
 
@@ -29,6 +30,11 @@ class DiversityLimits:
     max_element_share: float
     # Motywy tematu (BookIdeas.theme_anchors): wartości bez limitu.
     exempt: frozenset[str] = field(default_factory=frozenset)
+    # FR-27: minimum stron z bohaterem (0 wyłącza), bohaterowie do raportu i słowa z ich
+    # wyglądu: szalik bohatera jest na jego stronach z założenia, więc nie ma limitu.
+    character_share: float = 0.0
+    cast: tuple[str, ...] = ()
+    look_words: frozenset[str] = field(default_factory=frozenset)
 
     @classmethod
     def from_config(
@@ -46,7 +52,17 @@ class DiversityLimits:
             max_setting_share=limits.max_setting_share,
             max_element_share=limits.max_element_share,
             exempt=frozenset(exempt - {""}),
+            character_share=limits.character_share if spec.characters else 0.0,
+            cast=tuple(cast_ids(spec.characters)),
+            look_words=frozenset(
+                noun(word) for c in spec.characters for word in c.look.replace("-", " ").split()
+            )
+            - {""},
         )
+
+    @property
+    def free_elements(self) -> frozenset[str]:
+        return self.exempt | self.look_words
 
 
 @dataclass(frozen=True)
@@ -63,7 +79,7 @@ class Issue:
     @property
     def excess(self) -> int:
         """O ile stron rozkład mija się z limitem."""
-        if self.kind == "characters":
+        if self.kind in ("characters", "cast"):
             return self.limit - self.count
         return self.count - self.limit
 
@@ -72,6 +88,11 @@ class Issue:
         if self.kind == "characters":
             return (
                 f"sceny z kilkoma postaciami: {self.count} z {self.pages} stron, "
+                f"wymagane co najmniej {self.limit}"
+            )
+        if self.kind == "cast":
+            return (
+                f"strony z bohaterem książki: {self.count} z {self.pages}, "
                 f"wymagane co najmniej {self.limit}"
             )
         what = {"action": "czynność", "setting": "miejsce akcji", "element": "przedmiot"}
@@ -87,6 +108,12 @@ class Issue:
                 f"Only {self.count} of {self.pages} pages show two or three characters doing "
                 f"something together; at least {self.limit} should. Turn {self.excess} "
                 f"single-character ideas into scenes with two or three characters."
+            )
+        if self.kind == "cast":
+            return (
+                f"Only {self.count} of {self.pages} pages show a recurring character of the "
+                f"book; at least {self.limit} should. Change {self.excess} of these ideas so "
+                f"that a recurring character takes part in the scene."
             )
         what = {"action": "the action", "setting": "the setting", "element": "the object"}
         return (
@@ -139,6 +166,14 @@ def measure(pages: Sequence[PageIdea], limits: DiversityLimits) -> list[Issue]:
             single = tuple(p.id for p in counted if (p.characters or 0) < 2)
             issues.append(Issue("characters", None, len(multi), required, n, single))
 
+    tagged = [p for p in pages if p.cast is not None]
+    if limits.character_share > 0 and tagged:
+        required = math.ceil(limits.character_share * n)
+        shown = sum(1 for p in tagged if p.cast)
+        if shown < required:
+            absent = tuple(p.id for p in tagged if not p.cast)
+            issues.append(Issue("cast", None, shown, required, n, absent))
+
     actions: dict[str, list[str]] = {}
     settings: dict[str, list[str]] = {}
     elements: dict[str, list[str]] = {}
@@ -151,7 +186,7 @@ def measure(pages: Sequence[PageIdea], limits: DiversityLimits) -> list[Issue]:
             elements.setdefault(key, []).append(page.id)
     issues += _over_limit("action", actions, limits.max_action_share, n, limits.exempt)
     issues += _over_limit("setting", settings, limits.max_setting_share, n, limits.exempt)
-    issues += _over_limit("element", elements, limits.max_element_share, n, limits.exempt)
+    issues += _over_limit("element", elements, limits.max_element_share, n, limits.free_elements)
     return sorted(issues, key=lambda i: -i.excess)
 
 
@@ -173,6 +208,13 @@ def redo_hints(
                 f"at least {missing} of the new ideas show two or three characters doing "
                 "something together"
             )
+    if limits.character_share > 0:
+        required = math.ceil(limits.character_share * total)
+        missing = min(required - sum(1 for p in pages if p.cast), count)
+        if missing > 0:
+            hints.append(
+                f"at least {missing} of the new ideas show a recurring character of the book"
+            )
     counted: dict[Kind, tuple[float, Counter[str]]] = {
         "action": (limits.max_action_share, Counter(p.action for p in pages if p.action)),
         "setting": (limits.max_setting_share, Counter(p.setting for p in pages if p.setting)),
@@ -184,7 +226,8 @@ def redo_hints(
     what = {"action": "the action", "setting": "the setting", "element": "the object"}
     for kind, (share, counter) in counted.items():
         limit = max(1, math.floor(share * total))
-        full = sorted(v for v, n in counter.items() if n >= limit and v not in limits.exempt)
+        free = limits.free_elements if kind == "element" else limits.exempt
+        full = sorted(v for v, n in counter.items() if n >= limit and v not in free)
         if full:
             names = ", ".join(f'"{value}"' for value in full)
             hints.append(f"do not use {what[kind]} {names}")
@@ -232,12 +275,14 @@ def diversity_report(
     revised: int = 0,
 ) -> DiversityReport:
     characters = Counter(str(p.characters) for p in pages if p.characters is not None)
+    cast = Counter(name for p in pages for name in p.cast or [])
     return DiversityReport(
         pages=len(pages),
         characters=dict(sorted(characters.items(), key=lambda kv: int(kv[0]))),
         actions=_top(Counter(p.action for p in pages if p.action)),
         settings=_top(Counter(p.setting for p in pages if p.setting)),
         elements=_top(Counter(key for p in pages for key in element_keys(p))),
+        cast={name: cast[name] for name in limits.cast},
         issues=[issue.message() for issue in measure(pages, limits)],
         moved_from_reserve=moved_from_reserve,
         revised=revised,

@@ -22,6 +22,7 @@ import yaml
 from PIL import Image
 from pydantic import ValidationError
 
+from kdp_studio.characters import image_anchors, without_names
 from kdp_studio.config import (
     AplusBanned,
     AplusComparisonBook,
@@ -29,7 +30,7 @@ from kdp_studio.config import (
     AppConfig,
     MarketProfile,
 )
-from kdp_studio.models import BookIdeas
+from kdp_studio.models import BookIdeas, PageIdea
 from kdp_studio.pipeline import aplus_images as images
 from kdp_studio.pipeline.aplus_models import (
     EDITOR_MODULES,
@@ -467,7 +468,7 @@ class AplusRun:
         return next((k for k, t in enumerate(self.themes()) if t is None), None)
 
     def _feature_prompt(self, theme: AplusFeatureTheme, page: ManifestPage) -> str:
-        anchors = self.ideas.theme_anchors
+        anchors = image_anchors(self.ideas.theme_anchors, self.manifest.input.characters or [])
         return FEATURE_PROMPT.format(
             scene=theme.scene.strip().rstrip("."),
             page_scene=self._page_scene(page),
@@ -676,7 +677,12 @@ class AplusRun:
     def _page_scene(self, page: ManifestPage) -> str:
         ideas = {i.id: i for i in self.ideas.pages}
         idea = ideas.get(page.idea_id)
-        return idea.scene.strip().rstrip(".") if idea is not None else page.name
+        return self._shown(idea) if idea is not None else page.name
+
+    def _shown(self, idea: PageIdea) -> str:
+        """Scena do promptu obrazu, bez imion bohaterów (FR-27)."""
+        scene = without_names(idea.scene, self.manifest.input.characters or [])
+        return scene.strip().rstrip(".")
 
     def alt_images(self) -> list[tuple[str, str]]:
         """Grafiki, które dostają tekst alternatywny od modelu: (klucz `alt_key()`, co pokazuje
@@ -805,7 +811,7 @@ class AplusRun:
         ideas = {i.id: i for i in self.ideas.pages}
         idea = ideas.get(page.idea_id)
         prompt = COLOR_PROMPT + (
-            f"\nThe picture shows: {idea.scene.strip().rstrip('.')}." if idea is not None else ""
+            f"\nThe picture shows: {self._shown(idea)}." if idea is not None else ""
         )
         source = self.book_dir / f"{page.name}.png"
         aspect = self.config.formats[self.manifest.input.format].aspect

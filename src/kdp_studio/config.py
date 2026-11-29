@@ -185,6 +185,8 @@ class DiversitySettings(_Strict):
     max_action_share: Share = 0.3
     max_setting_share: Share = 0.3
     max_element_share: Share = 0.35
+    # FR-27: najmniejszy udział stron z bohaterem; działa tylko w książce z bohaterami.
+    character_share: Annotated[float, Field(ge=0, le=1)] = 0.7
 
 
 class ModelPrice(_Strict):
