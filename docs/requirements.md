@@ -58,7 +58,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | NFR-11 | ✅ | CI na Linux, macOS i Windows (Python 3.12 i 3.14). |
 | NFR-12 | ✅ | |
 | NFR-13 | 🟡 | Są `ruff`, `mypy --strict` i CI. Brakuje pre-commit. |
-| NFR-14 | ⬜ | Scenariusze użycia w Gherkinie, `pytest-bdd`, sterowniki CLI i Selenium: [`scenariusze/README.md`](scenariusze/README.md), zgłoszenia #99, #100. |
+| NFR-14 | 🟡 | Etap 1 (#99): `pytest-bdd`, interfejs `Driver`, sterownik CLI i 5 scenariuszy w zwykłym `uv run pytest` (scenariusz FR-21 ma tag `@planowane`). Brakuje sterownika Selenium (#100, po UI-3). [`scenariusze/README.md`](scenariusze/README.md). |
 
 ---
 

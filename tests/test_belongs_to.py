@@ -40,8 +40,14 @@ from kdp_studio.pipeline.prompts import FIXED_CONSTRAINTS, FRAME_CONSTRAINTS, Pr
 from kdp_studio.pipeline.qa import QAChecker, QAIssue, QAResult, belongs_to_instructions
 from kdp_studio.providers.base import ImageRequest, ImageResult, ProviderError, Usage
 from kdp_studio.providers.fake import FakeImageProvider, make_png
-from tests.conftest import FAKE_IMAGE_COST, fake_settings, llm_ideas_response, scene_tags
-from tests.test_cli import TEST_DPI, _vision, fake_text_provider  # noqa: F401  (autouse)
+from tests.conftest import (
+    FAKE_IMAGE_COST,
+    TEST_DPI,
+    fake_settings,
+    llm_ideas_response,
+    scene_tags,
+)
+from tests.test_cli import _vision, fake_text_provider  # noqa: F401  (autouse)
 
 GENERATE = ["generate", "--theme", "Dinozaury", "--age", "przedszkole", "--style", "kawaii"]
 BOOK = Path("output/dinozaury_przedszkole_kawaii_letter")

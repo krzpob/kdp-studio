@@ -25,6 +25,7 @@ kdp-studio = "kdp_studio.cli:run"
 dev = [
     "mypy>=1.10",
     "pytest>=8.0",
+    "pytest-bdd>=9.0",
     "pytest-cov>=5.0",
     "ruff>=0.5",
     "types-pyyaml>=6.0",
@@ -64,4 +65,5 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+# NFR-14: scenariusze @ui (Selenium) biegną osobno: `uv run pytest -m ui`.
+addopts = "-ra -m 'not ui'"
