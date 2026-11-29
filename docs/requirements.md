@@ -38,6 +38,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-22 | ✅ | #59 | Poza MVP (etap 2 roadmapy). Specyfikacja: #53. `interior.pdf` składany przez program w `finalize`, druk jednostronny jako opcja (domyślnie włączony). |
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
 | FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. |
+| FR-25 | ⬜ | — | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki CLI z przeglądarki z planem kosztu przed płatną akcją. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -89,7 +90,7 @@ Wynik MVP to **jeden katalog** z grafikami i plikami metadanych. Każda grafika 
 - Strona „This book belongs to…” dopasowana do motywu kolorowanki, włączana przełącznikiem (FR-14). W MVP użytkownik robi ją ręcznie w Canvie.
 - Adapter Gemini API (Nano Banana). Architektura musi go umożliwiać od początku.
 - Adapter Adobe Firefly.
-- Interfejs graficzny (Streamlit, Gradio albo React).
+- Interfejs graficzny: FR-25 ([`ui.md`](ui.md)), Streamlit; React dopiero przy produkcie dla innych.
 - Publikacja w KDP.
 
 ## 3. Kluczowe decyzje
@@ -1523,6 +1524,10 @@ aplus:
 - **Pas nakładki a ramka z tekstem** (podgląd edytora 28.11.2026): na komputerze Amazon kładzie ramkę z tekstem nakładki na obrazie po prawej, na ok. 0,69–0,95 szerokości i prawie całej wysokości; na telefonie tekst jest pod obrazem. Program kładzie więc strony po stronie bez ramki, a pod ramką zostawia samo tło (`aplus.overlay_facts`: `text_side: right`, `text_width: 0.33`, marginesy i zachodzenie stron). Pierwsza wersja miała strony po prawej i ramka je zasłaniała.
 - **Sprawdzone na książkach z repozytorium:** wachlarz kotków wybiera pudrowy róż (ΔE 16,6) jak referencja, ciężarówek szałwię (20,5); wachlarz JPG ma ok. 0,4 MB.
 
+### ⬜ FR-25: Interfejs graficzny (poza MVP)
+
+Specyfikacja w osobnym pliku: [`docs/ui.md`](ui.md) (etap 4 roadmapy, zgłoszenie zbiorcze #95). W skrócie: Streamlit, tylko na własnym komputerze (`127.0.0.1`), UI wywołuje polecenia CLI zamiast własnej logiki, płatna akcja dopiero po potwierdzeniu planu i kosztu, a etapy od samego odczytu (UI-1, UI-2) do nowej książki bez terminala (UI-6).
+
 ## 7. Profile (konfiguracja YAML)
 
 Profile są danymi, nie kodem: strojenie jakości nie może wymagać zmian w Pythonie.
@@ -1864,7 +1869,7 @@ kdp-studio/
 | 2. PDF w skrypcie | FR-22 i FR-23: `interior.pdf` ze stronami wstępnymi (tytułowa do kolorowania albo FR-14, prawa autorskie, instrukcja) i pustymi stronami, druk jednostronny lub dwustronny | `interior.pdf` dla letter i kwadratu, w obu trybach druku, przechodzi kreator KDP bez błędów, a liczba stron zgadza się z okładką |
 | 3. Gemini | Adapter `GeminiImageProvider` i porównanie jakości z OpenAI | Przełączenie przez `--image-provider gemini` |
 | 3a. ComfyUI lokalnie | FR-18: adapter `ComfyUIImageProvider`, workflow użytkownika w formacie API, osobny prompt negatywny, limit 512 × 512 / 768 × 512 px | Książka dla wieku przedszkolnego i wczesnoszkolnego (letter i kwadrat) przechodzi `finalize` i QA na poziomie zbliżonym do OpenAI; dla starszych wieków z węzłem powiększania w workflow |
-| 4. UI | Streamlit albo Gradio (React dopiero przy produkcie dla innych) | Generowanie bez terminala |
+| 4. UI | FR-25 ([`ui.md`](ui.md)): Streamlit (wybrany 29.11.2026 zamiast Gradio), etapy UI-1–UI-7, #95 (React dopiero przy produkcie dla innych) | Generowanie bez terminala (po UI-6) |
 
 Stan na 17.11.2026 (sekcja 0): zakres etapu 1 jest zrobiony, a jego kryterium wyjścia (książka przyjęta przez kreator KDP) czeka na pierwsze złożenie w Canvie. Etap 1a (FR-14) ma kod; jego kryterium wyjścia wymaga prób na prawdziwych tematach. Etap 1b (FR-15) ma kod wszystkich trzech etapów; jego kryterium wyjścia wymaga próby w kreatorze KDP. Etap 1c ma gotową specyfikację.
 
