@@ -1,0 +1,53 @@
+# FR-25: Interfejs graficzny (Streamlit) ⬜
+
+Etap 4 roadmapy (`requirements.md`, §13): generowanie bez terminala. Zbiorcze zgłoszenie: #95.
+
+Ten dokument jest częścią specyfikacji z `requirements.md` i obowiązują w nim te same identyfikatory (FR, NFR, D). W `requirements.md` zostaje tylko krótki wpis FR-25 z odnośnikiem tutaj i wiersz w §0.
+
+## Cel i zakres
+
+- Jedna osoba, na własnym komputerze, w przeglądarce: przegląd książek, podgląd plików, uruchamianie kroków, poprawki między krokami.
+- Bez kont, bez wielu użytkowników, bez pracy na serwerze. Produkt dla innych to osobna decyzja (roadmapa: React dopiero wtedy).
+- Wybór Streamlit, nie Gradio (29.11.2026): KDP Studio to głównie przeglądanie i poprawianie książki między krokami (tabele pomysłów, galerie stron, podglądy), a nie formularz „dane → wynik”. Streamlit ma do tego edytowalne tabele (`st.data_editor`) i stabilne API. Długie zadania i przerywanie, mocną stronę Gradio, i tak obsługuje tu osobny proces CLI (niżej).
+
+## Zasady
+
+1. **UI robi tylko to, co umie CLI.** Każda akcja to wywołanie `kdp-studio …` z argumentami. Gdy przycisk potrzebuje czegoś, czego CLI nie ma, najpierw powstaje opcja w CLI (osobne zgłoszenie, przydatne też w terminalu), potem przycisk. Logika, walidacja i testy zostają w `pipeline/` i CLI.
+2. **Wyjątek: pliki, które użytkownik i tak edytuje ręcznie** (`ideas.json`, `aplus/texts.yaml`, plik parametrów książki FR-20). UI zapisuje je atomowo tymi samymi modelami Pydantic co CLI, a CLI sprawdza je przy następnym kroku, jak po edycji w edytorze.
+3. **Stan jest w plikach książki** (`manifest.json`, `ideas.json`, `kdp-studio.log`, FR-08, FR-17, NFR-09). UI nie trzyma własnego stanu książki, więc odświeżenie przeglądarki ani restart UI niczego nie gubią.
+4. **Płatna akcja tylko po potwierdzeniu.** Przed każdym krokiem z wywołaniami API UI pokazuje plan i szacowany koszt (`--plan --json`, #90) oraz wydatki i limit książki (FR-10). Bez potwierdzenia nic płatnego nie startuje.
+5. **Tylko lokalnie.** `kdp-studio ui` uruchamia Streamlit z adresem `127.0.0.1` podanym w argumencie, nie w pliku konfiguracji, i bez zbierania statystyk. Streamlit bez ustawień nasłuchuje na wszystkich interfejsach, a każdy, kto dotrze do UI, może wydawać pieniądze z klucza API. Klucz bierze proces CLI z `.env` jak dziś (`cli.run()`), UI go nie czyta i nie wyświetla.
+6. **Język:** UI po polsku, jak komunikaty CLI.
+
+## Architektura
+
+- Moduł `src/kdp_studio/ui/` (strony Streamlit, odczyt plików, uruchamianie procesu), dodatek `ui` w `pyproject.toml` (`uv sync --extra ui`), więc CLI i CI bez UI zostają lekkie (NFR-11). `pipeline/` nie importuje `ui/`; `tests/test_architecture.py` pilnuje tego jak SDK dostawców (NFR-02).
+- **Uruchamianie kroków:** osobny proces `kdp-studio …` (lista argumentów, bez powłoki) w wątku poza skryptem Streamlit, stan procesu poza sesją (np. `st.cache_resource`), więc odświeżenie strony go nie gubi. Postęp z wyjścia procesu i ze zdarzeń w `kdp-studio.log` (`step_start`, `step_end`, `api_call`). „Stop” kończy proces; FR-17 zostawia w manifeście to, co zdążyło się zrobić.
+- **Wynik:** kod wyjścia z §9.3 pokazany słowami: 0 gotowe, 1 błąd danych lub konfiguracji, 2 częściowo, 3 przekroczony limit kosztu, 4 błąd dostawcy.
+- **Zajęta książka:** `BookLock` (`.kdp-studio.lock`) pokazany jako zajęta książka, przyciski kroków nieaktywne.
+- **Odświeżanie widoku** w trakcie przebiegu przez fragment z `run_every`, nie pętlą z `st.rerun()`.
+- **Testy:** `streamlit.testing.v1.AppTest` z fałszywym CLI (skrypt zwracający ustalone kody wyjścia i log), bez prawdziwych wywołań API; mypy strict obejmuje `ui/`.
+
+## Etapy
+
+Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko odczyt, potem akcje bez kosztów, na końcu płatne.
+
+| Etap | Zakres | Zgłoszenie | Wywołania API |
+|---|---|---|---|
+| UI-1 | Przegląd książek z `output/`: status, strony, koszt, okładka, A+, opis, cena | #86 | nie |
+| UI-2 | Podgląd książki: galeria stron z pomysłem i QA, strony wstępne, okładka, opis, A+, `canva.md`, log | #87 | nie |
+| UI-3 | Uruchamianie CLI z UI na poleceniach bez kosztów: `finalize`, `price`; postęp, „Stop”, kody wyjścia | #88 | nie |
+| CLI | `images --redo page_07,…`, `aplus --redo-feature N` | #89 | — |
+| CLI | `--plan` (i `--json`): co zostanie zrobione i szacowany koszt, bez wywołań API | #90 | — |
+| UI-4 | Wygeneruj ponownie: zaznaczone strony i kolumny A+, plan i koszt, potwierdzenie | #91 | tak |
+| UI-5 | Edycja pomysłów (`ideas.json`), `ideas --redo`, metadane i części opisu KDP | #92 | tak (`--redo`) |
+| UI-6 | Nowa książka: formularz → plik FR-20 → `ideas --config-file`, kolejne kroki albo `generate` | #93 | tak |
+| UI-7 | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
+
+**Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala. UI-7 dokłada resztę poleceń.
+
+## Poza zakresem
+
+- Wielu użytkowników, logowanie, praca na serwerze, udostępnianie przez internet.
+- Edycja grafik w UI (rysowanie, kadrowanie): poprawki obrazów nadal w zewnętrznym programie, a CLI wykrywa ręcznie podmienione pliki (FR-17).
+- Publikacja w KDP z UI.
