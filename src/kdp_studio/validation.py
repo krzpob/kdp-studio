@@ -6,17 +6,21 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
+from kdp_studio.characters import canonical, cast_ids, fold, mentions
 from kdp_studio.config import AppConfig
 from kdp_studio.models import (
+    MAX_CHARACTERS,
     PAGES_MAX,
     PAGES_MIN,
     BookSpec,
+    Character,
     UserScene,
     pages_in_book,
     pages_per_image,
 )
 
 KDP_MIN_BOOK_PAGES = 24  # minimum KDP dla paperbacka
+LOOK_AIM_CHARS = 300  # FR-27: wygląd bohatera jest w każdym prompcie obrazu
 
 
 class InputValidationError(Exception):
@@ -89,6 +93,53 @@ def _check_key(option: str, value: str | None, keys: list[str], errors: list[str
     return True
 
 
+def _repeated(values: Iterable[str]) -> bool:
+    keys = [fold(value).casefold() for value in values]
+    return len(set(keys)) < len(keys)
+
+
+def check_characters(
+    characters: Sequence[Character], scenes: Sequence[UserScene] = ()
+) -> tuple[list[str], list[str]]:
+    """Błędy i ostrzeżenia o bohaterach (FR-27), także w polu `characters` własnych scen."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    ids = cast_ids(characters)
+    if len(characters) > MAX_CHARACTERS:
+        errors.append(
+            f"--character: najwyżej {MAX_CHARACTERS} bohaterów (podano {len(characters)}), "
+            "bo ich wygląd jest w każdym prompcie obrazu"
+        )
+    if _repeated(ids):
+        errors.append("--character: imiona bohaterów muszą być różne")
+    if _repeated(c.look for c in characters):
+        errors.append("--character: bohaterowie muszą się różnić wyglądem")
+    for number, character in enumerate(characters, start=1):
+        who = f"bohater {number}"
+        errors += [
+            f"--character: {who}: wygląd zawiera imię „{name}”, a trafia do promptów obrazu "
+            "i model mógłby je napisać na stronie. Opisz sam wygląd"
+            for name in dict.fromkeys(ids)
+            if mentions(character.look, name)
+        ]
+        if not character.look.isascii():
+            warnings.append(
+                f"{who}: opisz wygląd po angielsku, bo trafia do promptów obrazu bez tłumaczenia"
+            )
+        if len(character.look) > LOOK_AIM_CHARS:
+            warnings.append(
+                f"{who}: wygląd ma {len(character.look)} znaków i wydłuża każdy prompt obrazu "
+                f"(cel: do {LOOK_AIM_CHARS})"
+            )
+    for number, scene in enumerate(scenes, start=1):
+        known = f"bohaterowie książki: {_allowed(ids)}" if ids else "książka nie ma bohaterów"
+        errors += [
+            f"--scenes: scena {number}: nieznany bohater „{name}” ({known})"
+            for name in canonical(characters, scene.characters)[1]
+        ]
+    return errors, warnings
+
+
 def validate_book_spec(
     *,
     theme: str | None,
@@ -102,6 +153,7 @@ def validate_book_spec(
     instructions: bool | None = None,
     single_sided: bool | None = None,
     scenes: Sequence[UserScene] = (),
+    characters: Sequence[Character] = (),
 ) -> ValidationResult:
     """Sprawdza wszystkie parametry i zwraca BookSpec z ostrzeżeniami.
 
@@ -165,6 +217,10 @@ def validate_book_spec(
             else:
                 warnings.append(message)
 
+    character_errors, character_warnings = check_characters(characters, scenes)
+    errors += character_errors
+    warnings += character_warnings
+
     if errors:
         raise InputValidationError(errors)
 
@@ -179,5 +235,6 @@ def validate_book_spec(
         market=market,
         single_sided=single_sided,
         scenes=tuple(scenes),
+        characters=tuple(characters),
     )
     return ValidationResult(spec=spec, warnings=warnings)

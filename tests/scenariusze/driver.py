@@ -57,6 +57,10 @@ class Driver(Protocol):
         """Cała książka z własnych scen, po jednej na stronę."""
         ...
 
+    def new_book_with_character(self, theme: str, pages: int, name: str, look: str) -> Result:
+        """Cała książka z bohaterem, którego model wstawia do scen po imieniu."""
+        ...
+
     def redo_pages(self, pages: list[int]) -> Result:
         """Nowe grafiki wybranych stron, reszta bez zmian."""
         ...

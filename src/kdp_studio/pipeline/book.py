@@ -16,6 +16,7 @@ from types import TracebackType
 
 from pydantic import ValidationError
 
+from kdp_studio.characters import canonical, cast_ids
 from kdp_studio.models import BookIdeas, BookPrompts, BookSpec, PagePrompt
 from kdp_studio.pipeline.belongs_to import FRONT_NAME
 from kdp_studio.pipeline.manifest import (
@@ -106,6 +107,7 @@ def spec_from_manifest(manifest: Manifest) -> BookSpec:
         market=data.market,
         single_sided=data.single_sided,
         scenes=tuple(data.scenes or ()),
+        characters=tuple(data.characters or ()),
     )
 
 
@@ -134,6 +136,13 @@ def check_assignment(manifest: Manifest, ideas: BookIdeas) -> list[str]:
     pages = manifest.input.pages
     if len(ids) < pages:
         errors.append(f"{IDEAS_FILE}: {len(ids)} pomysłów, a książka ma {pages} stron")
+    characters = manifest.input.characters or []
+    for idea in ideas.pages:  # FR-27: literówka w imieniu wyłączyłaby kontrolę bohatera w QA
+        for name in canonical(characters, idea.cast or [])[1]:
+            heroes = ", ".join(cast_ids(characters)) or "brak"
+            errors.append(
+                f"{IDEAS_FILE}: {idea.id}: cast: nieznany bohater „{name}” (bohaterowie: {heroes})"
+            )
     known = set(ids)
     used: dict[str, str] = {}
     for page in manifest.pages:

@@ -60,6 +60,31 @@ uv run kdp-studio ideas --theme "Przygody liska" --age przedszkole --style kawai
 
 Z `--qa` strona, której nie uda się narysować z Twojej sceny, może dostać scenę zapasową wymyśloną przez model (`"source": "model"` w `ideas.json`). `images` ostrzega o każdej takiej zamianie i podaje, jak wrócić do swojej sceny.
 
+### Bohaterowie książki (FR-27)
+
+Chcesz mieć te same postacie na większości stron? Opisz bohatera w pliku. Wygląd napisz po angielsku, bo trafia bez tłumaczenia do promptu każdej strony:
+
+```md
+# Look
+small ginger kitten with a striped scarf and a bell on the collar
+
+# Name
+Feliks
+
+# Personality
+ciekawski, trochę niezdarny
+```
+
+```bash
+uv run kdp-studio ideas --theme "Zimowe przygody" --age przedszkole --style kawaii --character @bohaterowie/feliks.md
+```
+
+Flagę możesz powtórzyć, najwyżej dla 3 bohaterów. Jeśli wystarczy sam wygląd, wpisz go zamiast pliku: `--character "plump badger with round glasses"`. Plik może też być w YAML, z polami `look`, `name` i `personality`. W pliku parametrów książki (FR-20) `characters` to lista takich opisów albo ścieżek (`file: bohaterowie/feliks.md`), a w pliku scen (FR-26) możesz dodać do sceny `characters: [Feliks]`.
+
+Imię i charakter dostaje tylko model, który wymyśla sceny. Model obrazu mógłby napisać imię na stronie, dlatego program zamienia je w promptach na początek opisu wyglądu, np. „the small ginger kitten”. Nazwy użyte zamiast imion pokazuje przed pierwszym wywołaniem API. Najlepiej sprawdza się imię z jednego słowa.
+
+Bohaterowie mają być na co najmniej 70% stron (`diversity.character_share` w `settings.yaml`). Program to liczy, a gdy ich brakuje, próbuje poprawić pomysły. `--qa` odrzuca strony, na których brakuje bohatera albo jego stroju lub znaków szczególnych. Twarz i proporcje mogą się jednak różnić między stronami. Nie opisuj znanych postaci ani prawdziwych osób: program jeszcze nie sprawdza chronionych nazw w opisach (FR-21).
+
 ### Strona „This book belongs to…” (FR-14)
 
 Polecenie `kdp-studio belongs-to <katalog>` dodaje do książki stronę wstępną z miejscem na imię właściciela, w motywie i stylu kolorowanki. Działa po kroku `images`, także na książce już gotowej, i wtedy odświeża `canva.md`. `generate --belongs-to-page` robi to samo jako krok między `images` a `finalize`. Model obrazu rysuje tylko ramkę z elementami motywu wokół pustej tabliczki. Napis „This book belongs to:” i linię na imię wpisuje program czcionką Fredoka (SIL OFL, `assets/fonts/`). Dla najmłodszych są to litery konturowe, które też można pokolorować.
@@ -138,7 +163,7 @@ uv run kdp-studio images output/<książka> --config-file ksiazki/kotki.yaml
 uv run kdp-studio ideas --config-file output/<książka>/manifest.json --theme "Kotki w ogrodzie"
 ```
 
-`images`, `belongs-to`, `front-matter` i `cover` biorą z pliku ustawienia swojego kroku, a temat, wiek, styl, format, liczba stron, rynek i własne sceny muszą się zgadzać z książką.
+`images`, `belongs-to`, `front-matter` i `cover` biorą z pliku ustawienia swojego kroku, a temat, wiek, styl, format, liczba stron, rynek, własne sceny i bohaterowie muszą się zgadzać z książką.
 
 ### A+ Content (FR-24)
 

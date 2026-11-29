@@ -34,9 +34,11 @@ from kdp_studio.book_input import (
     book_mismatch,
     load_book_file,
     load_scenes,
+    parse_character_flags,
     resolve_input,
     source_errors,
 )
+from kdp_studio.characters import cast_ids, image_anchors, references
 from kdp_studio.config import (
     CMYK_PROFILE_ENV,
     MAX_CONCURRENCY,
@@ -51,11 +53,13 @@ from kdp_studio.config import (
     load_config,
 )
 from kdp_studio.models import (
+    MAX_CHARACTERS,
     PAGES_MAX,
     PAGES_MIN,
     BookIdeas,
     BookMetadata,
     BookSpec,
+    Character,
     UserScene,
     pages_in_book,
     pages_per_image,
@@ -381,6 +385,16 @@ ScenesOpt = Annotated[
         "dla QA. Liczba stron to liczba scen.",
     ),
 ]
+CharacterOpt = Annotated[
+    list[str] | None,
+    typer.Option(
+        "--character",
+        help="Bohater obecny na większości stron (FR-27): sam wygląd po angielsku albo @plik "
+        "z polami look, name i personality (YAML albo tekst z nagłówkami # Look, # Name, "
+        f"# Personality). Można powtórzyć, najwyżej {MAX_CHARACTERS} bohaterów. Imię i charakter "
+        "nie trafiają do promptów obrazu.",
+    ),
+]
 StrictOpt = Annotated[
     bool | None,
     typer.Option("--strict/--no-strict", help="Za mało stron dla KDP to błąd, nie ostrzeżenie."),
@@ -555,6 +569,15 @@ def _scenes_file(path: Path | None) -> list[UserScene] | None:
         raise _fail(e.errors) from e
 
 
+def _characters(values: list[str] | None) -> list[Character] | None:
+    if not values:
+        return None
+    try:
+        return parse_character_flags(values)
+    except BookInputError as e:
+        raise _fail(e.errors) from e
+
+
 def _resolve(
     config: AppConfig,
     config_file: Path | None,
@@ -595,6 +618,7 @@ def _book_spec(config: AppConfig, resolved: Resolved) -> BookSpec:
             instructions=inp.instructions,
             single_sided=inp.single_sided,
             scenes=scenes,
+            characters=inp.characters or [],
         )
     except InputValidationError as e:
         raise _fail(source_errors(e.errors, resolved)) from e
@@ -606,6 +630,13 @@ def _book_spec(config: AppConfig, resolved: Resolved) -> BookSpec:
         f"({plural(spec.pages_in_book, 'strona', 'strony', 'stron')} książki, "
         f"druk {'jednostronny' if spec.single_sided else 'dwustronny'})."
     )
+    if spec.characters:
+        named = zip(cast_ids(spec.characters), references(spec.characters), strict=True)
+        typer.echo(
+            "Bohaterowie (w nawiasie nazwa w scenach i promptach obrazu): "
+            + ", ".join(f"{cast_id} ({reference})" for cast_id, reference in named)
+            + "."
+        )
     return spec
 
 
@@ -1173,6 +1204,7 @@ def ideas(
     market: MarketOpt = None,
     pages: PagesOpt = None,
     scenes: ScenesOpt = None,
+    character: CharacterOpt = None,
     strict: StrictOpt = None,
     output_dir: OutputDirOpt = None,
     review_ideas: ReviewOpt = None,
@@ -1203,6 +1235,8 @@ def ideas(
             raise _fail(["--redo działa na istniejącej książce: nie podawaj --theme/--age/--style"])
         if scenes is not None:
             raise _fail(["--redo działa na istniejącej książce: nie podawaj --scenes"])
+        if character:
+            raise _fail(["--redo: bohaterowie książki są w manifeście, nie podawaj --character"])
         if market is not None:
             raise _fail(["--redo: rynek książki jest w manifeście, nie podawaj --market"])
         if single_sided is not None:
@@ -1232,6 +1266,7 @@ def ideas(
             format=format_,
             pages=pages,
             scenes=_scenes_file(scenes),
+            characters=_characters(character),
             market=market,
             strict=strict,
             output_dir=None if output_dir is None else str(output_dir),
@@ -2538,6 +2573,7 @@ def generate(
     market: MarketOpt = None,
     pages: PagesOpt = None,
     scenes: ScenesOpt = None,
+    character: CharacterOpt = None,
     strict: StrictOpt = None,
     output_dir: OutputDirOpt = None,
     concurrency: ConcurrencyOpt = None,
@@ -2571,6 +2607,7 @@ def generate(
             format=format_,
             pages=pages,
             scenes=_scenes_file(scenes),
+            characters=_characters(character),
             market=market,
             strict=strict,
             output_dir=None if output_dir is None else str(output_dir),
@@ -2840,6 +2877,8 @@ def _report_diversity(ideas: BookIdeas) -> None:
         f"czynności {_counts(report.actions)}; miejsca {_counts(report.settings)}; "
         f"przedmioty {_counts(report.elements)}.{fixes}"
     )
+    if report.cast:
+        typer.echo(f"  strony z bohaterami: {_counts(report.cast)}")
     if ideas.theme_anchors:
         typer.echo(f"  motywy tematu bez limitu: {', '.join(ideas.theme_anchors)}")
 
@@ -3115,7 +3154,7 @@ def _cover_run(
             provider=images,
             quality=setup.quality,
             style=book_style(spec, config),
-            theme=ideas.theme_anchors,
+            theme=image_anchors(ideas.theme_anchors, run.spec.characters),
             settings=settings.cover,
             geometry=geometry,
             raw_dir=raw_dir,

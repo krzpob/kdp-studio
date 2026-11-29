@@ -18,7 +18,7 @@ import shutil
 import tempfile
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Protocol
@@ -26,8 +26,9 @@ from typing import Literal, Protocol
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from kdp_studio.characters import canonical, cast_ids, subjects, without_names
 from kdp_studio.config import AppConfig, BelongsToAge, BelongsToSettings, PostprocessParams
-from kdp_studio.models import BookIdeas, BookSpec
+from kdp_studio.models import BookIdeas, BookSpec, Character
 from kdp_studio.pipeline.fonts import FontError, load_font
 from kdp_studio.pipeline.output import RAW_DIR, REJECTED_DIR, write_bytes_atomic
 from kdp_studio.pipeline.postprocess import (
@@ -59,12 +60,24 @@ MIN_FONT_SCALE = 0.4  # napis nie zmniejsza się bardziej, niż do 40% rozmiaru 
 # --- Prompt --------------------------------------------------------------------------------
 
 
-def theme_elements(ideas: BookIdeas, pages: int, count: int = 3) -> list[str]:
-    """Główna postać i najczęstsze przedmioty stron książki (bez zapasu), deterministycznie."""
+def theme_elements(
+    ideas: BookIdeas, pages: int, count: int = 3, characters: Sequence[Character] = ()
+) -> list[str]:
+    """Główna postać i najczęstsze przedmioty stron książki (bez zapasu), deterministycznie.
+
+    W książce z bohaterami (FR-27) główną postacią jest ten z największej liczby stron,
+    nazwany wyglądem, a nie imieniem.
+    """
     book = ideas.pages[:pages]
-    subjects = Counter(i.subject for i in book if i.subject)
-    chosen: list[str] = [subjects.most_common(1)[0][0]] if subjects else []
-    elements = Counter(e.strip().lower() for i in book for e in i.elements if e.strip())
+    heroes = dict(zip(cast_ids(characters), subjects(characters), strict=True))
+    kinds = Counter(
+        heroes[name] for i in book for name in canonical(characters, i.cast or [])[0]
+    ) or Counter(i.subject for i in book if i.subject)
+    chosen: list[str] = [kinds.most_common(1)[0][0]] if kinds else []
+    # Imiona znikają przed zmianą na małe litery, bo potem wyglądają jak zwykłe słowa.
+    elements = Counter(
+        without_names(e, characters).strip().lower() for i in book for e in i.elements if e.strip()
+    )
     for element, _ in elements.most_common():
         if len(chosen) >= count:
             break
@@ -73,11 +86,16 @@ def theme_elements(ideas: BookIdeas, pages: int, count: int = 3) -> list[str]:
     return chosen
 
 
+def prompt_theme(spec: BookSpec, ideas: BookIdeas) -> str:
+    """Tytuł książki jako temat w prompcie obrazu: bez imion bohaterów (FR-27)."""
+    return " ".join(without_names(ideas.book.title, spec.characters).lower().split())
+
+
 def belongs_to_prompt(spec: BookSpec, config: AppConfig, ideas: BookIdeas) -> tuple[str, list[str]]:
     """Prompt ramki i użyte elementy motywu. Blok stylu jak na stronach, bez „no frame”."""
     settings = config.settings.belongs_to_page
-    elements = theme_elements(ideas, spec.pages)
-    theme = " ".join(ideas.book.title.lower().split())
+    elements = theme_elements(ideas, spec.pages, characters=spec.characters)
+    theme = prompt_theme(spec, ideas)
     decorated = f", decorated with {', '.join(elements)}" if elements else ""
     composition = " ".join(settings.composition.split()).rstrip(" .")
     scene = (

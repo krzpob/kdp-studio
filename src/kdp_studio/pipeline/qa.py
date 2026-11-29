@@ -15,6 +15,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from kdp_studio.characters import canonical, cast_ids, without_names
 from kdp_studio.config import AppConfig
 from kdp_studio.models import BookIdeas, BookSpec, PageIdea
 from kdp_studio.providers.base import Usage, VisionProvider
@@ -27,6 +28,7 @@ Criterion = Literal[
     "detail_level",
     "scene_mismatch",
     "theme_unclear",
+    "character_mismatch",
     "other",
 ]
 
@@ -78,8 +80,8 @@ book: line weight {line}; subjects {subjects}; background {background}; color-in
 {fill_areas}.
 - scene_mismatch: {scene_rule}
 - theme_unclear: {theme_rule}
-- other: any other defect that would make a buyer return the book (cut-off subject, \
-deformed anatomy that looks broken, mostly empty page).
+{character_rule}- other: any other defect that would make a buyer return the book \
+(cut-off subject, deformed anatomy that looks broken, mostly empty page).
 
 Calibration:
 - A typical page from a good coloring book passes. Do not reject for matters of taste, small \
@@ -97,7 +99,7 @@ Style of the book: {style}
 Theme of the book: {theme}
 Page scene: {title}. {scene}
 Key elements: {elements}
-"""
+{characters}"""
 
 
 PAGE_TEXT_RULE = "any letters, words, numbers, signatures, logos or watermarks."
@@ -109,6 +111,14 @@ PAGE_THEME_RULE = (
     "Drawn hints such as snowflakes, icicles, snow on the ground or scarves in a winter book "
     "are enough."
 )
+# FR-27: tylko w książce z bohaterami. Na stronie, która ma kogoś pokazać, nie może go zabraknąć.
+CHARACTER_RULE = (
+    "- character_mismatch: {missing}a character listed at the end is drawn as a different kind "
+    "of character, or without its outfit or distinguishing marks. The page is black and white, "
+    "so ignore colors in the descriptions. Small differences in face, proportions, pose or how "
+    "simply a detail is drawn are fine, and so is a detail hidden by the pose.\n"
+)
+CHARACTER_MISSING = "a character listed at the end is missing from the page, or "
 # FR-14: napis i linię na imię dokłada program, więc kryteria text i scene_mismatch się zmieniają.
 BELONGS_TO_TEXT_RULE = (
     "any letters, words, numbers, signatures, logos or watermarks other than the printed line "
@@ -150,8 +160,21 @@ def _format(
     text_rule: str = PAGE_TEXT_RULE,
     scene_rule: str = PAGE_SCENE_RULE,
     theme_rule: str = PAGE_THEME_RULE,
+    cast: list[str] | None = None,
 ) -> str:
+    """`cast` to bohaterowie sceny (FR-27). None: nie wiadomo, kto jest na stronie (strony
+    wstępne, scena bez `cast`), więc sprawdzany jest tylko wygląd narysowanych."""
     age = config.ages[spec.age]
+    looks = [
+        f"- {character.look}"
+        for cast_id, character in zip(cast_ids(spec.characters), spec.characters, strict=True)
+        if cast is None or cast_id in cast
+    ]
+    character_rule = characters = ""
+    if looks:
+        character_rule = CHARACTER_RULE.format(missing="" if cast is None else CHARACTER_MISSING)
+        heading = "Characters that may appear" if cast is None else "Characters on this page"
+        characters = f"{heading}:\n" + "\n".join(looks) + "\n"
     return QA_INSTRUCTIONS.format(
         audience=age.name,
         line=age.line,
@@ -166,6 +189,8 @@ def _format(
         scene_rule=scene_rule,
         theme=theme,
         theme_rule=theme_rule,
+        character_rule=character_rule,
+        characters=characters,
     )
 
 
@@ -176,8 +201,16 @@ def book_theme(book: BookIdeas) -> str:
 
 
 def qa_instructions(spec: BookSpec, config: AppConfig, idea: PageIdea, theme: str = "-") -> str:
+    cast = None if idea.cast is None else canonical(spec.characters, idea.cast)[0]
     return _format(
-        spec, config, title=idea.title, scene=idea.scene, elements=idea.elements, theme=theme
+        spec,
+        config,
+        title=idea.title,
+        # Te same odnośniki co w prompcie obrazu: model z wizją nie zna imion (FR-27).
+        scene=without_names(idea.scene, spec.characters),
+        elements=[without_names(e, spec.characters) for e in idea.elements],
+        theme=theme,
+        cast=cast,
     )
 
 
