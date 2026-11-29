@@ -30,12 +30,12 @@ Ten dokument jest częścią specyfikacji z `requirements.md` i obowiązują w n
 
 ## Etapy
 
-Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko odczyt, potem akcje bez kosztów, na końcu płatne.
+Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko odczyt, potem akcje bez kosztów, na końcu płatne. Kolejność według tabeli: UI-2 przed UI-1 (zmiana 29.11.2026), bo lista bez strony książki daje mało, a strona książki działa sama, więc lista od razu prowadzi do gotowych szczegółów.
 
 | Etap | Zakres | Zgłoszenie | Wywołania API |
 |---|---|---|---|
-| UI-1 | Przegląd książek z `output/`: status, strony, koszt, okładka, A+, opis, cena | #86 | nie |
-| UI-2 | Podgląd książki: galeria stron z pomysłem i QA, strony wstępne, okładka, opis, A+, `canva.md`, log | #87 | nie |
+| UI-2 | Szkielet aplikacji (`kdp-studio ui`, dodatek `ui`, nawigacja) i podgląd książki z parametrem `?book=` w adresie: galeria stron z pomysłem i QA, strony wstępne, okładka, opis, A+, `canva.md`, log | #87 | nie |
+| UI-1 | Lista książek z `output/` jako strona startowa: status, strony, koszt, okładka, A+, opis, cena; kliknięcie otwiera podgląd z UI-2 | #86 | nie |
 | UI-3 | Uruchamianie CLI z UI na poleceniach bez kosztów: `finalize`, `price`; postęp, „Stop”, kody wyjścia | #88 | nie |
 | CLI | `images --redo page_07,…`, `aplus --redo-feature N` | #89 | — |
 | CLI | `--plan` (i `--json`): co zostanie zrobione i szacowany koszt, bez wywołań API | #90 | — |
