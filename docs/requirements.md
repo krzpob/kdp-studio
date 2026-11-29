@@ -40,7 +40,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. |
 | FR-25 | ⬜ | — | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki CLI z przeglądarki z planem kosztu przed płatną akcją. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
 | FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52). |
-| FR-27 | ✅ | — | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Kontrola chronionych nazw w opisach czeka na FR-21 (#52). |
+| FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Kontrola chronionych nazw w opisach czeka na FR-21 (#52). |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
