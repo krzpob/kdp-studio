@@ -132,6 +132,15 @@ class CoverGeometry:
             round(bottom * self.dpi),
         )
 
+    def spine_band_px(self, overlap_in: float) -> RectPx:
+        """Pas na grzbiecie na całą wysokość: grzbiet i równa zakładka na tył i przód.
+
+        Zakładka w pikselach w dół, więc pas nie wejdzie w strefę, która zaczyna się
+        w odległości `overlap_in` od zgięcia."""
+        left, top, right, bottom = self.px(self.spine_panel)
+        overlap = int(overlap_in * self.dpi + 1e-6)
+        return left - overlap, top, right + overlap, bottom
+
     def summary(self) -> dict[str, object]:
         """Geometria do manifestu (cale, zaokrąglone do 0.000001")."""
 

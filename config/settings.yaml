@@ -257,6 +257,18 @@ cover:
   back_text_pt: 16              # opis z metadanych na tyle (back_text: true)
   back_text_min_pt: 10
   back_text_max_height: 0.3     # opis zajmuje najwyżej tyle wysokości strefy tyłu
+  # Pas na grzbiecie zamiast wygładzenia, gdy żadna próba tyłu nie przejdzie kontroli styku
+  # (--spine-band). Kolor wybiera program z palety przodu: z dość częstych, innych niż tło
+  # i stabilnych w druku wygrywa odcień najbliższy hue, a bez niego najbardziej nasycony.
+  spine_band:
+    enabled: false
+    overlap_in: 0.125           # zakładka na tył i na przód, równa; najwyżej kdp_cover.safe_in
+    hue: red                    # red, orange, yellow, green, turquoise, blue, purple, pink
+    hue_tolerance: 25           # tyle stopni od odcienia hue (kąt w Lab)
+    min_chroma: 35              # nasycenie w Lab, od którego kolor liczy się jako hue
+    min_delta_e: 25             # różnica (ΔE) od barw przy krawędziach pasa
+    min_share: 0.01             # kolor zajmuje co najmniej tyle okładki
+    color_rgb: null             # ręczny kolor, np. [190, 30, 45], zamiast wyboru z palety
   cmyk:
     # Profil ICC do konwersji RGB → CMYK (nie trafia do PDF). KDP żadnego nie wskazuje. Domyślnie
     # SWOP 2013 (CRPC5, TAC 300%) z rejestru ICC, dołączony do repozytorium (licencja IDEAlliance

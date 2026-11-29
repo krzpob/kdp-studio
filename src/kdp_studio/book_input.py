@@ -59,6 +59,7 @@ class CoverInput(_Input):
     color: bool | None = None
     select_pages: bool | None = None
     back_text: bool | None = None
+    spine_band: bool | None = None
     qa: bool | None = None
     image_quality: ImageQuality | None = None
     max_cost: Annotated[float, Field(gt=0)] | None = None
@@ -254,6 +255,7 @@ def settings_defaults(config: AppConfig) -> BookInput:
             color=cover.colorize,
             select_pages=cover.select_pages,
             back_text=cover.back_text,
+            spine_band=cover.spine_band.enabled,
             qa=cover.qa,
             image_quality=s.image_quality,
             max_cost=s.max_cost_usd,

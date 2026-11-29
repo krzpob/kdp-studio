@@ -25,6 +25,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from kdp_studio.config import CoverSettings
+from kdp_studio.pipeline.cover_band import SpineBand
+from kdp_studio.pipeline.cover_colors import hex_color
 from kdp_studio.pipeline.cover_geometry import CoverGeometry, RectPx
 from kdp_studio.pipeline.fonts import load_font
 from kdp_studio.pipeline.registration import ecc_affine, warp_back
@@ -74,6 +76,8 @@ class CoverBuild:
     title_contrast: float = 0.0  # kontrast WCAG tytułu z tłem
     back_painted: bool = False  # tło tyłu i grzbietu z modelu (etap 3)
     back_text: bool = False  # opis z metadanych na tyle
+    spine_band: SpineBand | None = None  # pas na grzbiecie zamiast wygładzonego styku
+    spine_contrast: float | None = None  # kontrast WCAG tekstu grzbietu z pasem
 
 
 # --- Pomocnicze ----------------------------------------------------------------------------
@@ -615,6 +619,15 @@ def place_spine(
 # --- Całość --------------------------------------------------------------------------------
 
 
+def place_spine_band(
+    layers: CoverLayers, geometry: CoverGeometry, settings: CoverSettings, band: SpineBand
+) -> RectPx:
+    """Jednolity pas w warstwie koloru; tekst grzbietu (K100) zostaje nad nim."""
+    rect = geometry.spine_band_px(settings.spine_band.overlap_in)
+    layers.color.paste(band.rgb, rect)
+    return rect
+
+
 Colorize = Callable[[Image.Image], Image.Image]
 PaintBack = Callable[[Image.Image], Image.Image]  # gotowy przód → tył z grzbietem (RGB)
 
@@ -637,10 +650,13 @@ def build_cover(
     colorize: Colorize | None = None,
     paint_back: PaintBack | None = None,
     back_text: str | None = None,
+    spine_band: Callable[[], SpineBand | None] | None = None,
 ) -> CoverBuild:
     """Okładka w warstwach. `colorize(szkic przodu) -> obraz RGB` to kolor z modelu (etap 2);
     bez niego przód zostaje szkicem na białym tle. `paint_back(gotowy przód) -> tył z
-    grzbietem` (etap 3) działa tylko po pokolorowaniu przodu. `back_text`: opis na tyle."""
+    grzbietem` (etap 3) działa tylko po pokolorowaniu przodu. `back_text`: opis na tyle.
+    `spine_band` (po `paint_back`): pas na grzbiecie albo None, gdy styk jest dobry lub
+    wygładzony."""
     layers = CoverLayers.blank(geometry.size_px)
     with Image.open(front_page) as img:
         front = img.convert("L")
@@ -683,6 +699,11 @@ def build_cover(
                 back = back.resize(size, Image.Resampling.LANCZOS)
             layers.color.paste(back.convert("RGB"), (0, 0))
             build.back_painted = True
+            build.spine_band = spine_band() if spine_band is not None else None
+            if build.spine_band is not None:
+                build.placements["spine_band"] = place_spine_band(
+                    layers, geometry, settings, build.spine_band
+                )
 
     if text_block is not None:
         build.placements["back_text"] = paste_back_text(
@@ -718,6 +739,15 @@ def check_readability(
             f"słaby kontrast tytułu z tłem ({build.title_contrast:g}:1, "
             f"zalecane ≥ {settings.title_min_contrast:g}:1)"
         )
+    if build.spine_band is not None and build.spine_text:  # tekst grzbietu to czerń K100
+        band = np.array(build.spine_band.rgb)
+        build.spine_contrast = round(contrast_ratio(np.zeros(3), band), 2)
+        if build.spine_contrast < settings.title_min_contrast:
+            build.warnings.append(
+                f"słaby kontrast tekstu grzbietu z pasem {hex_color(build.spine_band.rgb)} "
+                f"({build.spine_contrast:g}:1, zalecane ≥ {settings.title_min_contrast:g}:1): "
+                "wybierz jaśniejszy kolor (cover.spine_band.color_rgb)"
+            )
 
 
 def check_placements(build: CoverBuild, geometry: CoverGeometry) -> None:
@@ -726,8 +756,15 @@ def check_placements(build: CoverBuild, geometry: CoverGeometry) -> None:
     back = geometry.px(geometry.key_back)
     spine = geometry.px(geometry.live_spine)
     barcode = geometry.px(geometry.barcode)
+    band = build.placements.get("spine_band")
     problems = []
+    if band is not None and _overlaps(band, barcode):
+        problems.append("pas na grzbiecie wchodzi w pole kodu kreskowego")
     for name, rect in build.placements.items():
+        if name == "spine_band":
+            continue
+        if band is not None and name != "spine_text" and _overlaps(rect, band):
+            problems.append(f"pas na grzbiecie zasłania {name}")
         on_back = name.startswith("thumbnail") or name == "back_text"
         zone = spine if name == "spine_text" else back if on_back else front
         if not _inside(rect, zone):

@@ -322,6 +322,19 @@ class CoverBackInfo(_Model):
     seam_passed: bool | None = None
 
 
+class CoverSpineBandInfo(_Model):
+    """Pas na grzbiecie, który zakrył niezgodny styk tyłu z przodem (`--spine-band`)."""
+
+    rgb: tuple[int, int, int]
+    source: Literal["palette", "config"]  # paleta przodu albo color_rgb
+    share: float  # udział koloru na okładce (0–1)
+    delta_e: float  # najmniejsza różnica od barw przy krawędziach pasa
+    print_delta_e: float  # zmiana koloru w druku (CMYK)
+    width_in: float  # grzbiet + 2 × overlap_in
+    overlap_in: float
+    text_contrast: float | None = None  # kontrast WCAG tekstu grzbietu z pasem
+
+
 class CoverSelectionInfo(_Model):
     """Propozycja stron modelem z wizją (arkusz kontaktowy, etap 3)."""
 
@@ -350,6 +363,7 @@ class CoverInfo(_Model):
     template: CoverTemplateInfo | None = None
     front: CoverFrontInfo | None = None
     back: CoverBackInfo | None = None
+    spine_band: CoverSpineBandInfo | None = None
     back_text: bool = False
     qa: CoverQAResult | None = None
     qa_error: str | None = None

@@ -448,6 +448,23 @@ DEFAULT_OUTPAINT_PROMPT = (
 )
 
 
+SpineBandHue = Literal["red", "orange", "yellow", "green", "turquoise", "blue", "purple", "pink"]
+ColorChannel = Annotated[int, Field(ge=0, le=255)]
+
+
+class SpineBandSettings(_Strict):
+    """Pas na grzbiecie zamiast wygładzenia, gdy żadna próba tyłu nie przejdzie kontroli styku."""
+
+    enabled: bool = False  # --spine-band/--no-spine-band
+    overlap_in: Annotated[float, Field(gt=0)] = 0.125  # na tył i na przód, po równo
+    hue: SpineBandHue = "red"  # preferowany odcień z palety przodu
+    hue_tolerance: Annotated[float, Field(ge=0, le=180)] = 25  # kąt odcienia w Lab, stopnie
+    min_chroma: Annotated[float, Field(ge=0)] = 35  # nasycenie (Lab), od którego liczy się odcień
+    min_delta_e: Annotated[float, Field(ge=0)] = 25  # różnica od barw przy krawędziach pasa
+    min_share: Annotated[float, Field(ge=0, le=1)] = 0.01  # udział koloru na okładce
+    color_rgb: tuple[ColorChannel, ColorChannel, ColorChannel] | None = None  # ręczny kolor
+
+
 class CoverSettings(_Strict):
     """Nasze ustawienia okładki (FR-15)."""
 
@@ -504,6 +521,7 @@ class CoverSettings(_Strict):
     back_text_pt: Annotated[float, Field(gt=0)] = 16
     back_text_min_pt: Annotated[float, Field(gt=0)] = 10
     back_text_max_height: Annotated[float, Field(gt=0, lt=0.6)] = 0.3  # część strefy tyłu
+    spine_band: SpineBandSettings = SpineBandSettings()
     cmyk: CmykSettings = CmykSettings()
     template_colors: TemplateColors = TemplateColors()
     template_tolerance_in: Annotated[float, Field(gt=0)] = 0.01

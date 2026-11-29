@@ -14,6 +14,7 @@ Warstwy okładki:
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -191,6 +192,18 @@ def _lab(rgb: Image.Image) -> np.ndarray:
 def delta_e(first: Image.Image, second: Image.Image) -> np.ndarray:
     """ΔE76 (CIE Lab) piksel po pikselu."""
     return np.asarray(np.sqrt(((_lab(first) - _lab(second)) ** 2).sum(axis=2)))
+
+
+def print_delta_e(
+    colors: Sequence[tuple[int, int, int]], converter: CmykConverter, max_ink_pct: int
+) -> list[float]:
+    """ΔE76 każdego koloru między ekranem a drukiem (profil i limit farb, jak w cover.pdf)."""
+    if not colors:
+        return []
+    rgb = Image.fromarray(np.array([colors], dtype=np.uint8), mode="RGB")
+    no_ink = Image.new("L", rgb.size, 255)
+    printed = compose_cmyk(rgb, no_ink, no_ink, converter, max_ink_pct).image
+    return [float(v) for v in delta_e(rgb, converter.to_rgb(printed))[0]]
 
 
 def gamut_map(
