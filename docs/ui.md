@@ -27,6 +27,7 @@ Ten dokument jest częścią specyfikacji z `requirements.md` i obowiązują w n
 - **Zajęta książka:** `BookLock` (`.kdp-studio.lock`) pokazany jako zajęta książka, przyciski kroków nieaktywne.
 - **Odświeżanie widoku** w trakcie przebiegu przez fragment z `run_every`, nie pętlą z `st.rerun()`.
 - **Testy:** `streamlit.testing.v1.AppTest` z fałszywym CLI (skrypt zwracający ustalone kody wyjścia i log), bez prawdziwych wywołań API; mypy strict obejmuje `ui/`.
+- **Scenariusze użycia (NFR-14, [`scenariusze/README.md`](scenariusze/README.md)):** od UI-3 każdy etap dopisuje tag `@ui` i kroki sterownika Selenium dla scenariuszy, które obejmuje; widżety używane w scenariuszach mają stały `key=`, bo Selenium wskazuje je po klasie `st-key-<key>`.
 
 ## Etapy
 
