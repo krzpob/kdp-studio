@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 from kdp_studio.config import AppConfig
-from kdp_studio.models import PAGES_MAX, PAGES_MIN, BookSpec, pages_in_book, pages_per_image
+from kdp_studio.models import (
+    PAGES_MAX,
+    PAGES_MIN,
+    BookSpec,
+    UserScene,
+    pages_in_book,
+    pages_per_image,
+)
 
 KDP_MIN_BOOK_PAGES = 24  # minimum KDP dla paperbacka
 
@@ -94,8 +101,11 @@ def validate_book_spec(
     market: str | None = None,
     instructions: bool | None = None,
     single_sided: bool | None = None,
+    scenes: Sequence[UserScene] = (),
 ) -> ValidationResult:
     """Sprawdza wszystkie parametry i zwraca BookSpec z ostrzeżeniami.
+
+    Z własnymi scenami (FR-26) książka ma tyle grafik, ile scen; inne `pages` to błąd.
 
     Zgłasza `InputValidationError` z listą wszystkich błędów, jeśli którykolwiek
     parametr jest niepoprawny albo `strict` zamienia ostrzeżenie FR-02 w błąd.
@@ -112,8 +122,18 @@ def validate_book_spec(
     market = config.settings.default_market if market is None else market
     _check_key("--market", market, list(config.markets.markets), errors)
 
+    count_option = "--scenes" if scenes else "--pages"
+    if scenes and pages != len(scenes):
+        errors.append(
+            f"--pages: podano {pages}, a książka ma "
+            f"{plural(len(scenes), 'własną scenę', 'własne sceny', 'własnych scen')}. "
+            f"Nie podawaj liczby grafik albo ustaw {len(scenes)}"
+        )
+        pages = len(scenes)
     pages_ok = PAGES_MIN <= pages <= PAGES_MAX
-    if not pages_ok:
+    if not pages_ok and scenes:
+        errors.append(f"--scenes: książka może mieć {PAGES_MIN}–{PAGES_MAX} scen (podano {pages})")
+    elif not pages_ok:
         errors.append(f"--pages: musi być w zakresie {PAGES_MIN}–{PAGES_MAX} (podano {pages})")
 
     if age_ok and style_ok:
@@ -132,10 +152,16 @@ def validate_book_spec(
         single_sided = config.settings.interior.single_sided
     if pages_ok:
         count_errors, count_warnings = check_page_count(pages, front, single_sided, config)
+        if scenes:  # liczbę grafik zmienia się wtedy w pliku scen, nie w --pages
+            count_errors = [e.replace("--pages:", "--scenes:", 1) for e in count_errors]
+            count_warnings = [
+                w.replace("Ustaw --pages na co najmniej", "Minimalna liczba scen to")
+                for w in count_warnings
+            ]
         errors += count_errors
         for message in count_warnings:
             if strict:
-                errors.append(f"--pages: {message} (--strict)")
+                errors.append(f"{count_option}: {message} (--strict)")
             else:
                 warnings.append(message)
 
@@ -152,5 +178,6 @@ def validate_book_spec(
         front_matter_pages=front,
         market=market,
         single_sided=single_sided,
+        scenes=tuple(scenes),
     )
     return ValidationResult(spec=spec, warnings=warnings)

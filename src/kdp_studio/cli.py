@@ -33,6 +33,7 @@ from kdp_studio.book_input import (
     SectionInput,
     book_mismatch,
     load_book_file,
+    load_scenes,
     resolve_input,
     source_errors,
 )
@@ -55,6 +56,7 @@ from kdp_studio.models import (
     BookIdeas,
     BookMetadata,
     BookSpec,
+    UserScene,
     pages_in_book,
     pages_per_image,
 )
@@ -166,6 +168,7 @@ from kdp_studio.pipeline.listing import (
 )
 from kdp_studio.pipeline.manifest import (
     AI_DISCLOSURE,
+    MANIFEST_FILE,
     CopyrightPage,
     CoverBackInfo,
     CoverCmykInfo,
@@ -228,6 +231,7 @@ from kdp_studio.pipeline.pricing import stale as pricing_stale
 from kdp_studio.pipeline.prompts import PromptBuilder
 from kdp_studio.pipeline.qa import QAChecker, QAResult
 from kdp_studio.pipeline.worker import (
+    PageJob,
     PageOutcome,
     PageWorker,
     ReservePool,
@@ -367,6 +371,15 @@ MarketOpt = Annotated[
 ]
 PagesOpt = Annotated[
     int | None, typer.Option(help="Liczba grafik (stron kolorowanki), 1–200. Domyślnie 30.")
+]
+ScenesOpt = Annotated[
+    Path | None,
+    typer.Option(
+        "--scenes",
+        help="Plik YAML z listą własnych scen (title, scene, opcjonalnie elements, FR-26), "
+        "po jednej na stronę; model ich nie wymyśla, tylko tłumaczy, a sam dopisuje zapas "
+        "dla QA. Liczba stron to liczba scen.",
+    ),
 ]
 StrictOpt = Annotated[
     bool | None,
@@ -533,6 +546,15 @@ def _load_file(path: Path | None) -> LoadedFile | None:
         raise _fail(e.errors) from e
 
 
+def _scenes_file(path: Path | None) -> list[UserScene] | None:
+    if path is None:
+        return None
+    try:
+        return load_scenes(path)
+    except BookInputError as e:
+        raise _fail(e.errors) from e
+
+
 def _resolve(
     config: AppConfig,
     config_file: Path | None,
@@ -557,18 +579,22 @@ def _check_book_file(resolved: Resolved, manifest: Manifest) -> None:
 def _book_spec(config: AppConfig, resolved: Resolved) -> BookSpec:
     inp = resolved.input
     assert inp.format is not None and inp.pages is not None
+    scenes = inp.scenes or []
+    # Domyślne 30 stron nie jest sprzeczne z plikiem scen, podana liczba może być (FR-26).
+    pages = len(scenes) if scenes and not resolved.given("pages") else inp.pages
     try:
         result = validate_book_spec(
             theme=inp.theme,
             age=inp.age,
             style=inp.style,
             format=inp.format,
-            pages=inp.pages,
+            pages=pages,
             strict=bool(inp.strict),
             config=config,
             market=inp.market,
             instructions=inp.instructions,
             single_sided=inp.single_sided,
+            scenes=scenes,
         )
     except InputValidationError as e:
         raise _fail(source_errors(e.errors, resolved)) from e
@@ -873,7 +899,13 @@ def _step_ideas(
 ) -> BookIdeas:
     """Pomysły, weryfikacja, prompty i manifest ze stronami `pending` (FR-17 krok 1)."""
     settings = config.settings
-    typer.echo(f"Generuję pomysły ({provider.name}, {provider.model})…")
+    if spec.scenes:
+        scenes = plural(len(spec.scenes), "własną scenę", "własne sceny", "własnych scen")
+        typer.echo(
+            f"Tłumaczę {scenes}, dopisuję zapas i metadane ({provider.name}, {provider.model})…"
+        )
+    else:
+        typer.echo(f"Generuję pomysły ({provider.name}, {provider.model})…")
     generator = IdeaGenerator(provider, config)
     try:
         ideas_result = generator.generate(spec)
@@ -1069,6 +1101,14 @@ def _step_redo(
     unknown = [i for i in ids if i not in known]
     if unknown:
         raise _fail([f"--redo: nie ma pomysłów {', '.join(unknown)} w {IDEAS_FILE}"])
+    own = [idea.id for idea in ideas.pages if idea.id in ids and idea.source == "user"]
+    if own:
+        raise _fail(
+            [
+                f"--redo: {', '.join(own)} to Twoje sceny (--scenes), model ich nie wymyśla. "
+                f"Popraw je po angielsku w {target / IDEAS_FILE}"
+            ]
+        )
     do_review = writer.manifest.input.review_ideas if review is None else review
     typer.echo(
         f"Wymyślam {plural(len(ids), 'nowy pomysł', 'nowe pomysły', 'nowych pomysłów')} "
@@ -1132,6 +1172,7 @@ def ideas(
     format_: FormatOpt = None,
     market: MarketOpt = None,
     pages: PagesOpt = None,
+    scenes: ScenesOpt = None,
     strict: StrictOpt = None,
     output_dir: OutputDirOpt = None,
     review_ideas: ReviewOpt = None,
@@ -1160,6 +1201,8 @@ def ideas(
             raise _fail(["z katalogiem książki podaj --redo idea_XX,…"])
         if theme is not None or age is not None or style is not None:
             raise _fail(["--redo działa na istniejącej książce: nie podawaj --theme/--age/--style"])
+        if scenes is not None:
+            raise _fail(["--redo działa na istniejącej książce: nie podawaj --scenes"])
         if market is not None:
             raise _fail(["--redo: rynek książki jest w manifeście, nie podawaj --market"])
         if single_sided is not None:
@@ -1188,6 +1231,7 @@ def ideas(
             style=style,
             format=format_,
             pages=pages,
+            scenes=_scenes_file(scenes),
             market=market,
             strict=strict,
             output_dir=None if output_dir is None else str(output_dir),
@@ -1222,6 +1266,24 @@ def ideas(
 
 
 # --- Krok 2: surowe grafiki ----------------------------------------------------------------
+
+
+def _replaced_scenes(
+    jobs: Sequence[PageJob], outcomes: Sequence[PageOutcome], ideas: BookIdeas
+) -> list[str]:
+    """Strony, na których QA zastąpiło scenę użytkownika wymyśloną (FR-26).
+
+    Także nieudane: manifest ma już zapasowy pomysł, więc następne `images` rysowałoby jego.
+    """
+    user = {idea.id for idea in ideas.pages if idea.source == "user"}
+    planned = {job.page: job.idea_id for job in jobs}
+    return [
+        f"{o.name}: QA odrzuciło Twoją scenę {planned[o.page]}, strona ma teraz scenę "
+        f"{o.idea_id} wymyśloną przez model. Aby wrócić do swojej, popraw ją w {IDEAS_FILE}, "
+        f'ustaw tej stronie "idea_id": "{planned[o.page]}" w {MANIFEST_FILE} i ponów images'
+        for o in outcomes
+        if planned[o.page] in user and o.idea_id not in user
+    ]
 
 
 def _step_images(
@@ -1385,6 +1447,7 @@ def _step_images(
     )
     with progress_bar("Grafiki", len(jobs)) as advance:
         result = worker.run(jobs, on_done=lambda outcome: report(outcome, advance))
+    _warn(_replaced_scenes(jobs, result.outcomes, ideas))
     usage = result.usage
     fatal_error = result.fatal_error
     typer.echo(
@@ -2474,6 +2537,7 @@ def generate(
     format_: FormatOpt = None,
     market: MarketOpt = None,
     pages: PagesOpt = None,
+    scenes: ScenesOpt = None,
     strict: StrictOpt = None,
     output_dir: OutputDirOpt = None,
     concurrency: ConcurrencyOpt = None,
@@ -2506,6 +2570,7 @@ def generate(
             style=style,
             format=format_,
             pages=pages,
+            scenes=_scenes_file(scenes),
             market=market,
             strict=strict,
             output_dir=None if output_dir is None else str(output_dir),
@@ -2790,6 +2855,8 @@ def _report_review(ideas: BookIdeas, input_tokens: int, output_tokens: int) -> N
     )
     for rejected in review.rejected:
         typer.echo(f"  odrzucony: {rejected.title} ({rejected.reason})")
+    if review.flagged:
+        typer.echo(f"  uwagi do Twoich scen: {len(review.flagged)} (sceny zostają bez zmian)")
     for revised in review.revised:
         typer.echo(f"  poprawiony: {revised.original_title} → {revised.id} ({revised.reason})")
 

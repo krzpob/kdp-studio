@@ -72,6 +72,7 @@ Funkcja: Ponowne generowanie wybranych stron
 | [`ponowne-generowanie.feature`](ponowne-generowanie.feature) | Jedna strona od nowa, reszta bez zmian. Do `images --redo` (#89) sterownik CLI ustawia `action: regenerate` w manifeście | FR-17, FR-10 |
 | [`limit-kosztu.feature`](limit-kosztu.feature) | Przekroczony limit: kod 3 i stan w manifeście | FR-10 |
 | [`chroniona-nazwa.feature`](chroniona-nazwa.feature) | Chroniona nazwa z `--strict`: kod 1 bez wywołań API. `@planowane` do FR-21 (#52) | FR-21 |
+| [`wlasne-sceny.feature`](wlasne-sceny.feature) | Książka z własnych scen: po jednej na stronę, w kolejności z pliku | FR-26, FR-17 |
 | [`cena.feature`](cena.feature) | Koszt druku i cena minimalna gotowej książki | FR-16 |
 
 ## Etapy

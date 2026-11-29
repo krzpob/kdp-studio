@@ -39,6 +39,27 @@ uv run kdp-studio finalize output/dinozaury_przedszkole_kawaii_square
 
 Każdy krok bez zmian nic nie robi, a przerwany krok wznawiasz, uruchamiając go ponownie.
 
+### Własne sceny (FR-26)
+
+Masz własne opowiadania albo gotowe pomysły? Opisz sceny w pliku YAML, w dowolnym języku. Książka będzie miała po jednej stronie na scenę, w tej samej kolejności:
+
+```yaml
+# sceny.yaml
+- title: Poranek w norce
+  scene: Lisek przeciąga się w łóżku z liści, a przez okno zagląda sikorka.
+  elements: [łóżko z liści, okno, sikorka]   # opcjonalnie
+- title: Rejs po rzece
+  scene: Lisek i bóbr płyną małą łódką po spokojnej rzece.
+```
+
+```bash
+uv run kdp-studio ideas --theme "Przygody liska" --age przedszkole --style kawaii --scenes sceny.yaml
+```
+
+`--scenes` działa też w `generate`, a w pliku parametrów książki (FR-20) klucz `scenes` przyjmuje listę albo ścieżkę. `--pages` nie trzeba podawać, a inna liczba niż liczba scen to błąd. Jedno wywołanie modelu tłumaczy sceny na angielski, tworzy metadane i dopisuje kilka scen zapasowych. Weryfikacja i kontrola różnorodności tylko ostrzegają o Twoich scenach, niczego w nich nie zmieniają. Przed `images` przejrzyj tłumaczenia w `ideas.json` i tam je popraw: `--redo` działa tylko dla scen zapasowych.
+
+Z `--qa` strona, której nie uda się narysować z Twojej sceny, może dostać scenę zapasową wymyśloną przez model (`"source": "model"` w `ideas.json`). `images` ostrzega o każdej takiej zamianie i podaje, jak wrócić do swojej sceny.
+
 ### Strona „This book belongs to…” (FR-14)
 
 Polecenie `kdp-studio belongs-to <katalog>` dodaje do książki stronę wstępną z miejscem na imię właściciela, w motywie i stylu kolorowanki. Działa po kroku `images`, także na książce już gotowej, i wtedy odświeża `canva.md`. `generate --belongs-to-page` robi to samo jako krok między `images` a `finalize`. Model obrazu rysuje tylko ramkę z elementami motywu wokół pustej tabliczki. Napis „This book belongs to:” i linię na imię wpisuje program czcionką Fredoka (SIL OFL, `assets/fonts/`). Dla najmłodszych są to litery konturowe, które też można pokolorować.
@@ -117,7 +138,7 @@ uv run kdp-studio images output/<książka> --config-file ksiazki/kotki.yaml
 uv run kdp-studio ideas --config-file output/<książka>/manifest.json --theme "Kotki w ogrodzie"
 ```
 
-`images`, `belongs-to`, `front-matter` i `cover` biorą z pliku ustawienia swojego kroku, a temat, wiek, styl, format, liczba stron i rynek muszą się zgadzać z książką.
+`images`, `belongs-to`, `front-matter` i `cover` biorą z pliku ustawienia swojego kroku, a temat, wiek, styl, format, liczba stron, rynek i własne sceny muszą się zgadzać z książką.
 
 ### A+ Content (FR-24)
 

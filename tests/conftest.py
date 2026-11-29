@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from collections.abc import Callable
@@ -112,6 +113,26 @@ def llm_ideas_response(count: int, **book: Any) -> dict[str, Any]:
     }
 
 
+def user_scenes_response(system: str, user: str) -> dict[str, Any]:
+    """Odpowiedź `_LLMUserScenes` (FR-26): „tłumaczenie” każdej sceny z promptu i zapas."""
+    scenes = [json.loads(line) for line in user.splitlines() if line.startswith('{"number"')]
+    base = llm_ideas_response(60)
+    return {
+        "book": base["book"],
+        "theme_anchors": [],
+        "scenes": [
+            {
+                "number": s["number"],
+                "scene": f"EN: {s['scene']}",
+                "elements": [f"EN: {e}" for e in s["elements"]] or [f"thing{s['number']}"],
+                **scene_tags("fox", characters=2),
+            }
+            for s in scenes
+        ],
+        "reserve": base["pages"],
+    }
+
+
 REVIEW_ID = re.compile(r"^(idea_\d+) \|", re.MULTILINE)
 
 
@@ -160,7 +181,10 @@ def install_fake_cli(
     directory = config_dir(formats=formats, settings=settings)
     monkeypatch.setenv("KDP_STUDIO_CONFIG_DIR", str(directory))
     monkeypatch.delenv(CMYK_PROFILE_ENV, raising=False)  # własny profil z .env użytkownika
-    provider = FakeTextProvider([llm_ideas_response(300)], routes={"_Review": approve_all})
+    provider = FakeTextProvider(
+        [llm_ideas_response(300)],
+        routes={"_Review": approve_all, "_LLMUserScenes": user_scenes_response},
+    )
 
     def create(name: str, model: str) -> TextProvider:
         return provider

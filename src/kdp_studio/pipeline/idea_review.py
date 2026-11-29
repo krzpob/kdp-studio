@@ -16,7 +16,15 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from kdp_studio.config import AppConfig
-from kdp_studio.models import BookIdeas, BookSpec, IdeaReview, PageIdea, RejectedIdea, RevisedIdea
+from kdp_studio.models import (
+    BookIdeas,
+    BookSpec,
+    FlaggedIdea,
+    IdeaReview,
+    PageIdea,
+    RejectedIdea,
+    RevisedIdea,
+)
 from kdp_studio.pipeline.diversity import (
     DiversityLimits,
     Issue,
@@ -108,6 +116,15 @@ same on any other day or belong to a different occasion.
 object (for example a decorated tree) to all of them; variety across pages matters.
 """
 
+# FR-26: dopisek do REVIEW_SYSTEM, gdy na liście są sceny użytkownika.
+AUTHOR_SCENES_RULE = """
+Ideas whose line ends with "{mark}" were written by the book's author and are never changed or \
+replaced. Judge them by the same checklist, but use only ok or reject: reject means "warn the \
+author", with the problem in `reason`. Leave all revised fields empty for them. When a reserve \
+idea repeats an author's scene, reject the reserve idea.
+"""
+AUTHOR_MARK = "(author's scene)"
+
 REVIEW_USER = """\
 {profile}
 Already accepted ideas (do not judge; use only to spot duplicates):
@@ -153,6 +170,8 @@ def _listing(ideas: Sequence[PageIdea], *, tags: bool = False) -> str:
                 f" | subject: {idea.subject}, characters: {idea.characters}, "
                 f"action: {idea.action}, setting: {idea.setting}"
             )
+        if idea.source == "user":
+            line += f" {AUTHOR_MARK}"
         lines.append(line)
     return "\n".join(lines) or "(none)"
 
@@ -178,12 +197,23 @@ def build_review_prompts(
     spec: BookSpec, config: AppConfig, pending: Sequence[PageIdea], accepted: Sequence[PageIdea]
 ) -> tuple[str, str]:
     system = REVIEW_SYSTEM.format(theme_rule=THEME_RULE)
+    if any(idea.source == "user" for idea in pending):
+        system += AUTHOR_SCENES_RULE.format(mark=AUTHOR_MARK)
     user = REVIEW_USER.format(
         profile=profile_prompt(spec, config),
         accepted=_listing(accepted),
         pending=_listing(pending),
     )
     return system, user
+
+
+def _flagged(scenes: Sequence[PageIdea], verdicts: dict[str, _Verdict]) -> list[FlaggedIdea]:
+    """Uwagi do scen użytkownika (FR-26): każdy werdykt inny niż `ok` to tylko ostrzeżenie."""
+    return [
+        FlaggedIdea(id=scene.id, reason=verdict.reason.strip() or "bez podanego powodu")
+        for scene in scenes
+        if (verdict := verdicts.get(scene.id)) is not None and verdict.verdict != "ok"
+    ]
 
 
 def _key(text: str) -> str:
@@ -324,7 +354,11 @@ class IdeaReviewer:
         return pages, changed, usage
 
     def review(self, spec: BookSpec, ideas: BookIdeas, generator: IdeaGenerator) -> ReviewResult:
+        """Weryfikacja wszystkich pomysłów. Scen użytkownika (FR-26) nie zmienia, nie odrzuca
+        ani nie przestawia: uwagi do nich to ostrzeżenia. Zapas ocenia jak zwykle."""
         expected = spec.pages + reserve_count(spec.pages, self.config.settings.reserve_ratio)
+        own = [idea for idea in ideas.pages if idea.source == "user"]
+        flagged: list[FlaggedIdea] = []
         accepted: list[PageIdea] = []
         rejected: list[RejectedIdea] = []
         revised: list[tuple[PageIdea, RevisedIdea]] = []  # (poprawiony pomysł, ślad)
@@ -338,6 +372,11 @@ class IdeaReviewer:
             rounds += 1
             verdicts, call_usage = self._judge(spec, pending, accepted)
             usage += call_usage
+            if rounds == 1 and own:
+                flagged = _flagged(own, verdicts)
+                accepted += own
+                seen |= {_key(idea.scene) for idea in own}
+                pending = [idea for idea in pending if idea.source != "user"]
             self._apply(pending, verdicts, accepted, rejected, revised, seen)
 
             missing = expected - len(accepted)
@@ -359,18 +398,22 @@ class IdeaReviewer:
                 f"{spec.pages} (odrzucono {len(rejected)}, dogenerowano {added})"
             )
         # FR-03b: wyrównanie rozkładu na stronach książki, najpierw zamianą z zapasem (bez API),
-        # potem jednym wywołaniem LLM dla tego, czego zapas nie naprawił.
+        # potem jednym wywołaniem LLM dla tego, czego zapas nie naprawił. Strony ze scenami
+        # użytkownika (FR-26) tylko mierzymy.
         limits = DiversityLimits.from_config(spec, self.config, ideas.theme_anchors)
-        book, reserve, moved = swap_with_reserve(
-            accepted[: spec.pages], accepted[spec.pages : expected], limits
-        )
-        book, balanced, call_usage = self._balance(spec, book, limits)
-        usage += call_usage
-        revised += balanced
+        book, reserve = accepted[: spec.pages], accepted[spec.pages : expected]
+        moved = 0
+        balanced: list[tuple[PageIdea, RevisedIdea]] = []
+        if not own:
+            book, reserve, moved = swap_with_reserve(book, reserve, limits)
+            book, balanced, call_usage = self._balance(spec, book, limits)
+            usage += call_usage
+            revised += balanced
         accepted = book + reserve
         diversity = diversity_report(book, limits, moved_from_reserve=moved, revised=len(balanced))
 
-        warnings: list[str] = []
+        titles = {idea.id: idea.title for idea in own}
+        warnings = [f"Twoja scena {f.id} „{titles[f.id]}”: {f.reason}" for f in flagged]
         if len(accepted) < expected:
             warnings.append(
                 f"po weryfikacji zapas na odrzucone strony to {len(accepted) - spec.pages} "
@@ -391,7 +434,9 @@ class IdeaReviewer:
         result = ideas.model_copy(
             update={
                 "pages": pages,
-                "review": IdeaReview(rejected=rejected, revised=trail, added=added, rounds=rounds),
+                "review": IdeaReview(
+                    rejected=rejected, revised=trail, flagged=flagged, added=added, rounds=rounds
+                ),
                 "diversity": diversity,
             }
         )
@@ -474,6 +519,7 @@ class IdeaReviewer:
         history = IdeaReview(
             rejected=[*old.rejected, *rejected],
             revised=[*old.revised, *trail],
+            flagged=old.flagged,
             added=old.added + added,
             rounds=old.rounds + rounds,
         )

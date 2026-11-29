@@ -2,12 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 PAGES_MIN = 1
 PAGES_MAX = 200
+
+NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class UserScene(BaseModel):
+    """Scena napisana przez użytkownika (FR-26), w dowolnym języku."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    title: NonEmptyStr
+    scene: NonEmptyStr
+    elements: list[NonEmptyStr] = Field(default_factory=list)
 
 
 class BookSpec(BaseModel):
@@ -27,6 +39,8 @@ class BookSpec(BaseModel):
     front_matter_pages: Annotated[int, Field(ge=0)]
     market: str = "US"  # FR-19, klucz z markets.yaml; stara książka bez rynku to US
     single_sided: bool = True  # FR-22, D8: grafika na prawej stronie, pusty tył
+    # FR-26: własne sceny, po jednej na stronę; puste: sceny wymyśla model.
+    scenes: tuple[UserScene, ...] = ()
 
     @property
     def pages_in_book(self) -> int:
@@ -34,8 +48,6 @@ class BookSpec(BaseModel):
 
 
 KDP_MAX_KEYWORDS = 7
-
-NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class BookMetadata(BaseModel):
@@ -71,6 +83,8 @@ class PageIdea(BaseModel):
     characters: Annotated[int, Field(ge=0)] | None = None  # liczba postaci w scenie
     action: str | None = None  # główna czynność, czasownik w formie podstawowej
     setting: str | None = None  # miejsce akcji, np. "living room"
+    # FR-26: `user` to scena użytkownika (tylko przetłumaczona), `model` to scena wymyślona.
+    source: Literal["user", "model"] = "model"
 
 
 class RejectedIdea(BaseModel):
@@ -94,6 +108,15 @@ class RevisedIdea(BaseModel):
     reason: str
 
 
+class FlaggedIdea(BaseModel):
+    """Uwaga weryfikacji do sceny użytkownika (FR-26); sama scena zostaje bez zmian."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    id: str
+    reason: str
+
+
 class IdeaReview(BaseModel):
     """Ślad weryfikacji pomysłów zapisany w `ideas.json` (FR-03a)."""
 
@@ -101,6 +124,7 @@ class IdeaReview(BaseModel):
 
     rejected: list[RejectedIdea] = []
     revised: list[RevisedIdea] = []
+    flagged: list[FlaggedIdea] = []  # FR-26: uwagi do scen użytkownika
     added: int = 0  # pomysły dogenerowane w miejsce odrzuconych
     rounds: int = 1
 
