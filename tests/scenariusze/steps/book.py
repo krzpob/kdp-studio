@@ -57,6 +57,10 @@ def finished_book(driver: Driver, pages: int) -> Before:
     return Before(_book(driver), driver.api_calls())
 
 
+def own_scenes(count: int) -> list[str]:
+    return [f"lisek niesie koszyk numer {i}" for i in range(1, count + 1)]
+
+
 # --- Kiedy ---------------------------------------------------------------------------------
 
 
@@ -88,6 +92,15 @@ def new_book_with_limit(driver: Driver, theme: str, pages: int, limit: str) -> R
 )
 def new_book_strict(driver: Driver, theme: str, pages: int) -> Result:
     return driver.new_book(theme, pages, strict=True)
+
+
+@when(
+    parsers.re(r"tworzę książkę „(?P<theme>[^”]+)” z (?P<pages>\d+) własnych scen"),
+    converters={"pages": int},
+    target_fixture="result",
+)
+def new_book_from_scenes(driver: Driver, theme: str, pages: int) -> Result:
+    return driver.new_book_from_scenes(theme, own_scenes(pages))
 
 
 @when(parsers.parse("generuję ponownie stronę {page:d}"), target_fixture="redone_page")
@@ -130,6 +143,13 @@ def all_pages_ready(driver: Driver, count: int) -> None:
 @then(parsers.re(r"plik wnętrza ma (?P<count>\d+) stron(y)?"), converters={"count": int})
 def interior_has_pages(driver: Driver, count: int) -> None:
     assert _book(driver).interior_pages == count
+
+
+@then("każda strona pokazuje kolejną własną scenę")
+def pages_follow_own_scenes(driver: Driver) -> None:
+    pages = _book(driver).pages
+    for number, scene in enumerate(own_scenes(len(pages)), start=1):
+        assert f"{scene}." in pages[number].prompt
 
 
 @then("nie ma pliku wnętrza")

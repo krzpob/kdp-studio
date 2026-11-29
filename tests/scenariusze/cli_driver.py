@@ -11,6 +11,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+import yaml
 from PIL import Image, ImageDraw
 
 from kdp_studio.cli import ExitCode, main
@@ -89,6 +90,13 @@ class CliDriver:
             args.append("--strict")
         return self._run(*args)
 
+    def new_book_from_scenes(self, theme: str, scenes: list[str]) -> Result:
+        path = Path("sceny.yaml")
+        data = [{"title": f"Scena {i}", "scene": scene} for i, scene in enumerate(scenes, 1)]
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+        args = ["generate", "--theme", theme, "--scenes", str(path)]
+        return self._run(*args, "--age", "przedszkole", "--style", "kawaii")
+
     def redo_pages(self, pages: list[int]) -> Result:
         # Do czasu `images --redo` (#89) użytkownik zaznacza strony w manifeście (FR-17).
         book = self._book_dir()
@@ -125,6 +133,7 @@ class CliDriver:
                     status=page.status,
                     raw=_file_sha256(book / "raw" / f"{page.name}.png"),
                     final=_file_sha256(book / f"{page.name}.png"),
+                    prompt=page.prompt,
                 )
                 for page in manifest.pages
             },

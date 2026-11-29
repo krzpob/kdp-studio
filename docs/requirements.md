@@ -39,6 +39,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
 | FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. |
 | FR-25 | ⬜ | — | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki CLI z przeglądarki z planem kosztu przed płatną akcją. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
+| FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52), imiona bohaterów na `--character` (#73). |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -1036,7 +1037,8 @@ Plik nie jest konfiguracją programu (`config/`, `KDP_STUDIO_CONFIG_DIR`, §7). 
 - Jeden schemat (`BookInput`, Pydantic, `extra="forbid"`) dla pliku i dla sekcji `input` w `manifest.json`. Klucze najwyższego poziomu to nazwy flag `generate` bez `--`, z podkreśleniem zamiast myślnika (`image_quality`, `max_cost`, `review_ideas`). Ustawienia stron wstępnych i okładki mają własne sekcje, bo te same nazwy (`qa`, `image_quality`, `max_cost`) znaczą tam co innego niż dla stron.
 - `belongs_to.enabled` odpowiada `generate --belongs-to-page`, a `cover.enabled` odpowiada `generate --cover`. Skrót `cover: true` znaczy `cover: {enabled: true}`.
 - Pozostałe klucze sekcji `cover` to flagi polecenia `cover` (`page`, `thumbnails`, `template`, `color`, `select_pages`, `back_text`, `spine_band`, `qa`, `image_quality`, `max_cost`). `generate --cover` działa bez wskazanej strony (FR-15), więc `page` i `thumbnails` czyta tylko polecenie `cover`.
-- Gdy pomysły z sekcji 14a staną się wymaganiami, dochodzą klucze `humanize`, `characters` i `scenes`. W pliku bohater ma osobne pola na wygląd (do promptu obrazu) oraz imię i charakter (tylko do generatora pomysłów), czego jeden napis we fladze `--character` nie oddaje.
+- `scenes` (FR-26) to lista scen w miejscu albo ścieżka do pliku scen.
+- Gdy pomysły z sekcji 14a staną się wymaganiami, dochodzą klucze `humanize` i `characters`. W pliku bohater ma osobne pola na wygląd (do promptu obrazu) oraz imię i charakter (tylko do generatora pomysłów), czego jeden napis we fladze `--character` nie oddaje.
 
 ```yaml
 # ksiazki/kotki.yaml
@@ -1066,7 +1068,6 @@ cover:
 #     look: small ginger kitten with a striped scarf and a bell on the collar
 #     personality: ciekawski, trochę niezdarny
 #   - file: bohaterowie/mruczka.yaml
-# scenes: sceny.yaml
 ```
 
 **Pierwszeństwo**
@@ -1082,7 +1083,7 @@ cover:
 
 **Polecenia**
 - `ideas` i `generate`: plik opisuje nową książkę. `ideas` bierze klucze potrzebne w kroku 1 i nie zgłasza pozostałych, bo ten sam plik służy kolejnym krokom.
-- `images`, `belongs-to` i `cover` przyjmują ten sam plik razem z katalogiem książki i biorą z niego ustawienia swojego kroku. Klucze opisujące książkę (`theme`, `age`, `style`, `format`, `pages`, `market`, `front_matter_pages`, a w przyszłości `humanize`, `characters`, `scenes`) muszą wtedy zgadzać się z `input` w manifeście. Różnica kończy się kodem 1 z listą różnic, bo plik opisuje inną książkę, a zmiana tych wartości wymaga nowej książki albo `ideas --redo`.
+- `images`, `belongs-to` i `cover` przyjmują ten sam plik razem z katalogiem książki i biorą z niego ustawienia swojego kroku. Klucze opisujące książkę (`theme`, `age`, `style`, `format`, `pages`, `market`, `scenes`, a w przyszłości `humanize`, `characters`) muszą wtedy zgadzać się z `input` w manifeście. Różnica kończy się kodem 1 z listą różnic, bo plik opisuje inną książkę, a zmiana tych wartości wymaga nowej książki albo `ideas --redo`.
 - `finalize` i `price` nie przyjmują pliku.
 
 **Manifest**
@@ -1146,6 +1147,7 @@ Dziś zakaz z FR-03 jest tylko zdaniem w prompcie. Reguła tematu (FR-03) każe 
 - Nazwa w metadanych: jedno ponowienie wywołania z informacją, które pole zawiera którą nazwę. Gdy to nie pomoże, `ProviderError` (kod 4), jak przy błędnych metadanych w FR-03.
 - Nazwa w pomyśle: kod daje mu werdykt `reject` z powodem `chroniona nazwa: Grinch`, bez wywołania LLM, i pomysł jest zastępowany jak w FR-03a. Bez weryfikacji pomysłów (`--no-review-ideas`) taki pomysł trafia na koniec rezerwy i nie dostaje strony.
 - Ręcznie poprawiony `ideas.json` (FR-17): `images` sprawdza go przed pierwszą grafiką i przy trafieniu kończy się kodem 1 z listą pól.
+- Własne sceny (FR-26): nazwa w `title`, `scene` albo `elements` z pliku scen kończy się kodem 1 z numerem sceny, przed pierwszym wywołaniem API. Sceny użytkownika program nie odrzuca ani nie zastępuje, więc reguła `reject` dotyczy tylko zapasu. Po tłumaczeniu kod sprawdza angielską scenę tak samo.
 - `PromptBuilder` sprawdza gotowy prompt jeszcze raz, bo fragmenty profili i opisy bohaterów pochodzą od użytkownika.
 
 **Grafiki**
@@ -1533,6 +1535,52 @@ aplus:
 
 Specyfikacja w osobnym pliku: [`docs/ui.md`](ui.md) (etap 4 roadmapy, zgłoszenie zbiorcze #95). W skrócie: Streamlit, tylko na własnym komputerze (`127.0.0.1`), UI wywołuje polecenia CLI zamiast własnej logiki, płatna akcja dopiero po potwierdzeniu planu i kosztu, a etapy od samego odczytu (UI-1, UI-2) do nowej książki bez terminala (UI-6).
 
+### ✅ FR-26: Własne sceny `--scenes` (poza MVP)
+
+Zgłoszenie: #74. Wymaganie powstało z pomysłu w sekcji 14a. Użytkownik sam opisuje sceny, a model ich nie wymyśla. Zastosowanie: zbiór własnych opowiadań z kolorowankami do wybranych scen.
+
+**Plik scen**
+- YAML (albo JSON) w UTF-8: lista scen, każda z polami `title`, `scene` i opcjonalnie `elements`, w dowolnym języku. Pole `characters` (imiona bohaterów) dojdzie z `--character` (#73); dziś to nieznany klucz.
+- Pusta lista, pusta scena, brak pola, nieznany klucz albo zły typ to kod 1 przed wywołaniem API. Komunikat podaje numer sceny (`sceny.yaml: scena 3: scene: nie może być puste`), a jeden raport obejmuje wszystkie sceny.
+- `--scenes <plik>` w `ideas` i `generate`. W pliku książki (FR-20) `scenes` to lista w miejscu albo ścieżka liczona od katalogu tego pliku. Flaga zastępuje całą listę z pliku. `theme` jest nadal wymagany: opisuje książkę w metadanych i nazywa jej katalog.
+
+```yaml
+# sceny.yaml
+- title: Poranek w norce
+  scene: Lisek przeciąga się w łóżku z liści, a przez okno zagląda sikorka.
+  elements: [łóżko z liści, okno, sikorka]
+- title: Rejs po rzece
+  scene: Lisek i bóbr płyną małą łódką po spokojnej rzece.
+```
+
+**Liczba stron**
+- Książka ma tyle stron, ile scen. Sprzeczna liczba z `--pages` albo z pliku książki to kod 1. Domyślne 30 stron nie jest sprzeczne.
+- Limity FR-01 (1–200) i FR-02 dotyczą liczby scen, a komunikaty mówią wtedy o scenach.
+
+**Jedno wywołanie LLM (D5)**
+- Model tłumaczy sceny na angielski, tworzy metadane i dopisuje zapas. Tłumaczenie ma być wierne: bez dodawania, usuwania, łączenia i poprawiania. Scenę po angielsku model przepisuje dosłownie. Wierności tłumaczenia kod nie sprawdza, więc przed `images` warto przejrzeć `ideas.json`.
+- Tytuł sceny zostaje taki, jak w pliku (nie trafia do promptu obrazu). `elements` model tłumaczy, a gdy ich nie ma, wypisuje przedmioty nazwane w scenie. Cechy sceny z FR-03b (`subject`, `characters`, `action`, `setting`) podaje model.
+- Kod łączy tłumaczenia ze scenami po numerze. Brak numeru, pusta scena, numer powtórzony albo spoza listy to ponowienie wywołania, a po wyczerpaniu prób kod 4. Scena nie może więc zniknąć ani zamienić się z inną. Powtórzone sceny użytkownika zostają.
+- Metadane przechodzą te same kontrole co w FR-03.
+
+**Zapas dla QA**
+- Model dopisuje `ceil(pages * reserve_ratio)` scen w świecie i stylu scen użytkownika. `ideas.json` oznacza źródło każdej sceny: `source: user` albo `source: model` (starsze pliki: `model`). Zapas nie może powtarzać scen użytkownika. Mniejszy zapas to ostrzeżenie.
+- Strona odrzucona przez QA najpierw ponawia scenę użytkownika, a zapas bierze według zwykłych reguł FR-07. Gdy strona dostanie scenę modelu, także gdy skończy jako nieudana, `images` ostrzega: podaje stronę, obie sceny i sposób powrotu (`idea_id` w `manifest.json` i ponowne `images`).
+
+**Weryfikacja (FR-03a) i różnorodność (FR-03b)**
+- Sceny użytkownika recenzent tylko ocenia. Program ich nie zmienia, nie odrzuca i nie przestawia. Każdy werdykt inny niż `ok` to ostrzeżenie i wpis w `review.flagged` (id i powód).
+- Zapas przechodzi zwykłą weryfikację z dogenerowaniem, w świecie i stylu scen użytkownika.
+- Różnorodność stron program tylko mierzy i o niej ostrzega, bez zamiany z zapasem i bez wyrównania modelem.
+
+**Poprawki**
+- `ideas --redo` nie działa dla scen użytkownika (kod 1 przed wywołaniem API), ale działa dla zapasu. Scenę poprawia się po angielsku w `ideas.json` (FR-17).
+- `ideas` nadal odmawia, gdy w katalogu książki jest już `ideas.json`. Nowy plik scen oznacza więc nową książkę (inny `--output-dir` albo usunięty katalog).
+- `input.scenes` w manifeście zapisuje całą listę, nie ścieżkę, więc `manifest.json` wystarcza za plik parametrów. Kroki z katalogiem książki porównują `scenes` z pliku książki z manifestem. Różnica to kod 1 z numerami zmienionych scen.
+
+**Poza zakresem:** kontrola chronionych nazw w scenach powstanie z FR-21 (#52). Do tego czasu nazwy w scenach użytkownika może tylko wskazać weryfikacja, jako ostrzeżenie.
+
+**Implementacja:** `UserScene`, `BookSpec.scenes`, `PageIdea.source` i `FlaggedIdea` w `models.py`; `load_scenes()` i `parse_scenes()` w `book_input.py`; `build_scenes_prompts()` i schemat `_LLMUserScenes` w `pipeline/ideas.py`; ostrzeżenie o zamianie sceny w `cli._replaced_scenes()`. Prompty książek bez `--scenes` się nie zmieniły. Testy: `tests/test_scenes.py` i scenariusz `wlasne-sceny.feature`.
+
 ## 7. Profile (konfiguracja YAML)
 
 Profile są danymi, nie kodem: strojenie jakości nie może wymagać zmian w Pythonie.
@@ -1696,6 +1744,8 @@ kdp-studio generate \
 kdp-studio ideas --theme "Dinozaury" --age przedszkole --style kawaii --format square --pages 30 \
   [--market US] [--output-dir ./output] [--no-review-ideas] [--strict] [--max-cost 5.00]
 kdp-studio ideas ./output/dinozaury_przedszkole_kawaii_square --redo idea_07,idea_19
+# Własne sceny (FR-26, poza MVP), także w generate; liczba stron to liczba scen
+kdp-studio ideas --theme "Przygody liska" --age przedszkole --style kawaii --scenes sceny.yaml
 kdp-studio images ./output/dinozaury_przedszkole_kawaii_square \
   [--qa] [--image-quality low|medium|high] [--concurrency 4] [--max-cost 5.00]
 kdp-studio finalize ./output/dinozaury_przedszkole_kawaii_square
@@ -1914,10 +1964,7 @@ Kierunki do rozważenia po MVP, jeszcze bez wymagań.
 - Jeśli któreś z nich udostępnia API na warunkach, które pozwalają go używać w programie, generator mógłby dostawać listę kandydatów z liczbami i wybierać frazy z dużym ruchem i małą konkurencją, także do tytułu i podtytułu.
 - Do sprawdzenia przed wymaganiem: dostęp do API, licencja na użycie danych, koszt i rynki, które obejmuje.
 
-**`--scenes`: własne sceny zamiast wymyślonych**
-- Plik z listą scen podanych przez użytkownika zastępuje generowanie pomysłów (FR-03). Weryfikacja, prompty i dalsze kroki działają bez zmian.
-- Zastosowanie: zbiór własnych opowiadań, w którym część stron to kolorowanki z wybranych scen, razem z `--character` dla bohaterów opowiadań.
-- W pliku parametrów książki (FR-20) `scenes` to lista scen w miejscu albo ścieżka do pliku, liczona od katalogu pliku książki.
+**`--scenes`:** przeniesione do wymagań jako FR-26 (#74).
 
 ## 15. Źródła i referencje
 - KDP: rozmiary stron (trim sizes), wymagania druku i ujawnianie treści AI: https://kdp.amazon.com/help/topic/GVBQ3CMEQW3W2VL6

@@ -27,6 +27,7 @@ class PageState:
     status: PageStatus
     raw: str | None  # skrót surowej grafiki z dysku
     final: str | None  # skrót gotowej strony z dysku
+    prompt: str  # opis, z którego powstaje grafika
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,10 @@ class Driver(Protocol):
         self, theme: str, pages: int, *, max_cost: str | None = None, strict: bool = False
     ) -> Result:
         """Cała książka od tematu: pomysły, grafiki, strony wstępne i wnętrze."""
+        ...
+
+    def new_book_from_scenes(self, theme: str, scenes: list[str]) -> Result:
+        """Cała książka z własnych scen, po jednej na stronę."""
         ...
 
     def redo_pages(self, pages: list[int]) -> Result:

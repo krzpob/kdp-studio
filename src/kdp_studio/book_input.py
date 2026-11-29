@@ -25,12 +25,13 @@ from kdp_studio.config import (
     ImageQuality,
     LogLevel,
 )
+from kdp_studio.models import UserScene
 
 DEFAULT_FORMAT = "letter"
 DEFAULT_PAGES = 30
 DEFAULT_OUTPUT_DIR = "output"
 # Klucze opisujące książkę: w krokach z katalogiem muszą się zgadzać z manifestem.
-BOOK_KEYS = ("theme", "age", "style", "format", "pages", "market")
+BOOK_KEYS = ("theme", "age", "style", "format", "pages", "market", "scenes")
 # Pola `input` w manifeście, których nie ma w pliku parametrów.
 MANIFEST_ONLY_KEYS = ("front_matter_pages", "config_file", "overrides")
 
@@ -85,6 +86,8 @@ class BookInput(_Input):
     format: str | None = None
     pages: int | None = None
     market: str | None = None  # FR-19
+    # FR-26: w pliku parametrów także ścieżka do pliku scen; po wczytaniu zawsze lista.
+    scenes: list[UserScene] | None = None
     strict: bool | None = None
     output_dir: str | None = None
     single_sided: bool | None = None  # FR-22
@@ -143,6 +146,10 @@ def _message(error: Any) -> str:
     """Komunikat walidacji po polsku dla najczęstszych błędów, inaczej tekst Pydantic."""
     kind = error["type"]
     ctx = error.get("ctx") or {}
+    if kind == "missing":
+        return "brak wymaganego pola"
+    if kind == "string_too_short":
+        return "nie może być puste"
     if kind == "extra_forbidden":
         return "nieznany klucz (literówka?)"
     if kind == "literal_error":
@@ -180,6 +187,40 @@ def _relative_to(value: str | None, base: Path) -> str | None:
     return str(base / value)
 
 
+def parse_scenes(data: Any, label: str) -> list[UserScene]:
+    """Lista scen użytkownika (FR-26). Zbiera błędy wszystkich scen, z numerem sceny."""
+    if not isinstance(data, list):
+        raise BookInputError([f"{label}: oczekiwano listy scen z polami title i scene"])
+    if not data:
+        raise BookInputError([f"{label}: lista scen jest pusta"])
+    scenes: list[UserScene] = []
+    errors: list[str] = []
+    for number, item in enumerate(data, start=1):
+        if not isinstance(item, dict):
+            errors.append(f"{label}: scena {number}: oczekiwano pól title i scene")
+            continue
+        try:
+            scenes.append(UserScene.model_validate(item))
+        except ValidationError as e:
+            prefix = f"{label}: scena {number}"
+            errors += [f"{prefix}: {_loc(err['loc'])}: {_message(err)}" for err in e.errors()]
+    if errors:
+        raise BookInputError(errors)
+    return scenes
+
+
+def load_scenes(path: Path, source: str = "--scenes") -> list[UserScene]:
+    """Plik scen: lista YAML (albo JSON) w UTF-8 (FR-26). `source` to flaga albo klucz pliku
+    parametrów, z którego pochodzi ścieżka."""
+    try:
+        data = yaml.safe_load(path.read_bytes().decode("utf-8"))
+    except OSError as e:
+        raise BookInputError([f"{source}: nie można odczytać {path}: {e.strerror}"]) from e
+    except (UnicodeDecodeError, yaml.YAMLError) as e:
+        raise BookInputError([f"{path.name}: to nie jest poprawny YAML w UTF-8 ({e})"]) from e
+    return parse_scenes(data, path.name)
+
+
 def load_book_file(path: Path) -> LoadedFile:
     """Plik YAML (albo JSON) parametrów książki. Plik z sekcją `input` (jak `manifest.json`)
     daje tylko ją. Ścieżki względne liczą się od katalogu pliku. Błędy mają ścieżkę klucza."""
@@ -199,14 +240,31 @@ def load_book_file(path: Path) -> LoadedFile:
         raise BookInputError([f"{label}: plik musi być słownikiem kluczy, a jest {type(data)}"])
     if isinstance(data.get("input"), dict):
         data = {k: v for k, v in data["input"].items() if k not in MANIFEST_ONLY_KEYS}
+    base = path.resolve().parent
+    errors: list[str] = []
+    scenes: list[UserScene] | None = None
+    raw_scenes = data.get("scenes")
+    if raw_scenes is not None:  # osobno, bo błędy podają numer sceny, a nie indeks
+        data = {k: v for k, v in data.items() if k != "scenes"}
+        source = f"{label}: scenes"
+        try:
+            if isinstance(raw_scenes, str):
+                scenes = load_scenes(base / raw_scenes, source)
+            else:
+                scenes = parse_scenes(raw_scenes, source)
+        except BookInputError as e:
+            errors += e.errors
     try:
         book = BookInput.model_validate(data)
     except ValidationError as e:
-        raise BookInputError(
-            [f"{label}: {_loc(err['loc'])}: {_message(err)}" for err in e.errors()]
-        ) from e
-    base = path.resolve().parent
-    update: dict[str, Any] = {"output_dir": _relative_to(book.output_dir, base)}
+        errors = [f"{label}: {_loc(err['loc'])}: {_message(err)}" for err in e.errors()] + errors
+        raise BookInputError(errors) from e
+    if errors:
+        raise BookInputError(errors)
+    update: dict[str, Any] = {
+        "output_dir": _relative_to(book.output_dir, base),
+        "scenes": scenes,
+    }
     if book.cover is not None:
         template = _relative_to(book.cover.template, base)
         update["cover"] = book.cover.model_copy(update={"template": template})
@@ -379,13 +437,25 @@ def source_errors(errors: list[str], resolved: Resolved) -> list[str]:
     return out
 
 
+def _scenes_diff(scenes: list[UserScene], saved: list[UserScene]) -> str:
+    if len(scenes) != len(saved):
+        return f"liczba scen w pliku to {len(scenes)}, a w książce {len(saved)}"
+    changed = [str(i) for i, (a, b) in enumerate(zip(scenes, saved, strict=True), 1) if a != b]
+    return f"inne niż w książce są sceny {', '.join(changed)}"
+
+
 def book_mismatch(file: LoadedFile, manifest_input: BaseModel) -> list[str]:
     """Klucze opisujące książkę, które w pliku różnią się od `input` w manifeście."""
     problems = []
     for key in BOOK_KEYS:
         value = getattr(file.input, key)
         saved = getattr(manifest_input, key, None)
-        if value is not None and value != saved:
+        if key == "scenes" and value is not None and value != saved:
+            problems.append(
+                f"{file.label}: scenes: {_scenes_diff(value, saved or [])}; "
+                f"poprawkę sceny gotowej książki wpisz w ideas.json"
+            )
+        elif value is not None and value != saved:
             problems.append(f"{file.label}: {key}: {value!r}, a książka ma {saved!r}")
     if problems:
         problems.append(
