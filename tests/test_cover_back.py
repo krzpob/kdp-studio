@@ -29,6 +29,7 @@ from kdp_studio.pipeline.cover_back import (
     register_canvas,
     seam_check,
 )
+from kdp_studio.pipeline.cover_colors import to_lab
 from kdp_studio.pipeline.cover_front import CoverBudgetError, CoverColorError
 from kdp_studio.pipeline.cover_geometry import CoverGeometry
 from kdp_studio.pipeline.cover_vision import (
@@ -90,6 +91,20 @@ def test_seam_check_passes_matching_and_fails_shifted_horizon(repo_config: AppCo
     assert shifted.horizon_back == pytest.approx(0.4, abs=0.01)
     other = seam_check(np.full((400, 100, 3), (240, 60, 60), np.uint8), front, 5, settings)
     assert not other.passed and other.max_delta_e > settings.seam_max_delta_e
+
+
+@pytest.mark.parametrize(("delta", "passed"), [(7.4, True), (10.91, False), (12.53, False)])
+def test_seam_threshold_separates_good_and_visible_seams(
+    repo_config: AppConfig, delta: float, passed: bool
+) -> None:
+    """Próg z settings.yaml: ΔE okładki dobrej i dwóch z widocznym szwem (29.11.2026)."""
+    front = np.full((400, 100, 3), 128, np.uint8)
+    grays = np.repeat(np.arange(129, 200)[:, None], 3, axis=1)
+    diff = np.linalg.norm(to_lab(grays) - to_lab(front[0, :1]), axis=1)
+    back = np.full_like(front, grays[np.abs(diff - delta).argmin()])
+    seam = seam_check(back, front, 5, repo_config.settings.cover)
+    assert seam.max_delta_e == pytest.approx(delta, abs=0.25)
+    assert seam.passed is passed
 
 
 def test_seam_check_without_horizon_condition(repo_config: AppConfig) -> None:

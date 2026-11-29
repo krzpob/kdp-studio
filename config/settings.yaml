@@ -191,7 +191,7 @@ cover:
   title_font_pt: 64             # największy rozmiar tytułu; program go zmniejsza, gdy się nie mieści
   spine_font_min_pt: 7
   seam_band_in: 0.1
-  seam_max_delta_e: 12
+  seam_max_delta_e: 10          # styk grzbiet/przód: dobre okładki ≤ ok. 7,4, szew widać od ok. 11
   horizon_tolerance: 0.03
   seam_align_max: 0.2           # tył dopasowany w pionie do przodu przy grzbiecie (listwa, śnieg)
   max_retries: 2

@@ -479,7 +479,7 @@ class CoverSettings(_Strict):
     title_font_pt: Annotated[float, Field(gt=0)] = 64
     spine_font_min_pt: Annotated[float, Field(gt=0)] = 7
     seam_band_in: Annotated[float, Field(ge=0)] = 0.1
-    seam_max_delta_e: Annotated[float, Field(gt=0)] = 12
+    seam_max_delta_e: Annotated[float, Field(gt=0)] = 10
     horizon_tolerance: Annotated[float, Field(gt=0, lt=1)] = 0.03
     # Największe przesunięcie wierszy tyłu przy dopasowaniu do przodu (ułamek wysokości); 0 wyłącza.
     seam_align_max: Annotated[float, Field(ge=0, lt=0.5)] = 0.2
