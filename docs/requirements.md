@@ -58,6 +58,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | NFR-11 | ✅ | CI na Linux, macOS i Windows (Python 3.12 i 3.14). |
 | NFR-12 | ✅ | |
 | NFR-13 | 🟡 | Są `ruff`, `mypy --strict` i CI. Brakuje pre-commit. |
+| NFR-14 | ⬜ | Scenariusze użycia w Gherkinie, `pytest-bdd`, sterowniki CLI i Selenium: [`scenariusze/README.md`](scenariusze/README.md), zgłoszenia #99, #100. |
 
 ---
 
@@ -1831,6 +1832,7 @@ Treść `canva.md` (wartości w nawiasach wypełnia program):
 | NFR-11 | Przenośność | Działa na Linux, macOS i Windows. Zależności natywne (cairo, potrace) opisane w README albo zastąpione czysto pythonowymi odpowiednikami. |
 | NFR-12 | Zgodność z KDP | Domyślne profile formatów zgodne ze specyfikacją KDP (trim, 300 DPI, marginesy, min. 24 strony). Przypomnienie o ujawnieniu AI (FR-13). Prompty nie generują postaci ani znaków chronionych prawem autorskim; chronione nazwy w temacie, metadanych, pomysłach i promptach sprawdza kod (FR-21). |
 | NFR-13 | Jakość kodu | `ruff` (lint i format), `mypy --strict` dla `pipeline/` i `providers/`, pre-commit, CI w GitHub Actions (lint, typy, testy). |
+| NFR-14 | Scenariusze użycia | Główne ścieżki użytkownika zapisane po polsku w Gherkinie (`docs/scenariusze/*.feature`) i uruchamiane przez `pytest-bdd` na każdym interfejsie, który je obsługuje: CLI w zwykłym `pytest`, UI z FR-25 przez Selenium w osobnym zadaniu. Tylko fałszywi dostawcy. Szczegóły: [`scenariusze/README.md`](scenariusze/README.md). |
 
 ## 12. Proponowana struktura repozytorium
 
