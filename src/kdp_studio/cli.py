@@ -108,7 +108,9 @@ from kdp_studio.pipeline.book import (
 from kdp_studio.pipeline.canva import CANVA_FILE, render_canva_md
 from kdp_studio.pipeline.cost import CostTracker, format_usd, missing_prices
 from kdp_studio.pipeline.cover import CoverBuild, CoverError, build_cover, front_crop, preview
-from kdp_studio.pipeline.cover_back import BackPainter
+from kdp_studio.pipeline.cover_back import EDGE_STRIP_IN, BackPainter
+from kdp_studio.pipeline.cover_band import choose_band, overlap_problem
+from kdp_studio.pipeline.cover_colors import hex_color
 from kdp_studio.pipeline.cover_front import (
     CoverBudgetError,
     CoverColorError,
@@ -173,6 +175,7 @@ from kdp_studio.pipeline.manifest import (
     CoverSceneInfo,
     CoverSeamInfo,
     CoverSelectionInfo,
+    CoverSpineBandInfo,
     CoverTemplateInfo,
     DescriptionInfo,
     FinalInfo,
@@ -411,6 +414,15 @@ GenerateCoverOpt = Annotated[
         help="Okładka (FR-15) jako ostatni krok, gdy wszystkie strony są gotowe: strony wybiera "
         "model z wizją, reszta ustawień z settings.yaml (cover). Liczy się do --max-cost. "
         "Domyślnie cover.in_generate.",
+    ),
+]
+SpineBandOpt = Annotated[
+    bool | None,
+    typer.Option(
+        "--spine-band/--no-spine-band",
+        help="Gdy żadna próba tyłu okładki nie przejdzie kontroli styku z przodem, zakryj "
+        "grzbiet jednolitym pasem w kolorze z przodu zamiast wygładzać przejście. Działa przy "
+        "kolorowej okładce. Domyślnie cover.spine_band.enabled.",
     ),
 ]
 BookArg = Annotated[Path, typer.Argument(help="Katalog książki (z kroku kdp-studio ideas).")]
@@ -2477,6 +2489,7 @@ def generate(
     copyright_owner: CopyrightOwnerOpt = None,
     single_sided: SidedOpt = None,
     cover_: GenerateCoverOpt = None,
+    spine_band: SpineBandOpt = None,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
 ) -> None:
@@ -2510,7 +2523,7 @@ def generate(
             log_level=log_level,
             front_matter=_cli_section(enabled=front_matter),
             belongs_to=_cli_section(enabled=belongs_to_page),
-            cover=_cli_cover(enabled=cover_),
+            cover=_cli_cover(enabled=cover_, spine_band=spine_band),
         ),
         GENERATE_FLAGS,
     )
@@ -2533,6 +2546,8 @@ def generate(
     do_qa = bool(inp.qa)
     do_review = bool(inp.review_ideas)
     do_cover = bool(cover_in.enabled)
+    if spine_band and not do_cover:
+        _warn(["--spine-band działa tylko z okładką (--cover)"])
     cover_setup = _generate_cover_setup(config, spec, cover_in) if do_cover else None
     if do_front and page_one == "belongs-to":
         _check_font(config)
@@ -2640,6 +2655,7 @@ def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) 
         cover.select_pages,
         cover.qa,
         cover.back_text,
+        cover.spine_band,
         _quality(config, cover.image_quality),
     )
 
@@ -2901,6 +2917,7 @@ class _CoverSetup:
     select: bool
     qa: bool
     back_text: bool
+    spine_band: bool
     quality: str
 
     @property
@@ -2915,6 +2932,7 @@ def _cover_setup(
     select_pages: bool | None,
     qa: bool | None,
     back_text: bool | None,
+    spine_band: bool | None,
     quality: str,
     manual: bool = False,
 ) -> _CoverSetup:
@@ -2922,6 +2940,10 @@ def _cover_setup(
     settings = config.settings.cover
     if not settings.title_font_path.is_file():
         raise _fail([f"brak czcionki tytułu {settings.title_font_path} (cover.title_font)"])
+    band = settings.spine_band.enabled if spine_band is None else spine_band
+    problem = overlap_problem(config.settings.kdp_cover, settings) if band else None
+    if problem is not None:
+        raise _fail([problem])
     try:
         converter = cmyk_converter(_cmyk_settings(settings.cmyk))
     except cmyk.CmykError as e:
@@ -2932,6 +2954,7 @@ def _cover_setup(
         select=(settings.select_pages if select_pages is None else select_pages) and not manual,
         qa=settings.qa if qa is None else qa,
         back_text=settings.back_text if back_text is None else back_text,
+        spine_band=band,
         quality=quality,
     )
 
@@ -3030,6 +3053,19 @@ def _cover_run(
             geometry=geometry,
             raw_dir=raw_dir,
             analyze=partial(_analyze_front, vision, settings.cover.seam_bands, costs),
+            choose_band=partial(
+                choose_band,
+                rect=geometry.spine_band_px(settings.cover.spine_band.overlap_in),
+                strip_px=max(2, round(EDGE_STRIP_IN * geometry.dpi)),
+                settings=settings.cover,
+                print_delta=partial(
+                    cmyk.print_delta_e,
+                    converter=setup.converter,
+                    max_ink_pct=settings.cover.cmyk.max_total_ink_pct,
+                ),
+            )
+            if setup.spine_band
+            else None,
             over_budget=costs.over_budget,
             spend=spend,
         )
@@ -3091,6 +3127,7 @@ def cover(
     select_pages: SelectPagesOpt = None,
     qa: CoverQaOpt = None,
     back_text: BackTextOpt = None,
+    spine_band: SpineBandOpt = None,
     image_provider: ImageProviderOpt = None,
     image_quality: QualityOpt = None,
     max_cost: MaxCostOpt = None,
@@ -3111,6 +3148,7 @@ def cover(
                 color=color,
                 select_pages=select_pages,
                 back_text=back_text,
+                spine_band=spine_band,
                 qa=qa,
                 image_quality=image_quality,
                 max_cost=max_cost,
@@ -3147,6 +3185,7 @@ def cover(
         section.select_pages,
         section.qa,
         section.back_text,
+        section.spine_band,
         _quality(config, section.image_quality),
         manual=bool(cover_page and thumbnails),
     )
@@ -3260,6 +3299,7 @@ def _cover_qa(
         build.spine_text,
         build.back_text,
         ideas.get(run.pick.front.idea_id),
+        spine_band=build.spine_band is not None,
     )
     typer.echo("Sprawdzam okładkę (QA)…")
     try:
@@ -3349,6 +3389,7 @@ def _make_cover(run: _CoverRun) -> ExitCode:
             colorize=colorizer,
             paint_back=painter,
             back_text=run.ideas.book.description if run.back_text else None,
+            spine_band=None if painter is None else lambda: painter.band,
         )
     except (CoverColorError, CoverBudgetError, ProviderError) as e:
         code = (
@@ -3436,6 +3477,7 @@ def _make_cover(run: _CoverRun) -> ExitCode:
         template=run.template_info,
         front=_front_info(target, colorizer, build),
         back=_back_info(target, painter, build),
+        spine_band=_spine_band_info(run, build),
         back_text=build.back_text,
         qa=qa_result,
         qa_error=qa_error,
@@ -3476,6 +3518,7 @@ def _make_cover(run: _CoverRun) -> ExitCode:
         contour_match=build.contour_match,
         back_painted=build.back_painted,
         seam_passed=info.back.seam_passed if info.back is not None else None,
+        spine_band=None if info.spine_band is None else info.spine_band.rgb,
         qa_pass=qa_result.passed if qa_result is not None else None,
         cost_usd=info.cost_usd,
     )
@@ -3512,6 +3555,17 @@ def _make_cover(run: _CoverRun) -> ExitCode:
         typer.echo(
             f"Tył i grzbiet z modelu, {how} ({plural(painter.attempts, 'próba', 'próby', 'prób')}"
             f"{seam_text})."
+        )
+    if info.spine_band is not None:
+        band = info.spine_band
+        origin = (
+            f"kolor z przodu, {band.share:.1%} okładki"
+            if band.source == "palette"
+            else "kolor z cover.spine_band.color_rgb"
+        )
+        typer.echo(
+            f'Pas na grzbiecie: {hex_color(band.rgb)} ({origin}), szerokość {band.width_in:.3f}" '
+            f'(zakładka {band.overlap_in:g}" z każdej strony), ΔE od tła {band.delta_e:g}.'
         )
     if costs is not None:
         typer.echo(_cover_cost_text(run, info.cost_usd))
@@ -3568,6 +3622,23 @@ def _front_info(
         info.register_cc = build.register_cc
         info.title_thumb_px, info.title_contrast = build.title_thumb_px, build.title_contrast
     return info
+
+
+def _spine_band_info(run: _CoverRun, build: CoverBuild) -> CoverSpineBandInfo | None:
+    band = build.spine_band
+    if band is None:
+        return None
+    overlap = run.config.settings.cover.spine_band.overlap_in
+    return CoverSpineBandInfo(
+        rgb=band.rgb,
+        source=band.source,
+        share=band.share,
+        delta_e=band.delta_e,
+        print_delta_e=band.print_delta_e,
+        width_in=round(run.geometry.spine_in + 2 * overlap, 6),
+        overlap_in=overlap,
+        text_contrast=build.spine_contrast,
+    )
 
 
 def _back_info(

@@ -268,14 +268,24 @@ style, palette or lighting), or there is a visible hard seam or color jump at th
 - other: any other defect a buyer would notice (broken or deformed subject, cut-off subject \
 on the front, illustration covering the title).
 
-Calibration: the black-and-white framed thumbnails of inner pages on the back are intended. \
-A typical good cover passes; do not reject for matters of taste. When it fails, list every \
+Calibration: the black-and-white framed thumbnails of inner pages on the back are intended.\
+{band} A typical good cover passes; do not reject for matters of taste. When it fails, list every \
 problem, each detail in Polish, briefly, pointing to where it is.
 """
 
+QA_SPINE_BAND = (
+    " The plain solid-color vertical band over the spine is intended too: its sharp edges and "
+    "the break in the background behind it are not a seam or color jump."
+)
+
 
 def qa_instructions(
-    title: str, subtitle: str, spine_text: bool, back_text: bool, idea: PageIdea | None
+    title: str,
+    subtitle: str,
+    spine_text: bool,
+    back_text: bool,
+    idea: PageIdea | None,
+    spine_band: bool = False,
 ) -> str:
     allowed = [f'the title "{title}" on the front']
     if subtitle:
@@ -285,7 +295,8 @@ def qa_instructions(
     if back_text:
         allowed.append("a short description of the book on the back")
     scene = f"{idea.title}. {idea.scene}" if idea is not None else "the chosen inner page"
-    return QA_INSTRUCTIONS.format(allowed="; ".join(allowed), scene=scene)
+    band = QA_SPINE_BAND if spine_band else ""
+    return QA_INSTRUCTIONS.format(allowed="; ".join(allowed), scene=scene, band=band)
 
 
 def check_cover(

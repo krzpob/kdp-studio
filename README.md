@@ -54,7 +54,7 @@ uv run kdp-studio belongs-to output/<książka> --remove
 
 ```bash
 uv run kdp-studio cover output/<książka> [--cover-page 07] [--thumbnails 03,12,21] \
-  [--template PAPERBACK_8.500x8.500_104_BW_WHITE_en_US.png] [--qa] [--back-text]
+  [--template PAPERBACK_8.500x8.500_104_BW_WHITE_en_US.png] [--qa] [--back-text] [--spine-band]
 ```
 
 `cover` składa okładkę paperback do KDP w `output/<książka>/cover/`. Wymiary (grzbiet z liczby stron, spad, linie zgięcia, strefy bezpieczne, pole kodu kreskowego) liczy wzorami KDP. Opcjonalny szablon z kalkulatora okładek KDP tylko je sprawdza: szablon dla innej liczby stron albo innego formatu to błąd.
@@ -63,7 +63,9 @@ Przód powstaje ze szkicu: grafika wybranej strony z pustym pasem u góry trafia
 
 Bez `--cover-page` i `--thumbnails` strony proponuje model z wizją: program składa arkusz kontaktowy z ponumerowanymi miniaturami gotowych stron (`cover/raw/contact_sheet.png`), a model wybiera przód, miniatury tyłu i uzasadnia wybór. `--no-select-pages` bierze pierwszą stronę i strony rozłożone po książce.
 
-Tył i grzbiet to drugie wywołanie modelu obrazu, z gotowym przodem jako referencją. Model z wizją podaje wcześniej wysokość horyzontu i kolory tła przy lewej krawędzi przodu, a prompt każe je kontynuować. Program sprawdza styk grzbietu z przodem (różnica kolorów ΔE w pasach poziomych i położenie horyzontu), w razie potrzeby ponawia (najwyżej `max_retries`), a na koniec wygładza przejście po stronie grzbietu. Na tle tyłu są miniatury stron w ramkach, z dala od pola kodu, opcjonalnie opis książki z metadanych (`--back-text`), a na grzbiecie tytuł, gdy książka ma co najmniej 100 stron.
+Tył i grzbiet to drugie wywołanie modelu obrazu, z gotowym przodem jako referencją. Model z wizją podaje wcześniej wysokość horyzontu i kolory tła przy lewej krawędzi przodu, a prompt każe je kontynuować. Program sprawdza styk grzbietu z przodem (różnica kolorów ΔE w pasach poziomych, najwyżej `seam_max_delta_e`, domyślnie 10, i położenie horyzontu), w razie potrzeby ponawia (najwyżej `max_retries`), a na koniec wygładza przejście po stronie grzbietu. Na tle tyłu są miniatury stron w ramkach, z dala od pola kodu, opcjonalnie opis książki z metadanych (`--back-text`), a na grzbiecie tytuł, gdy książka ma co najmniej 100 stron.
+
+Gdy po wszystkich próbach styk nadal się nie zgadza, wygładzenie może nie ukryć szwu. Z `--spine-band` (także w `generate --cover` i w sekcji `cover` pliku książki; na stałe `cover.spine_band.enabled`) program zakrywa wtedy grzbiet jednolitym pasem, który zachodzi po 0,125" na tył i przód. Kolor bierze z przodu okładki: taki, który zajmuje co najmniej 1% okładki, odróżnia się od tła po obu stronach i nie zmienia się mocno w druku. Najchętniej wybiera czerwony (`hue`), a bez niego najbardziej nasycony. Własny kolor ustawisz w `color_rgb`. Gdy żaden kolor się nie nadaje, zostaje wygładzenie z ostrzeżeniem; pomaga wtedy mniejsze `min_share` albo `color_rgb`.
 
 Kolorowa okładka to 2 płatne grafiki (przód, tył z grzbietem) i 1–3 tanie oceny modelem z wizją (wybór stron, ocena przodu, opcjonalnie QA); wszystko liczy się do `--max-cost`. Z `--qa` model z wizją sprawdza gotową okładkę: czy model obrazu nie dorysował tekstu, czy przód pokazuje wybraną stronę i czy tył pasuje stylem. Odrzucenie zapisuje pliki, ale kończy się kodem 2 (`cover.status: qa_failed`), żebyś obejrzał `cover.png` przed wysłaniem do KDP.
 

@@ -14,7 +14,8 @@ linie zostały proste. Potem porównuje pasy
 poziome po obu stronach zgięcia grzbiet/przód (ΔE w Lab) i położenie horyzontu; przekroczenie
 progu to ponowienie. Na końcu w pasie
 `seam_band_in` po stronie grzbietu tło płynnie przechodzi w kolory lewej krawędzi przodu,
-a sam przód zostaje nienaruszony.
+a sam przód zostaje nienaruszony. Gdy żadna próba nie przejdzie kontroli, a pas na grzbiecie
+jest włączony (`choose_band`), przejścia nie ma: szew zakrywa pas (`pipeline/cover_band.py`).
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ import numpy as np
 from PIL import Image
 
 from kdp_studio.config import CoverSettings
+from kdp_studio.pipeline.cover_band import SpineBand
+from kdp_studio.pipeline.cover_colors import band_colors, hex_color, to_lab
 from kdp_studio.pipeline.cover_front import (
     CoverBudgetError,
     CoverColorError,
@@ -56,31 +59,6 @@ REGISTER_DOWNSCALE = 4  # rejestracja pasa przodu na zmniejszonym obrazie (szybc
 # --- Próbki pikseli --------------------------------------------------------------------------
 
 
-def _lab(rgb: np.ndarray) -> np.ndarray:
-    """sRGB (0–255) → Lab (L 0–100)."""
-    data = np.asarray(rgb, dtype=np.float32).reshape(-1, 1, 3) / 255
-    return np.asarray(cv2.cvtColor(data, cv2.COLOR_RGB2Lab)).reshape(np.shape(rgb))
-
-
-def band_colors(strip: np.ndarray, bands: int, rows: np.ndarray | None = None) -> np.ndarray:
-    """Mediana koloru w `bands` pasach poziomych pasa pikseli (H × W × 3) → bands × 3.
-
-    `rows` (maska H): tylko te wiersze; pas bez żadnego wiersza dostaje NaN."""
-    keep = np.ones(strip.shape[0], bool) if rows is None else rows
-    edges = np.linspace(0, strip.shape[0], bands + 1).round().astype(int)
-    out = np.full((bands, 3), np.nan)
-    for index, (a, b) in enumerate(pairwise(edges)):
-        band = strip[a:b][keep[a:b]]
-        if band.size:
-            out[index] = np.median(band.reshape(-1, 3), axis=0)
-    return out
-
-
-def hex_color(rgb: np.ndarray) -> str:
-    r, g, b = (round(float(v)) for v in rgb)
-    return f"#{r:02X}{g:02X}{b:02X}"
-
-
 def pixel_horizon(strip: np.ndarray) -> float | None:
     """Wysokość najsilniejszej zmiany koloru w pionie (ułamek od góry) albo None.
 
@@ -90,7 +68,7 @@ def pixel_horizon(strip: np.ndarray) -> float | None:
     height = strip.shape[0]
     if height < 20:
         return None
-    profile = _lab(np.median(strip, axis=1))  # H × 3
+    profile = to_lab(np.median(strip, axis=1))  # H × 3
     window = max(2, round(height * 0.04))
     margin = max(window, round(height * 0.05))  # krawędzie spadu pomijamy
     best, best_row = 0.0, -1
@@ -151,7 +129,7 @@ def seam_check(
     back_bands = band_colors(back_strip, settings.seam_bands, rows)
     front_bands = band_colors(front_strip, settings.seam_bands, rows)
     valid = ~(np.isnan(back_bands).any(axis=1) | np.isnan(front_bands).any(axis=1))
-    diff = _lab(back_bands[valid]) - _lab(front_bands[valid])
+    diff = to_lab(back_bands[valid]) - to_lab(front_bands[valid])
     max_de = round(float(np.sqrt((diff**2).sum(axis=1)).max()), 2) if valid.any() else 0.0
     horizon_ok = (
         not check_horizon
@@ -165,7 +143,7 @@ def seam_check(
 
 def _row_profile(strip: np.ndarray, rows: int) -> np.ndarray:
     """Mediana koloru każdego wiersza pasa (Lab), uśredniona do `rows` wierszy → rows × 3."""
-    profile = _lab(np.median(strip, axis=1))
+    profile = to_lab(np.median(strip, axis=1))
     edges = np.linspace(0, len(profile), rows + 1).round().astype(int)
     return np.array([profile[a : max(b, a + 1)].mean(axis=0) for a, b in pairwise(edges)])
 
@@ -432,6 +410,8 @@ class BackPainter:
     raw_dir: Path
     theme: list[str] = field(default_factory=list)  # słowa kluczowe tematu (theme_anchors)
     analyze: Callable[[Image.Image], FrontScene] | None = None
+    # Pas na grzbiecie (przód, tył z grzbietem → kolor albo None); None: opcja wyłączona.
+    choose_band: Callable[[np.ndarray, np.ndarray], SpineBand | None] | None = None
     over_budget: Callable[[], bool] | None = None
     spend: Callable[[Usage], None] | None = None
     attempts: int = 0
@@ -448,6 +428,7 @@ class BackPainter:
     chosen: int | None = None  # numer użytej próby (1…)
     mode: str | None = None  # outpaint: dorysowanie przodu; reference: przód jako referencja
     overlap_px: int | None = None  # pas przodu na płótnie do dorysowania (piksele okładki)
+    band: SpineBand | None = None  # pas na grzbiecie zamiast wygładzenia styku
 
     def _analyze(self, front: Image.Image) -> None:
         """Ocena przodu modelem z wizją do promptu; błąd niekrytyczny to próbki pikseli."""
@@ -562,15 +543,47 @@ class BackPainter:
                 "model nie namalował tyłu okładki: " + ("; ".join(self.errors) or "brak wyniku")
             )
         _, back, self.chosen = best
-        if not any(s.passed for s in self.seams):
-            worst = min(self.seams, key=lambda s: s.score)
-            self.warnings.append(
-                f"styk grzbietu z przodem po {self.attempts} próbach: ΔE {worst.max_delta_e:g} "
-                f"(próg {settings.seam_max_delta_e:g}); przejście wygładzone, obejrzyj cover.png"
-            )
+        if not any(s.passed for s in self.seams) and self._cover_seam(front_px, back):
+            return Image.fromarray(back, mode="RGB")  # szew zakryje pas, nie ma czego wygładzać
         band = round(settings.seam_band_in * geometry.dpi)
         smooth = round(BLEND_SMOOTH_IN * geometry.dpi)
         return Image.fromarray(blend_seam(back, front_px, band, smooth), mode="RGB")
+
+    def _cover_seam(self, front: np.ndarray, back: np.ndarray) -> bool:
+        """Po nieudanych kontrolach styku: pas na grzbiecie, jeśli jest włączony i ma kolor.
+        Ostrzega w obu przypadkach; False to zwykłe wygładzenie styku."""
+        worst = min(self.seams, key=lambda s: s.score)
+        result = f"ΔE {worst.max_delta_e:g} (próg {self.settings.seam_max_delta_e:g})" + (
+            "" if worst.horizon_ok else ", przesunięty horyzont"
+        )
+        tries = f"po {self.attempts} {'próbie' if self.attempts == 1 else 'próbach'}"
+        if self.choose_band is not None:
+            self.band = self.choose_band(front, back)
+        if self.band is None:
+            self.warnings.append(
+                f"styk grzbietu z przodem {tries}: {result}; przejście wygładzone, "
+                "obejrzyj cover.png"
+            )
+            if self.choose_band is not None:
+                self.warnings.append(
+                    "pas na grzbiecie nie powstał: żaden kolor przodu nie spełnia warunków "
+                    "cover.spine_band (udział, różnica od tła, druk); własny kolor: color_rgb"
+                )
+            return False
+        self.warnings.append(
+            f"styk niezgodny {tries}: {result}; grzbiet zakryty pasem w kolorze "
+            f"{hex_color(self.band.rgb)}, obejrzyj cover.png"
+        )
+        if self.band.delta_e < self.settings.spine_band.min_delta_e:  # tylko color_rgb
+            self.warnings.append(
+                f"kolor pasa z color_rgb słabo odróżnia się od tła (ΔE {self.band.delta_e:g}, "
+                f"zalecane ≥ {self.settings.spine_band.min_delta_e:g})"
+            )
+        if self.band.print_delta_e > self.settings.cmyk.gamut_warn_delta_e:
+            self.warnings.append(
+                f"kolor pasa z color_rgb zmieni się w druku (ΔE {self.band.print_delta_e:g})"
+            )
+        return True
 
 
 def front_aspect(size: tuple[int, int]) -> str:
