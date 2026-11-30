@@ -1,0 +1,46 @@
+# NFR-13: te same kontrole co w CI (.github/workflows/ci.yml), przed każdym commitem.
+# Instalacja (raz na klon repozytorium): uv run pre-commit install
+#
+# Hooki są lokalne i biegną przez `uv run`, więc wersje ruff i mypy pochodzą z uv.lock,
+# tak jak w CI. `--frozen`: hook nigdy nie zmienia uv.lock, zgodność sprawdza `uv lock --check`.
+minimum_pre_commit_version: "4.0.0"
+default_install_hook_types: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      - id: uv-lock
+        name: uv.lock zgodny z pyproject.toml
+        entry: uv lock --check
+        language: system
+        files: ^(pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+
+      # ruff dostaje tylko pliki z commita, żeby nie poprawiał niczego poza nim. Typy plików
+      # są te same, które ruff sam znajduje w CI: `check` czyta też pyproject.toml, a `format`
+      # bloki kodu w Markdownie. Po zmianie reguł albo wersji ruff sprawdź całe repozytorium:
+      # uv run pre-commit run --all-files
+      # --force-exclude: `extend-exclude` z pyproject.toml (docs/) działa też dla plików
+      # podanych z nazwy.
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check --force-exclude --fix
+        language: system
+        types_or: [python, pyi, pyproject]
+        require_serial: true
+
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen ruff format --force-exclude
+        language: system
+        types_or: [python, pyi, markdown]
+        require_serial: true
+
+      # mypy sprawdza cały projekt (`files` w pyproject.toml): zmiana w jednym pliku
+      # może zepsuć typy w innym.
+      - id: mypy
+        name: mypy --strict
+        entry: uv run --frozen mypy
+        language: system
+        files: ^((src|tests)/.*\.pyi?|pyproject\.toml|uv\.lock)$
+        pass_filenames: false

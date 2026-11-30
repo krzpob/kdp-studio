@@ -251,3 +251,12 @@ uv run pytest -m "FR-17 and not ui"     # scenariusze jednego wymagania
 ```
 
 Główne ścieżki użytkownika są zapisane po polsku w Gherkinie, w plikach [`docs/scenariusze/*.feature`](docs/scenariusze/README.md). `pytest-bdd` uruchamia je przez CLI z fałszywymi dostawcami, więc nic nie kosztują. Scenariusz z tagiem `@planowane` opisuje wymaganie, którego jeszcze nie ma w programie, i jest w wyniku jako `XFAIL`. Jak dopisać scenariusz, kroki i sterownik, opisuje [`docs/scenariusze/README.md`](docs/scenariusze/README.md).
+
+## Kontrola przed commitem (NFR-13)
+
+```bash
+uv run pre-commit install           # raz na klon repozytorium
+uv run pre-commit run --all-files   # ręcznie, na całym repozytorium
+```
+
+Przed każdym commitem [pre-commit](https://pre-commit.com/) sprawdza, czy `uv.lock` zgadza się z `pyproject.toml`, i uruchamia `ruff check --fix`, `ruff format` i `mypy`, każde tylko wtedy, gdy commit zmienia pliki, których dotyczy. Gdy ruff coś poprawi, commit się zatrzymuje: obejrzyj poprawki, dodaj je przez `git add` i zrób commit jeszcze raz. Wersje narzędzi pochodzą z `uv.lock`, tak jak w CI. Testów hooki nie uruchamiają, robi to CI.

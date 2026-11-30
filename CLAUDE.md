@@ -32,6 +32,8 @@ uv run pytest tests/scenariusze            # NFR-14 Gherkin scenarios (CLI drive
 uv run pytest --cov=kdp_studio --cov-report=term-missing
 uv run ruff check . && uv run ruff format .
 uv run mypy                                # strict, covers src/ and tests/ (configured in pyproject)
+uv run pre-commit install                  # once per clone: hooks before each commit (NFR-13)
+uv run pre-commit run --all-files          # all hooks on the whole repo
 ```
 
 `KDP_STUDIO_CONFIG_DIR` overrides the config directory (default: `config/` at the repo root, resolved from the package path, so it assumes an editable install).
@@ -41,7 +43,7 @@ uv run mypy                                # strict, covers src/ and tests/ (con
 - Python ≥ 3.12, `uv`, `typer`, Pydantic v2. Image stack, all prebuilt wheels with no native system libraries (NFR-11): Pillow, `opencv-python-headless` (Otsu, connected components), `potracer` (pure-Python potrace port, no `py.typed`, hence the mypy override in `pyproject.toml`) and `resvg-py` (SVG render).
 - Typer ≥ 0.29 vendors click privately (`typer._click`); there is no `click` package. Use the public `typer.TyperException`, `typer.Exit` and `typer.Abort`.
 - Ruff allows `–` and `×` (`allowed-confusables`) because Polish messages use them, and `docs/` is excluded from ruff.
-- CI (`.github/workflows/ci.yml`) runs `uv sync --locked`, so after changing dependencies in `pyproject.toml` run `uv lock` and commit `uv.lock`. Lint and mypy run once; tests run on Linux, macOS and Windows with Python 3.12 and 3.14 (NFR-11). Pre-commit (NFR-13) is still missing.
+- CI (`.github/workflows/ci.yml`) runs `uv sync --locked`, so after changing dependencies in `pyproject.toml` run `uv lock` and commit `uv.lock`. Lint and mypy run once; tests run on Linux, macOS and Windows with Python 3.12 and 3.14 (NFR-11). Pre-commit (NFR-13, `.pre-commit-config.yaml`) runs `uv lock --check`, `ruff check --fix`, `ruff format` and `mypy` before each commit, as local hooks through `uv run --frozen`, so the versions come from `uv.lock` and there are no `rev`s to update. `--force-exclude` keeps `docs/` excluded although pre-commit passes file names. Ruff only gets the files in the commit, with the file types CI covers (`check` also reads `pyproject.toml`, `format` also formats Python blocks in Markdown), so run `uv run pre-commit run --all-files` after changing ruff rules or its version. The hooks do not run the tests; CI does.
 - Secrets come only from env vars or `.env` (gitignored): `OPENAI_API_KEY`, later `GEMINI_API_KEY`. Keys must never reach logs or `manifest.json`. `.env` is loaded only in `cli.run()`, not in `main()`, so tests never pick up a real key. `describe_openai_error()` drops the provider message for 401s because OpenAI echoes a fragment of the key there.
 - `openai` 3.x uses `httpx2` (not `httpx`); build test exceptions with `httpx2.Request`/`httpx2.Response`.
 
