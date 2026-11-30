@@ -59,7 +59,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | NFR-10 | ✅ | |
 | NFR-11 | ✅ | CI na Linux, macOS i Windows (Python 3.12 i 3.14). |
 | NFR-12 | ✅ | |
-| NFR-13 | 🟡 | Są `ruff`, `mypy --strict` i CI. Brakuje pre-commit. |
+| NFR-13 | ✅ | `ruff`, `mypy --strict`, CI i pre-commit (`.pre-commit-config.yaml`: `uv lock --check`, `ruff check --fix`, `ruff format`, `mypy`; wersje z `uv.lock`). |
 | NFR-14 | 🟡 | Etap 1 (#99): `pytest-bdd`, interfejs `Driver`, sterownik CLI i 5 scenariuszy w zwykłym `uv run pytest` (scenariusz FR-21 ma tag `@planowane`). Brakuje sterownika Selenium (#100, po UI-3). [`scenariusze/README.md`](scenariusze/README.md). |
 
 ---
