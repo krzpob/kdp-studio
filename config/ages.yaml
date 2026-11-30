@@ -63,7 +63,7 @@ przedszkole:
         - "a single coloured sheet hangs on a fridge door, held by a magnet"
     - key: screen_free
       label: Spokojna chwila bez ekranu
-      scene: "the open coloring book lying on a cosy table with a box of crayons and a cup of warm milk, soft daylight"
+      scene: "the open coloring book lying on a cosy table with a box of crayons, soft daylight; a cup of warm milk may stand nearby"
       benefit: "a quiet, screen-free activity for a calm afternoon"
       checks:
         - "no screens, phones or tablets are visible"
@@ -109,7 +109,7 @@ wczesnoszkolne:
         - "a separate plain white sheet is slipped under the right-hand page and sticks out slightly beyond its outer edge"
     - key: screen_free
       label: Spokojna chwila bez ekranu
-      scene: "the open coloring book on a kitchen table with crayons and a mug of cocoa, decorated in the mood of the book's theme"
+      scene: "the open coloring book on a kitchen table with crayons; a mug of cocoa may stand nearby, and the props may match the mood of the book's theme"
       benefit: "a calm, screen-free activity for an afternoon at home"
       checks:
         - "no screens, phones or tablets are visible"
