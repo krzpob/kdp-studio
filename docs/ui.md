@@ -8,25 +8,28 @@ Ten dokument jest częścią specyfikacji z `requirements.md` i obowiązują w n
 
 - Jedna osoba, na własnym komputerze, w przeglądarce: przegląd książek, podgląd plików, uruchamianie kroków, poprawki między krokami.
 - Bez kont, bez wielu użytkowników, bez pracy na serwerze. Produkt dla innych to osobna decyzja (roadmapa: React dopiero wtedy).
-- Wybór Streamlit, nie Gradio (29.11.2026): KDP Studio to głównie przeglądanie i poprawianie książki między krokami (tabele pomysłów, galerie stron, podglądy), a nie formularz „dane → wynik”. Streamlit ma do tego edytowalne tabele (`st.data_editor`) i stabilne API. Długie zadania i przerywanie, mocną stronę Gradio, i tak obsługuje tu osobny proces CLI (niżej).
+- Wybór Streamlit, nie Gradio (29.11.2026): KDP Studio to głównie przeglądanie i poprawianie książki między krokami (tabele pomysłów, galerie stron, podglądy), a nie formularz „dane → wynik”. Streamlit ma do tego edytowalne tabele (`st.data_editor`) i stabilne API. Długie zadania i przerywanie, mocną stronę Gradio, i tak obsługuje tu osobny proces (niżej).
+- **Kreator zamiast `generate`** (30.11.2026): w UI książka powstaje krok po kroku, a po każdym kroku jest podsumowanie i wybór: popraw, powtórz krok albo przejdź dalej. `generate` (wszystko naraz) zostaje tylko w CLI. Krótsze kroki to krótsze czekanie przed ekranem i wcześniejsze wyłapanie złych pomysłów, zanim zapłacisz za grafiki.
 
 ## Zasady
 
-1. **UI robi tylko to, co umie CLI.** Każda akcja to wywołanie `kdp-studio …` z argumentami. Gdy przycisk potrzebuje czegoś, czego CLI nie ma, najpierw powstaje opcja w CLI (osobne zgłoszenie, przydatne też w terminalu), potem przycisk. Logika, walidacja i testy zostają w `pipeline/` i CLI.
+1. **UI i CLI wołają te same usługi (D11).** Każda akcja w UI to wywołanie usługi z `services/`, której używa też CLI; w UI nie ma logiki przypadków użycia. Gdy przycisk potrzebuje czegoś, czego usługi nie umieją, rozszerzenie dostaje usługa i od razu opcja CLI (osobne zgłoszenie, przydatne też w terminalu), potem przycisk. Logika, walidacja i testy zostają w `pipeline/` i usługach.
 2. **Wyjątek: pliki, które użytkownik i tak edytuje ręcznie** (`ideas.json`, `aplus/texts.yaml`, plik parametrów książki FR-20). UI zapisuje je atomowo tymi samymi modelami Pydantic co CLI, a CLI sprawdza je przy następnym kroku, jak po edycji w edytorze.
 3. **Stan jest w plikach książki** (`manifest.json`, `ideas.json`, `kdp-studio.log`, FR-08, FR-17, NFR-09). UI nie trzyma własnego stanu książki, więc odświeżenie przeglądarki ani restart UI niczego nie gubią.
 4. **Płatna akcja tylko po potwierdzeniu.** Przed każdym krokiem z wywołaniami API UI pokazuje plan i szacowany koszt (`--plan --json`, #90) oraz wydatki i limit książki (FR-10). Bez potwierdzenia nic płatnego nie startuje.
-5. **Tylko lokalnie.** `kdp-studio ui` uruchamia Streamlit z adresem `127.0.0.1` podanym w argumencie, nie w pliku konfiguracji, i bez zbierania statystyk. Streamlit bez ustawień nasłuchuje na wszystkich interfejsach, a każdy, kto dotrze do UI, może wydawać pieniądze z klucza API. Klucz bierze proces CLI z `.env` jak dziś (`cli.run()`), UI go nie czyta i nie wyświetla.
+5. **Tylko lokalnie.** `kdp-studio ui` uruchamia Streamlit z adresem `127.0.0.1` podanym w argumencie, nie w pliku konfiguracji, i bez zbierania statystyk. Streamlit bez ustawień nasłuchuje na wszystkich interfejsach, a każdy, kto dotrze do UI, może wydawać pieniądze z klucza API. Klucz bierze proces kroku z `.env` jak CLI (`cli.run()`); strony UI go nie czytają i nie wyświetlają.
 6. **Język:** UI po polsku, jak komunikaty CLI.
+7. **Kreator kroków.** Nowa książka idzie krokami FR-17: pomysły → grafiki → strony wstępne → `finalize` → okładka → A+. Po każdym kroku ekran podsumowania pokazuje wynik (np. pomysły z recenzją i różnorodnością, galerię stron z QA), koszt kroku i książki oraz ostrzeżenia, i daje trzy wyjścia: **popraw** (edycja pomysłów, opisu, tekstów A+; UI-5), **powtórz** (cały krok albo wybrane strony i kolumny; UI-4) albo **dalej**. Do kreatora można wrócić w każdej chwili, bo stan jest w plikach książki (zasada 3): otwarta książka pokazuje pierwszy niedokończony krok.
 
 ## Architektura
 
 - Moduł `src/kdp_studio/ui/` (strony Streamlit, odczyt plików, uruchamianie procesu), dodatek `ui` w `pyproject.toml` (`uv sync --extra ui`), więc CLI i CI bez UI zostają lekkie (NFR-11). `pipeline/` nie importuje `ui/`; `tests/test_architecture.py` pilnuje tego jak SDK dostawców (NFR-02).
-- **Uruchamianie kroków:** osobny proces `kdp-studio …` (lista argumentów, bez powłoki) w wątku poza skryptem Streamlit, stan procesu poza sesją (np. `st.cache_resource`), więc odświeżenie strony go nie gubi. Postęp z wyjścia procesu i ze zdarzeń w `kdp-studio.log` (`step_start`, `step_end`, `api_call`). „Stop” kończy proces; FR-17 zostawia w manifeście to, co zdążyło się zrobić.
-- **Wynik:** kod wyjścia z §9.3 pokazany słowami: 0 gotowe, 1 błąd danych lub konfiguracji, 2 częściowo, 3 przekroczony limit kosztu, 4 błąd dostawcy.
+- **Usługi (D11):** UI woła te same funkcje z `services/` co CLI, z żądaniem zbudowanym z formularza (częściowy `BookInput` rozwiązywany przez `resolve_input()`, FR-20) i z własnym adapterem portu `Progress` (pasek postępu, ostrzeżenia na ekranie).
+- **Co w procesie UI, a co osobno:** odczyt stanu książki, plan i koszt (`--plan`, #90) oraz walidacja formularza wołają usługi bezpośrednio w procesie Streamlit (szybko, dane strukturalne zamiast tekstu z konsoli). Każdy krok, który zapisuje książkę (bierze `BookLock`), biegnie w osobnym procesie, który woła tę samą usługę: „Stop” kończy proces, co jest pewniejsze niż przerywanie wątku w środku wywołania API, a FR-17 zostawia w manifeście to, co zdążyło się zrobić. Proces zgłasza postęp zdarzeniami (adapter `Progress` piszący do kolejki albo wierszy JSON), stan procesu jest poza sesją (np. `st.cache_resource`), więc odświeżenie strony go nie gubi.
+- **Wynik kroku:** obiekt wyniku usługi i jej wyjątki (dane, limit kosztu, błąd dostawcy, książka zajęta) pokazane słowami; CLI mapuje te same wyjątki na kody wyjścia z §9.3.
 - **Zajęta książka:** `BookLock` (`.kdp-studio.lock`) pokazany jako zajęta książka, przyciski kroków nieaktywne.
 - **Odświeżanie widoku** w trakcie przebiegu przez fragment z `run_every`, nie pętlą z `st.rerun()`.
-- **Testy:** `streamlit.testing.v1.AppTest` z fałszywym CLI (skrypt zwracający ustalone kody wyjścia i log), bez prawdziwych wywołań API; mypy strict obejmuje `ui/`.
+- **Testy:** `streamlit.testing.v1.AppTest` z fałszywymi usługami albo usługami na fałszywych dostawcach, bez prawdziwych wywołań API; mypy strict obejmuje `ui/`.
 - **Scenariusze użycia (NFR-14, [`scenariusze/README.md`](scenariusze/README.md)):** od UI-3 każdy etap dopisuje tag `@ui` i kroki sterownika Selenium dla scenariuszy, które obejmuje; widżety używane w scenariuszach mają stały `key=`, bo Selenium wskazuje je po klasie `st-key-<key>`.
 
 ## Etapy
@@ -37,12 +40,13 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 |---|---|---|---|
 | UI-2 | Szkielet aplikacji (`kdp-studio ui`, dodatek `ui`, nawigacja) i podgląd książki z parametrem `?book=` w adresie: galeria stron z pomysłem i QA, strony wstępne, okładka, opis, A+, `canva.md`, log | #87 | nie |
 | UI-1 | Lista książek z `output/` jako strona startowa: status, strony, koszt, okładka, A+, opis, cena; kliknięcie otwiera podgląd z UI-2 | #86 | nie |
-| UI-3 | Uruchamianie CLI z UI na poleceniach bez kosztów: `finalize`, `price`; postęp, „Stop”, kody wyjścia | #88 | nie |
+| D11 | Warstwa usług: port `Progress`, wyjątki aplikacji, pierwsze usługi `price`, `finalize`, stan książki; CLI przechodzi na nie bez zmiany zachowania | #105 | — |
+| UI-3 | Uruchamianie kroków z UI na usługach bez kosztów: `finalize` w osobnym procesie, `price` w procesie UI; postęp, „Stop”, wynik słowami | #88 | nie |
 | CLI | `images --redo page_07,…`, `aplus --redo-feature N` | #89 | — |
 | CLI | `--plan` (i `--json`): co zostanie zrobione i szacowany koszt, bez wywołań API | #90 | — |
 | UI-4 | Wygeneruj ponownie: zaznaczone strony i kolumny A+, plan i koszt, potwierdzenie | #91 | tak |
 | UI-5 | Edycja pomysłów (`ideas.json`), `ideas --redo`, metadane i części opisu KDP | #92 | tak (`--redo`) |
-| UI-6 | Nowa książka: formularz → plik FR-20 → `ideas --config-file`, kolejne kroki albo `generate` | #93 | tak |
+| UI-6 | Nowa książka jako kreator (zasada 7): formularz → plik FR-20 → krok pomysłów → podsumowanie → popraw / powtórz / dalej → grafiki → … → `finalize`; bez `generate` | #93 | tak |
 | UI-7 | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
 
 **Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala. UI-7 dokłada resztę poleceń.
