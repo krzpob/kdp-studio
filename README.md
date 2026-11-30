@@ -250,7 +250,7 @@ uv run pytest tests/scenariusze         # same scenariusze i testy ich tagów
 uv run pytest -m "FR-17 and not ui"     # scenariusze jednego wymagania
 ```
 
-Główne ścieżki użytkownika są zapisane po polsku w Gherkinie, w plikach [`docs/scenariusze/*.feature`](docs/scenariusze/README.md). `pytest-bdd` uruchamia je przez CLI z fałszywymi dostawcami, więc nic nie kosztują. Scenariusz z tagiem `@planowane` opisuje wymaganie, którego jeszcze nie ma w programie, i jest w wyniku jako `XFAIL`. Jak dopisać scenariusz, kroki i sterownik, opisuje [`docs/scenariusze/README.md`](docs/scenariusze/README.md).
+Główne ścieżki użytkownika są zapisane po polsku w Gherkinie, w plikach [`docs/scenariusze/*.feature`](docs/scenariusze/README.md). `pytest-bdd` uruchamia je przez CLI, a scenariusze z tagiem `@uslugi` także bezpośrednio przez usługi (`services/`, D11). Dostawcy są fałszywi, więc testy nic nie kosztują. Scenariusz z tagiem `@planowane` opisuje wymaganie, którego jeszcze nie ma w programie, i jest w wyniku jako `XFAIL`. Jak dopisać scenariusz, kroki i sterownik, opisuje [`docs/scenariusze/README.md`](docs/scenariusze/README.md).
 
 ## Kontrola przed commitem (NFR-13)
 

@@ -40,7 +40,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 |---|---|---|---|
 | UI-2 | Szkielet aplikacji (`kdp-studio ui`, dodatek `ui`, nawigacja) i podgląd książki z parametrem `?book=` w adresie: galeria stron z pomysłem i QA, strony wstępne, okładka, opis, A+, `canva.md`, log | #87 | nie |
 | UI-1 | Lista książek z `output/` jako strona startowa: status, strony, koszt, okładka, A+, opis, cena; kliknięcie otwiera podgląd z UI-2 | #86 | nie |
-| D11 | Warstwa usług: port `Progress`, wyjątki aplikacji, pierwsze usługi `price`, `finalize`, stan książki; CLI przechodzi na nie bez zmiany zachowania | #105 | — |
+| D11 ✅ | Warstwa usług: port `Progress`, wyjątki aplikacji, pierwsze usługi `price`, `finalize`, stan książki; CLI przechodzi na nie bez zmiany zachowania (`requirements.md`, §8.1a) | #105 | — |
 | UI-3 | Uruchamianie kroków z UI na usługach bez kosztów: `finalize` w osobnym procesie, `price` w procesie UI; postęp, „Stop”, wynik słowami | #88 | nie |
 | CLI | `images --redo page_07,…`, `aplus --redo-feature N` | #89 | — |
 | CLI | `--plan` (i `--json`): co zostanie zrobione i szacowany koszt, bez wywołań API | #90 | — |

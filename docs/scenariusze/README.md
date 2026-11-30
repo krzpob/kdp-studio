@@ -1,6 +1,6 @@
 # NFR-14: Scenariusze użycia w Gherkinie 🟡
 
-Przypadki użycia KDP Studio zapisane jako scenariusze Gherkin (`*.feature`, po polsku) i uruchamiane przez `pytest-bdd` na kilku interfejsach: CLI dziś, przeglądarkowy UI z FR-25 ([`../ui.md`](../ui.md)) od etapu UI-3. Ten sam scenariusz przechodzi przez każdy interfejs, który go obsługuje, więc UI nie może rozjechać się z CLI (zasada 1 z FR-25: UI robi tylko to, co umie CLI). Ustalone 29.11.2026.
+Przypadki użycia KDP Studio zapisane jako scenariusze Gherkin (`*.feature`, po polsku) i uruchamiane przez `pytest-bdd` na kilku interfejsach: CLI i usługi (D11) dziś, przeglądarkowy UI z FR-25 ([`../ui.md`](../ui.md)) od etapu UI-3. Ten sam scenariusz przechodzi przez każdy interfejs, który go obsługuje, więc UI nie może rozjechać się z CLI (zasada 1 z FR-25: UI robi tylko to, co umie CLI). Ustalone 29.11.2026.
 
 Ten dokument jest częścią specyfikacji z `requirements.md` (§11, NFR-14) i obowiązują w nim te same identyfikatory.
 
@@ -19,11 +19,12 @@ Jeden zestaw kroków (`tests/scenariusze/steps/`) woła interfejs `Driver` (np. 
 | Tag | Sterownik | Jak działa | Kiedy biegnie |
 |---|---|---|---|
 | `@cli` | CLI | `cli.main([...])` w procesie, fałszywi dostawcy jak w `tests/test_cli.py` | zawsze, w `uv run pytest` i w CI na wszystkich systemach |
+| `@uslugi` | Usługi (D11) | woła funkcje z `services/` bez CLI i konsoli; akcje bez usługi (nowa książka, ponowne generowanie) robi na razie sterownik CLI | zawsze, razem z `@cli` |
 | `@ui` | Selenium | `kdp-studio ui` na wolnym porcie `127.0.0.1`, przeglądarka bez okna (Chrome headless), kroki przez stronę | osobno: `uv run pytest -m ui` i osobne zadanie CI na Linuksie |
 
-- Scenariusz z oboma tagami przechodzi przez oba sterowniki. Domyślne uruchomienie pomija sterownik UI (`-m "not ui"` w `pyproject.toml`), więc lokalne `uv run pytest` nie potrzebuje przeglądarki.
-- Tagi `@cli` i `@ui` nie są znacznikami całego testu. `pytest-bdd` domyślnie tak je zamienia, ale wtedy scenariusz z oboma tagami zniknąłby z domyślnego uruchomienia także dla CLI. Wtyczka `tests/scenariusze/tags.py` daje więc testowi parametr `driver_name` z jedną wartością na interfejs (`…[cli]`, `…[ui]`) i dopiero ta wartość ma znacznik `cli` albo `ui`.
-- Tagi wymagań są zwykłymi znacznikami: `uv run pytest -m "FR-17 and not ui"` (własne `-m` zastępuje domyślne, stąd `and not ui`). Tag spoza listy (`@cli`, `@ui`, `@planowane`, wymagania z tabel w §0 `requirements.md`) to błąd.
+- Scenariusz z kilkoma tagami przechodzi przez każdy z tych sterowników. `@uslugi` dostaje scenariusz, w którym krok „Kiedy” albo sprawdzana akcja ma już usługę; kolejna usługa to nadpisana metoda w `service_driver.py` i tag w scenariuszach, które obejmuje. Domyślne uruchomienie pomija sterownik UI (`-m "not ui"` w `pyproject.toml`), więc lokalne `uv run pytest` nie potrzebuje przeglądarki.
+- Tagi `@cli`, `@uslugi` i `@ui` nie są znacznikami całego testu. `pytest-bdd` domyślnie tak je zamienia, ale wtedy scenariusz z `@cli` i `@ui` zniknąłby z domyślnego uruchomienia także dla CLI. Wtyczka `tests/scenariusze/tags.py` daje więc testowi parametr `driver_name` z jedną wartością na interfejs (`…[cli]`, `…[uslugi]`, `…[ui]`) i dopiero ta wartość ma znacznik `cli`, `uslugi` albo `ui`.
+- Tagi wymagań są zwykłymi znacznikami: `uv run pytest -m "FR-17 and not ui"` (własne `-m` zastępuje domyślne, stąd `and not ui`). Tag spoza listy (`@cli`, `@uslugi`, `@ui`, `@planowane`, wymagania z tabel w §0 `requirements.md`) to błąd.
 - `@planowane`: scenariusz musi się nie udać na sprawdzeniu w kroku (`xfail(strict=True, raises=AssertionError)`). Brak kroku albo wyjątek programu to nadal błąd. Gdy wymaganie zostanie wdrożone, test przestaje przechodzić, dopóki tag nie zniknie ze scenariusza.
 - Krok „Wtedy wynik to „…”” używa słów, którymi UI pokaże kody wyjścia z §9.3 (`docs/ui.md`): „gotowe” (0), „błąd danych” (1), „częściowo” (2), „przekroczony limit kosztu” (3), „błąd dostawcy” (4).
 - Strony wstępne (FR-23) są w scenariuszach włączone tak jak w programie, więc liczby stron zgadzają się z prawdziwą książką. Strony mają 30 DPI zamiast 300, żeby scenariusz trwał ułamek sekundy.
@@ -37,7 +38,7 @@ Jeden zestaw kroków (`tests/scenariusze/steps/`) woła interfejs `Driver` (np. 
 
 ```gherkin
 # language: pl
-@FR-17 @FR-10 @cli
+@FR-17 @FR-10 @cli @uslugi
 Funkcja: Ponowne generowanie wybranych stron
   Nieudaną stronę można narysować od nowa bez płacenia za całą książkę.
 
@@ -61,6 +62,7 @@ Funkcja: Ponowne generowanie wybranych stron
 | `tests/scenariusze/steps/` | Kroki; nowy moduł trzeba dopisać do `pytest_plugins` w `tests/conftest.py` |
 | `tests/scenariusze/driver.py` | Interfejs `Driver` i stan książki, który widzą kroki |
 | `tests/scenariusze/cli_driver.py` | Sterownik CLI i fałszywe grafiki, z których każda jest inna |
+| `tests/scenariusze/service_driver.py` | Sterownik usług (D11) i port `Progress`, który zapamiętuje komunikaty |
 | `tests/scenariusze/tags.py` | Wybór sterownika, tagi wymagań i `@planowane` |
 | `tests/scenariusze/test_tagi.py` | Testy tagów i reguł plików `.feature` (`# language: pl`, tag interfejsu i wymagania przy funkcji) |
 
@@ -81,5 +83,6 @@ Funkcja: Ponowne generowanie wybranych stron
 | Etap | Zakres | Zgłoszenie |
 |---|---|---|
 | 1 ✅ | `pytest-bdd`, katalogi, interfejs `Driver`, sterownik CLI i pierwsze 3–5 scenariuszy | #99 |
+| 1a ✅ | Sterownik usług (`@uslugi`): cena i składanie książki przez `services/` (D11) | #105 |
 | 2 ⬜ | Sterownik Selenium (po UI-3, #88): uruchamianie UI w teście, fałszywi dostawcy w procesie CLI, zadanie CI | #100 |
 | dalej | Każdy etap FR-25 od UI-3 dopisuje tag `@ui` i kroki sterownika dla scenariuszy, które obejmuje | zgłoszenia etapów |

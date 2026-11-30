@@ -65,7 +65,7 @@ class NumberedImageProvider(FakeImageProvider):
         return ImageResult(png, result.width, result.height, result.usage)
 
 
-def _file_sha256(path: Path) -> str | None:
+def file_sha256(path: Path) -> str | None:
     return sha256_bytes(path.read_bytes()) if path.is_file() else None
 
 
@@ -143,8 +143,8 @@ class CliDriver:
             pages={
                 page.page: PageState(
                     status=page.status,
-                    raw=_file_sha256(book / "raw" / f"{page.name}.png"),
-                    final=_file_sha256(book / f"{page.name}.png"),
+                    raw=file_sha256(book / "raw" / f"{page.name}.png"),
+                    final=file_sha256(book / f"{page.name}.png"),
                     prompt=page.prompt,
                 )
                 for page in manifest.pages

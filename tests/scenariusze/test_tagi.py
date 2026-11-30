@@ -50,7 +50,7 @@ def test_feature_is_polish_and_tagged(path: Path) -> None:
     assert lines[0] == "# language: pl"
     # Tagi funkcji, w wierszu nad „Funkcja:”, dotyczą wszystkich jej scenariuszy.
     tags = {tag.removeprefix("@") for tag in lines[1].split()}
-    assert tags & set(INTERFACES), "brak tagu @cli albo @ui"
+    assert tags & set(INTERFACES), "brak tagu interfejsu, np. @cli"
     assert tags & requirement_ids(), "brak tagu wymagania, np. @FR-17"
 
 
@@ -58,6 +58,12 @@ def test_scenario_with_both_tags_still_runs_on_cli_by_default(pytester: pytest.P
     result = _run(pytester, "@FR-17 @cli @ui", "-m", "not ui")
     result.assert_outcomes(passed=1, deselected=1)
     result.stdout.fnmatch_lines(["*[[]cli[]] PASSED*"])
+
+
+def test_service_driver_runs_by_default_next_to_cli(pytester: pytest.Pytester) -> None:
+    result = _run(pytester, "@FR-17 @cli @uslugi @ui", "-m", "not ui")
+    result.assert_outcomes(passed=2, deselected=1)
+    result.stdout.fnmatch_lines(["*[[]cli[]] PASSED*", "*[[]uslugi[]] PASSED*"])
 
 
 def test_ui_mark_selects_only_the_ui_driver(pytester: pytest.Pytester) -> None:

@@ -1,8 +1,8 @@
 """Tagi scenariuszy (NFR-14): wybór sterownika, wymagania i scenariusze przed wdrożeniem.
 
-`@cli` i `@ui` nie stają się znacznikami całego testu: scenariusz z oboma tagami zniknąłby
-wtedy także z domyślnego `-m "not ui"`. Zamiast tego test dostaje parametr `driver_name`
-po jednej wartości na interfejs i dopiero ta wartość ma znacznik `cli` albo `ui`.
+`@cli`, `@uslugi` i `@ui` nie stają się znacznikami całego testu: scenariusz z `@cli` i `@ui`
+zniknąłby wtedy także z domyślnego `-m "not ui"`. Zamiast tego test dostaje parametr
+`driver_name` po jednej wartości na interfejs i dopiero ta wartość ma znacznik, np. `cli`.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ ROOT = Path(__file__).parents[2]
 FEATURES_DIR = ROOT / "docs" / "scenariusze"
 REQUIREMENTS = ROOT / "docs" / "requirements.md"
 
-INTERFACES = ("cli", "ui")
+INTERFACES = ("cli", "uslugi", "ui")
 PLANNED = "planowane"
 _INTERFACE_MARK = "interfejs"
 _STATUS_ROW = re.compile(r"^\| (N?FR-\d+[a-z]?) \|", re.MULTILINE)
@@ -30,6 +30,7 @@ def requirement_ids() -> set[str]:
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "cli: scenariusz NFR-14 przez sterownik CLI")
+    config.addinivalue_line("markers", "uslugi: scenariusz NFR-14 przez usługi (D11), bez CLI")
     config.addinivalue_line("markers", "ui: scenariusz NFR-14 przez przeglądarkę (Selenium)")
     config.addinivalue_line("markers", f"{_INTERFACE_MARK}(nazwa): interfejs z tagu scenariusza")
     for requirement in sorted(requirement_ids()):
@@ -49,7 +50,10 @@ def pytest_bdd_apply_tag(tag: str, function: Callable[..., object]) -> bool:
     elif tag in requirement_ids():
         getattr(pytest.mark, tag)(function)
     else:
-        raise ValueError(f"nieznany tag @{tag}: dozwolone @cli, @ui, @{PLANNED} i wymagania z §0")
+        interfaces = ", ".join(f"@{name}" for name in INTERFACES)
+        raise ValueError(
+            f"nieznany tag @{tag}: dozwolone {interfaces}, @{PLANNED} i wymagania z §0"
+        )
     return True
 
 

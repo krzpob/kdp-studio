@@ -1,5 +1,5 @@
 # language: pl
-@FR-17 @FR-10 @cli
+@FR-17 @FR-10 @cli @uslugi
 Funkcja: Ponowne generowanie wybranych stron
   Nieudaną stronę można narysować od nowa bez płacenia za całą książkę.
 
