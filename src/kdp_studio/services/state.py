@@ -60,6 +60,16 @@ class BookState:
 
 
 @dataclass(frozen=True)
+class BookSummary:
+    """Pozycja listy książek: sam manifest, bez pomysłów i plików stron."""
+
+    name: str  # nazwa katalogu książki
+    busy: bool
+    manifest: Manifest | None  # None, gdy nie da się go odczytać; powód jest w `errors`
+    errors: list[str]
+
+
+@dataclass(frozen=True)
 class LogEvent:
     """Zdarzenie z `kdp-studio.log` (NFR-09)."""
 
@@ -75,6 +85,11 @@ def book_names(output_dir: Path) -> list[str]:
     if not output_dir.is_dir():
         return []
     return sorted(path.parent.name for path in output_dir.glob(f"*/{MANIFEST_FILE}"))
+
+
+def book_list(output_dir: Path) -> list[BookSummary]:
+    """Wszystkie książki z `book_names()`. Błąd jednego manifestu nie przerywa listy."""
+    return [_summary(output_dir / name) for name in book_names(output_dir)]
 
 
 def book_state(book: Path) -> BookState:
@@ -94,7 +109,7 @@ def book_state(book: Path) -> BookState:
     by_id = {} if ideas is None else {idea.id: idea for idea in ideas.pages}
     return BookState(
         path=book,
-        busy=(book / LOCK_FILE).exists(),
+        busy=_busy(book),
         manifest=manifest,
         ideas=ideas,
         ideas_errors=ideas_errors,
@@ -132,6 +147,20 @@ def recent_events(book: Path, limit: int) -> list[LogEvent]:
         return []
     events = [_log_event(line) for line in reversed(lines)]
     return [event for event in events if event is not None]
+
+
+def _summary(book: Path) -> BookSummary:
+    manifest: Manifest | None = None
+    errors: list[str] = []
+    try:
+        manifest = open_book(book).manifest
+    except DataError as e:
+        errors = e.errors
+    return BookSummary(name=book.name, busy=_busy(book), manifest=manifest, errors=errors)
+
+
+def _busy(book: Path) -> bool:
+    return (book / LOCK_FILE).exists()
 
 
 def _log_event(line: str) -> LogEvent | None:

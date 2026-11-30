@@ -39,7 +39,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | Etap | Zakres | Zgłoszenie | Wywołania API |
 |---|---|---|---|
 | UI-2 ✅ | Szkielet aplikacji (`kdp-studio ui`, dodatek `ui`, nawigacja) i podgląd książki z parametrem `?book=` w adresie: galeria stron z pomysłem i QA, strony wstępne, okładka, opis, A+, `canva.md`, log | #87 | nie |
-| UI-1 | Lista książek z `output/` jako strona startowa: status, strony, koszt, okładka, A+, opis, cena; kliknięcie otwiera podgląd z UI-2 | #86 | nie |
+| UI-1 ✅ | Lista książek z `output/` jako strona startowa: status, strony, koszt, okładka, A+, opis, cena; kliknięcie otwiera podgląd z UI-2 | #86 | nie |
 | D11 ✅ | Warstwa usług: port `Progress`, wyjątki aplikacji, pierwsze usługi `price`, `finalize`, stan książki; CLI przechodzi na nie bez zmiany zachowania (`requirements.md`, §8.1a) | #105 | — |
 | UI-3 | Uruchamianie kroków z UI na usługach bez kosztów: `finalize` w osobnym procesie, `price` w procesie UI; postęp, „Stop”, wynik słowami | #88 | nie |
 | CLI | `images --redo page_07,…`, `aplus --redo-feature N` | #89 | — |
@@ -52,11 +52,19 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 ### UI-2: podgląd książki (zrobione)
 
 - **Uruchomienie:** `kdp-studio ui [książka]` (`ui/launch.py`) startuje Streamlita w osobnym procesie. Adres `127.0.0.1` i wyłączone statystyki podaje flagami, które mają pierwszeństwo przed plikiem konfiguracji i zmiennymi Streamlita. Wyłącza też pytanie o e-mail i przycisk „Deploy”. Ctrl+C kończy UI z kodem 0. Brak dodatku `ui` albo katalog bez `manifest.json` to kod 1.
-- **Wybór książki:** bez argumentu UI pokazuje książki z `output/`, a z argumentem książki z katalogu, w którym leży podana, i otwiera ją na początku. Książkę wskazuje `?book=<nazwa katalogu>`, a lista w panelu bocznym zmienia adres. Otworzyć można tylko książkę z tej listy: ścieżka w `?book=` to błąd na stronie, bo podgląd A+ uruchamia skrypt z pliku HTML książki, więc link z obcej strony nie może wskazać dowolnego katalogu.
+- **Wybór książki:** bez argumentu UI zaczyna od listy książek (UI-1), a z argumentem od podanej książki; lista pokazuje wtedy książki z katalogu, w którym leży podana. Książkę wskazuje `?book=<nazwa katalogu>`, a lista w panelu bocznym zmienia adres. Otworzyć można tylko książkę z tej listy: ścieżka w `?book=` to błąd na stronie, bo podgląd A+ uruchamia skrypt z pliku HTML książki, więc link z obcej strony nie może wskazać dowolnego katalogu.
 - **Dane:** `book_state()`, `book_names()` i `recent_events()` z `services/state.py`. Uszkodzony `manifest.json` to błąd na stronie. Przy uszkodzonym `ideas.json` reszta książki jest widoczna, a zamiast uszkodzonej grafiki pojawia się komunikat.
 - **Karty:** Strony, Strony wstępne, Okładka, Metadane i opis, A+ Content, Canva, Log. Strona liczy tylko otwartą kartę. Gdy nie ma gotowej strony, galeria pokazuje surową grafikę. Miniatury są zapamiętywane według ścieżki i czasu zmiany pliku.
 - **Kopiowanie:** metadane i `description.html` mają przycisk kopiowania Streamlita. `aplus.html` jest w ramce z działającymi przyciskami „Kopiuj”. Jego grafiki program wpisuje w stronę jako `data:`, bo ramka nie zna katalogu książki.
-- **Adres strony:** dopóki strona książki jest jedyną stroną aplikacji, ma adres `/?book=…`. Gdy UI-1 doda stronę startową, adresem będzie `/ksiazka?book=…`.
+- **Adres strony:** `/ksiazka?book=…` (przed UI-1 było `/?book=…`). Link „Wszystkie książki” na górze strony wraca do listy.
+
+### UI-1: lista książek (zrobione)
+
+- **Adres i katalog:** lista jest stroną startową (`/`). Pokazuje książki z `output/` albo z katalogu `kdp-studio ui --output-dir <katalog>`. Ustawienia nie mają katalogu książek, dlatego inny katalog podaje się flagą o tej samej nazwie co w `ideas` i `generate`. `--output-dir` razem z książką albo z katalogiem, którego nie ma, to kod 1.
+- **Dane:** `book_list()` z `services/state.py` czyta same manifesty, przy każdym wyświetleniu strony. Książka, której manifestu nie da się odczytać, ma na liście swój błąd i też otwiera się jej strona.
+- **Pola:** temat, status, katalog, data zmiany (`updated_at`), profile wieku, stylu i formatu, rynek, druk jedno- albo dwustronny, liczba stron gotowych, surowych, czekających i nieudanych, koszt, okładka, A+, długość opisu oraz cena minimalna i progowa z tantiemą. Limit kosztu to `input.max_cost`, czyli limit z kroku 1; starsze manifesty go nie mają (wtedy „niezapisany”), a następne polecenie może dostać inny. Książka z blokadą ma plakietkę „trwa krok”.
+- **Kolejność i filtr:** domyślnie od ostatnio zmienionej, do wyboru też temat od A do Z (z polskimi literami) i koszt. Filtr przyjmuje kilka statusów naraz, także „uszkodzony manifest”. Uszkodzone książki są zawsze na końcu, bo nie mają danych do sortowania. Wybór zostaje po powrocie ze strony książki, a odświeżenie strony go zeruje.
+- **Książka z polecenia:** `kdp-studio ui <książka>` przenosi z `/` na stronę książki raz na uruchomienie UI, a nie raz na sesję. Odświeżenie strony w przeglądarce zaczyna nową sesję, więc inaczej odświeżenie listy otwierałoby książkę.
 
 **Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala. UI-7 dokłada resztę poleceń.
 

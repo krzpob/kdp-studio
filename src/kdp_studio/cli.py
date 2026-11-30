@@ -3555,16 +3555,24 @@ def profiles(
 def ui(
     book: Annotated[
         Path | None,
-        typer.Argument(
-            help=f"Katalog książki do otwarcia; bez niego wybór z katalogu {DEFAULT_OUTPUT_DIR}/."
+        typer.Argument(help="Katalog książki do otwarcia; bez niego lista książek z --output-dir."),
+    ] = None,
+    output_dir: Annotated[
+        Path | None,
+        typer.Option(
+            help=f"Katalog z książkami do pokazania na liście. Domyślnie {DEFAULT_OUTPUT_DIR}."
         ),
     ] = None,
 ) -> None:
     """Interfejs w przeglądarce, tylko na tym komputerze (FR-25); wymaga `uv sync --extra ui`."""
     if find_spec("streamlit") is None:
         raise _fail(["interfejs wymaga dodatku ui: uv sync --extra ui"])
+    if book is not None and output_dir is not None:
+        raise _fail(["podaj katalog książki albo --output-dir, nie oba naraz"])
+    if output_dir is not None and not output_dir.is_dir():
+        raise _fail([f"--output-dir: nie ma katalogu {output_dir}"])
     if book is None:
-        args = UiArgs(Path(DEFAULT_OUTPUT_DIR).resolve())
+        args = UiArgs((output_dir or Path(DEFAULT_OUTPUT_DIR)).resolve())
     else:
         target = book.resolve()  # także dla `kdp-studio ui .`
         if not (target / MANIFEST_FILE).is_file():

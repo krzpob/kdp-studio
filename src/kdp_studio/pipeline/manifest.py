@@ -478,6 +478,8 @@ class ManifestWriter:
                 f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()
             )
             raise ManifestError(f"niepoprawny {path}: {problems}") from e
+        except OSError as e:
+            raise ManifestError(f"nie można odczytać {path}: {e.strerror or e}") from e
         return cls(book_dir, manifest, save=False)
 
     def page(self, number: int) -> ManifestPage:
