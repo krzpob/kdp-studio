@@ -228,6 +228,25 @@ Dla każdego rynku program wypisuje koszt druku, cenę minimalną i tabelę tant
 
 To szacunek: wiążący jest [kalkulator KDP](https://kdp.amazon.com/en_US/royalty-calculator). Gdy dane cenowe są starsze niż `stale_after_days` (180 dni), program prosi o ich aktualizację.
 
+### Podgląd książki w przeglądarce (FR-25)
+
+Interfejs w Streamlit jest w dodatku `ui`, który instalujesz osobno:
+
+```bash
+uv sync --extra ui
+uv run kdp-studio ui                     # wybór książki z output/
+uv run kdp-studio ui output/<książka>    # od razu otwarta książka
+```
+
+Przeglądarka otworzy się sama, a UI zamkniesz przez Ctrl+C w terminalu. Na razie służy tylko do przeglądania: niczego nie zmienia i nie wywołuje API. Pokazuje:
+- strony z pomysłem, statusem, liczbą prób i wynikiem QA, a przed obróbką surowe grafiki;
+- strony wstępne i okładkę z symulacją druku;
+- tytuł, podtytuł, słowa kluczowe i opis do KDP z liczbą znaków, z przyciskami kopiowania;
+- podgląd A+ Content z przyciskami „Kopiuj” i `canva.md`;
+- ostrzeżenia z manifestu i ostatnie zdarzenia z `kdp-studio.log`.
+
+Książkę wybierasz z listy po lewej albo w adresie: `?book=<nazwa katalogu>`. UI działa tylko na Twoim komputerze (`127.0.0.1`) i nie wysyła statystyk do twórców Streamlita. Samo `uv sync`, bez `--extra ui`, usuwa dodatek. Plan kolejnych etapów jest w [`docs/ui.md`](docs/ui.md).
+
 ### Postęp, czasy i logi (NFR-09)
 
 W terminalu kroki `images` i `finalize` pokazują pasek postępu z czasem do końca. Każdy krok kończy się linią `Czas kroku (…)`, a `generate` podsumowuje czasy wszystkich kroków i całości, np. `Czas: pomysły 48 s, grafiki 6 min 12 s, obróbka 2 min 05 s; razem 9 min 07 s.`
@@ -248,6 +267,7 @@ Dostępne profile wieku, stylu i formatu wypisuje `uv run kdp-studio profiles` (
 uv run pytest                           # wszystkie testy razem ze scenariuszami, bez sieci i przeglądarki
 uv run pytest tests/scenariusze         # same scenariusze i testy ich tagów
 uv run pytest -m "FR-17 and not ui"     # scenariusze jednego wymagania
+uv run --extra ui pytest tests/test_ui_book_page.py   # strona UI (FR-25); bez dodatku ui te testy się pomijają
 ```
 
 Główne ścieżki użytkownika są zapisane po polsku w Gherkinie, w plikach [`docs/scenariusze/*.feature`](docs/scenariusze/README.md). `pytest-bdd` uruchamia je przez CLI, a scenariusze z tagiem `@uslugi` także bezpośrednio przez usługi (`services/`, D11). Dostawcy są fałszywi, więc testy nic nie kosztują. Scenariusz z tagiem `@planowane` opisuje wymaganie, którego jeszcze nie ma w programie, i jest w wyniku jako `XFAIL`. Jak dopisać scenariusz, kroki i sterownik, opisuje [`docs/scenariusze/README.md`](docs/scenariusze/README.md).
@@ -259,4 +279,4 @@ uv run pre-commit install           # raz na klon repozytorium
 uv run pre-commit run --all-files   # ręcznie, na całym repozytorium
 ```
 
-Przed każdym commitem [pre-commit](https://pre-commit.com/) sprawdza, czy `uv.lock` zgadza się z `pyproject.toml`, i uruchamia `ruff check --fix`, `ruff format` i `mypy`, każde tylko wtedy, gdy commit zmienia pliki, których dotyczy. Gdy ruff coś poprawi, commit się zatrzymuje: obejrzyj poprawki, dodaj je przez `git add` i zrób commit jeszcze raz. Wersje narzędzi pochodzą z `uv.lock`, tak jak w CI. Testów hooki nie uruchamiają, robi to CI.
+Przed każdym commitem [pre-commit](https://pre-commit.com/) sprawdza, czy `uv.lock` zgadza się z `pyproject.toml`, i uruchamia `ruff check --fix`, `ruff format` i `mypy`, każde tylko wtedy, gdy commit zmienia pliki, których dotyczy. Gdy ruff coś poprawi, commit się zatrzymuje: obejrzyj poprawki, dodaj je przez `git add` i zrób commit jeszcze raz. `mypy` sprawdza też `ui/`, więc jego hook doinstalowuje dodatek `ui` (ręcznie: `uv run --extra ui mypy`). Wersje narzędzi pochodzą z `uv.lock`, tak jak w CI. Testów hooki nie uruchamiają, robi to CI.

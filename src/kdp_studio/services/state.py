@@ -1,14 +1,24 @@
-"""Stan książki do odczytu (D11, FR-25): manifest, pomysły i pliki na dysku w jednym obiekcie."""
+"""Stan książki do odczytu (D11, FR-25): manifest, pomysły, log i pliki na dysku."""
 
 from __future__ import annotations
 
+import json
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from kdp_studio.models import BookIdeas, PageIdea
-from kdp_studio.pipeline.book import LOCK_FILE, raw_path
+from kdp_studio.pipeline.book import LOCK_FILE, front_raw_path, raw_path
 from kdp_studio.pipeline.interior import INTERIOR_FILE
-from kdp_studio.pipeline.manifest import Manifest, ManifestPage
+from kdp_studio.pipeline.manifest import (
+    MANIFEST_FILE,
+    CopyrightPage,
+    FrontPage,
+    Manifest,
+    ManifestPage,
+)
+from kdp_studio.pipeline.output import LOG_FILE
 from kdp_studio.services.common import load_book_ideas, open_book
 from kdp_studio.services.errors import DataError
 
@@ -24,6 +34,15 @@ class PageState:
 
 
 @dataclass(frozen=True)
+class FrontPageState:
+    """Strona wstępna z manifestu (FR-14, FR-23) z plikami, jak `PageState`."""
+
+    info: FrontPage | CopyrightPage
+    raw: Path | None
+    final: Path | None
+
+
+@dataclass(frozen=True)
 class BookState:
     path: Path
     busy: bool  # na książce pracuje inne uruchomienie (`BookLock`)
@@ -31,7 +50,31 @@ class BookState:
     ideas: BookIdeas | None
     ideas_errors: list[str]  # dlaczego nie ma `ideas`, np. błąd po ręcznej edycji pliku
     pages: list[PageState]
+    front: list[FrontPageState]
     interior: Path | None
+    warnings: list[str]  # błędy i ostrzeżenia zapisane w manifeście
+
+    def file(self, relative: str | None) -> Path | None:
+        """Plik o ścieżce z manifestu (względem katalogu książki) albo None, gdy go nie ma."""
+        return None if relative is None else _existing(self.path / relative)
+
+
+@dataclass(frozen=True)
+class LogEvent:
+    """Zdarzenie z `kdp-studio.log` (NFR-09)."""
+
+    time: str  # ISO 8601, UTC
+    level: str
+    event: str
+    fields: dict[str, Any]
+
+
+def book_names(output_dir: Path) -> list[str]:
+    """Katalogi książek w `output_dir`, alfabetycznie. Wystarczy plik manifestu, także
+    uszkodzony: jego błąd pokaże dopiero `book_state()`."""
+    if not output_dir.is_dir():
+        return []
+    return sorted(path.parent.name for path in output_dir.glob(f"*/{MANIFEST_FILE}"))
 
 
 def book_state(book: Path) -> BookState:
@@ -64,8 +107,61 @@ def book_state(book: Path) -> BookState:
             )
             for page in manifest.pages
         ],
+        front=[
+            FrontPageState(
+                info=page,
+                raw=_existing(front_raw_path(book, page.name)),
+                final=_existing(book / f"{page.name}.png"),
+            )
+            for page in manifest.front_matter.pages()
+        ],
         interior=_existing(book / INTERIOR_FILE),
+        warnings=_warnings(manifest),
     )
+
+
+def recent_events(book: Path, limit: int) -> list[LogEvent]:
+    """Ostatnie zdarzenia z logu książki, od najnowszego; bez pliku lista jest pusta.
+
+    Wiersz, który nie jest zdarzeniem (np. właśnie dopisywany przez trwający krok), wypada.
+    """
+    try:
+        with (book / LOG_FILE).open(encoding="utf-8", errors="replace") as log:
+            lines = deque(log, maxlen=limit)
+    except FileNotFoundError:
+        return []
+    events = [_log_event(line) for line in reversed(lines)]
+    return [event for event in events if event is not None]
+
+
+def _log_event(line: str) -> LogEvent | None:
+    try:
+        data = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    data.pop("logger", None)  # nazwa modułu nic nie mówi użytkownikowi
+    time, level, event = (str(data.pop(key, "")) for key in ("ts", "level", "event"))
+    return LogEvent(time=time, level=level, event=event, fields=data)
+
+
+def _warnings(manifest: Manifest) -> list[str]:
+    lines = [] if manifest.error is None else [manifest.error]
+    lines += [f"{p.name}: {p.error}" for p in manifest.front_matter.pages() if p.error]
+    lines += [f"{p.name}: {p.error}" for p in manifest.pages if p.error]
+    cover = manifest.cover
+    if cover is not None:
+        # Błąd wywołania QA (`qa_error`) jest już w `cover.warnings`, odrzucenie nie.
+        problems = [cover.error] if cover.error else []
+        if cover.qa is not None and not cover.qa.passed:
+            problems.append(f"odrzucona przez QA ({cover.qa.summary()})")
+        lines += [f"okładka: {line}" for line in [*problems, *cover.warnings]]
+    aplus = manifest.aplus
+    if aplus is not None:
+        problems = [aplus.error] if aplus.error else []
+        lines += [f"A+: {line}" for line in [*problems, *aplus.warnings]]
+    return lines
 
 
 def _existing(path: Path) -> Path | None:

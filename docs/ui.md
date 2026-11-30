@@ -1,4 +1,4 @@
-# FR-25: Interfejs graficzny (Streamlit) ⬜
+# FR-25: Interfejs graficzny (Streamlit) 🟡
 
 Etap 4 roadmapy (`requirements.md`, §13): generowanie bez terminala. Zbiorcze zgłoszenie: #95.
 
@@ -23,7 +23,7 @@ Ten dokument jest częścią specyfikacji z `requirements.md` i obowiązują w n
 
 ## Architektura
 
-- Moduł `src/kdp_studio/ui/` (strony Streamlit, odczyt plików, uruchamianie procesu), dodatek `ui` w `pyproject.toml` (`uv sync --extra ui`), więc CLI i CI bez UI zostają lekkie (NFR-11). `pipeline/` nie importuje `ui/`; `tests/test_architecture.py` pilnuje tego jak SDK dostawców (NFR-02).
+- Moduł `src/kdp_studio/ui/` (strony Streamlit, odczyt plików, uruchamianie procesu), dodatek `ui` w `pyproject.toml` (`uv sync --extra ui`), więc CLI i CI bez UI zostają lekkie (NFR-11). `pipeline/` i usługi nie importują `ui/`, a `ui/` nie importuje `cli.py`; `tests/test_architecture.py` pilnuje tego jak SDK dostawców (NFR-02). W CI dodatek instalują tylko zadanie z mypy i osobne zadanie UI (Linux, macOS i Windows); pozostałe testy biegną bez niego.
 - **Usługi (D11):** UI woła te same funkcje z `services/` co CLI, z żądaniem zbudowanym z formularza (częściowy `BookInput` rozwiązywany przez `resolve_input()`, FR-20) i z własnym adapterem portu `Progress` (pasek postępu, ostrzeżenia na ekranie).
 - **Co w procesie UI, a co osobno:** odczyt stanu książki, plan i koszt (`--plan`, #90) oraz walidacja formularza wołają usługi bezpośrednio w procesie Streamlit (szybko, dane strukturalne zamiast tekstu z konsoli). Każdy krok, który zapisuje książkę (bierze `BookLock`), biegnie w osobnym procesie, który woła tę samą usługę: „Stop” kończy proces, co jest pewniejsze niż przerywanie wątku w środku wywołania API, a FR-17 zostawia w manifeście to, co zdążyło się zrobić. Proces zgłasza postęp zdarzeniami (adapter `Progress` piszący do kolejki albo wierszy JSON), stan procesu jest poza sesją (np. `st.cache_resource`), więc odświeżenie strony go nie gubi.
 - **Wynik kroku:** obiekt wyniku usługi i jej wyjątki (dane, limit kosztu, błąd dostawcy, książka zajęta) pokazane słowami; CLI mapuje te same wyjątki na kody wyjścia z §9.3.
@@ -38,7 +38,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 
 | Etap | Zakres | Zgłoszenie | Wywołania API |
 |---|---|---|---|
-| UI-2 | Szkielet aplikacji (`kdp-studio ui`, dodatek `ui`, nawigacja) i podgląd książki z parametrem `?book=` w adresie: galeria stron z pomysłem i QA, strony wstępne, okładka, opis, A+, `canva.md`, log | #87 | nie |
+| UI-2 ✅ | Szkielet aplikacji (`kdp-studio ui`, dodatek `ui`, nawigacja) i podgląd książki z parametrem `?book=` w adresie: galeria stron z pomysłem i QA, strony wstępne, okładka, opis, A+, `canva.md`, log | #87 | nie |
 | UI-1 | Lista książek z `output/` jako strona startowa: status, strony, koszt, okładka, A+, opis, cena; kliknięcie otwiera podgląd z UI-2 | #86 | nie |
 | D11 ✅ | Warstwa usług: port `Progress`, wyjątki aplikacji, pierwsze usługi `price`, `finalize`, stan książki; CLI przechodzi na nie bez zmiany zachowania (`requirements.md`, §8.1a) | #105 | — |
 | UI-3 | Uruchamianie kroków z UI na usługach bez kosztów: `finalize` w osobnym procesie, `price` w procesie UI; postęp, „Stop”, wynik słowami | #88 | nie |
@@ -48,6 +48,15 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-5 | Edycja pomysłów (`ideas.json`), `ideas --redo`, metadane i części opisu KDP | #92 | tak (`--redo`) |
 | UI-6 | Nowa książka jako kreator (zasada 7): formularz → plik FR-20 → krok pomysłów → podsumowanie → popraw / powtórz / dalej → grafiki → … → `finalize`; bez `generate` | #93 | tak |
 | UI-7 | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
+
+### UI-2: podgląd książki (zrobione)
+
+- **Uruchomienie:** `kdp-studio ui [książka]` (`ui/launch.py`) startuje Streamlita w osobnym procesie. Adres `127.0.0.1` i wyłączone statystyki podaje flagami, które mają pierwszeństwo przed plikiem konfiguracji i zmiennymi Streamlita. Wyłącza też pytanie o e-mail i przycisk „Deploy”. Ctrl+C kończy UI z kodem 0. Brak dodatku `ui` albo katalog bez `manifest.json` to kod 1.
+- **Wybór książki:** bez argumentu UI pokazuje książki z `output/`, a z argumentem książki z katalogu, w którym leży podana, i otwiera ją na początku. Książkę wskazuje `?book=<nazwa katalogu>`, a lista w panelu bocznym zmienia adres. Otworzyć można tylko książkę z tej listy: ścieżka w `?book=` to błąd na stronie, bo podgląd A+ uruchamia skrypt z pliku HTML książki, więc link z obcej strony nie może wskazać dowolnego katalogu.
+- **Dane:** `book_state()`, `book_names()` i `recent_events()` z `services/state.py`. Uszkodzony `manifest.json` to błąd na stronie. Przy uszkodzonym `ideas.json` reszta książki jest widoczna, a zamiast uszkodzonej grafiki pojawia się komunikat.
+- **Karty:** Strony, Strony wstępne, Okładka, Metadane i opis, A+ Content, Canva, Log. Strona liczy tylko otwartą kartę. Gdy nie ma gotowej strony, galeria pokazuje surową grafikę. Miniatury są zapamiętywane według ścieżki i czasu zmiany pliku.
+- **Kopiowanie:** metadane i `description.html` mają przycisk kopiowania Streamlita. `aplus.html` jest w ramce z działającymi przyciskami „Kopiuj”. Jego grafiki program wpisuje w stronę jako `data:`, bo ramka nie zna katalogu książki.
+- **Adres strony:** dopóki strona książki jest jedyną stroną aplikacji, ma adres `/?book=…`. Gdy UI-1 doda stronę startową, adresem będzie `/ksiazka?book=…`.
 
 **Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala. UI-7 dokłada resztę poleceń.
 

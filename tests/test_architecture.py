@@ -17,9 +17,11 @@ VENDOR_SDKS = {"openai", "google", "anthropic", "firefly"}
 INTERFACES = {"typer", "streamlit", "kdp_studio.cli", "kdp_studio.ui"}
 PIPELINE = sorted((PACKAGE / "pipeline").glob("*.py"))
 SERVICES = sorted((PACKAGE / "services").glob("*.py"))
+UI = sorted((PACKAGE / "ui").glob("*.py"))
 VENDOR_FREE = [
     *PIPELINE,
     *SERVICES,
+    *UI,
     PACKAGE / "providers" / "base.py",
     PACKAGE / "providers" / "registry.py",
 ]
@@ -55,6 +57,12 @@ def test_services_do_not_import_interfaces(path: Path) -> None:
 @pytest.mark.parametrize("path", PIPELINE, ids=_id)
 def test_pipeline_does_not_import_services_or_interfaces(path: Path) -> None:
     assert not _imports(path) & (INTERFACES | {"kdp_studio.services"})
+
+
+@pytest.mark.parametrize("path", UI, ids=_id)
+def test_ui_does_not_import_the_cli(path: Path) -> None:
+    """UI woła usługi, nie polecenia CLI (FR-25, zasada 1)."""
+    assert not _imports(path) & {"typer", "kdp_studio.cli"}
 
 
 def test_services_load_without_interfaces() -> None:
