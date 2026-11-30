@@ -68,12 +68,16 @@ benefit for the buyer: {benefit}. The book page shows {page_scene}.
 Reject (passed = false) only for these problems, each a separate issue:
 - text: any letters, words, numbers, signatures, logos or watermarks in the photo, including \
 garbled pseudo-letters.
-- people: a face, a head or a whole person; only hands are allowed.
+- people: a real person's face, head or body; only human hands are allowed. Toys, figurines, \
+ornaments and printed or drawn characters (for example Santa or an elf on a mug, or the book's \
+own cartoon characters) are not people and are fine.
 - page_mismatch: the coloring page in the photo shows a different drawing than the book page on \
 the left (other subject, other composition, missing or added main elements). Colour added on \
 top of the same drawing is fine.
-- format: the pages of the book in the photo have other proportions than the real book: \
-{format}
+- format: the pages of the book in the photo clearly have other proportions than the real \
+book: {format}. Judge the page shape allowing for perspective, the curve of the pages near the \
+spine and an edge of the book cut off by the photo frame; reject only a clearly different shape, \
+such as tall portrait pages in a square book.
 - binding: a spiral or ring binding, perforated tear-out edges, thick card pages or anything \
 else that a glued paperback with plain white paper does not have.
 - protected_character: a well-known character or a brand from films, games or toys.

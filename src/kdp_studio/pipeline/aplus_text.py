@@ -254,7 +254,9 @@ concrete texts: header body 1-2 sentences, column body 1-2 sentences.
 
 Alt text: every image needs one. It is read aloud by screen readers, so describe what the image
 shows in plain words, as you would to someone who cannot see it. No keyword lists, no selling,
-the same A+ rules as above. Each alt text must differ from the others."""
+the same A+ rules as above. Each alt text must differ from the others. Keep every alt text to
+one short sentence of at most {alt_text} characters including spaces (about {alt_words} words):
+longer texts are cut off."""
 
 USER = """Book title: {title}
 Subtitle: {subtitle}
@@ -326,6 +328,7 @@ class AplusWriter:
             column_headline=limits.columns.headline,
             column_body=limits.columns.body,
             alt_text=limits.alt_text,
+            alt_words=limits.alt_text // 7,
         )
         user = USER.format(
             title=title,

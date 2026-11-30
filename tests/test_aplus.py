@@ -654,7 +654,10 @@ def test_feature_qa_retries_a_rejected_image(book: Path, monkeypatch: pytest.Mon
     assert len(fake.requests) == 2 and len(vision.calls) == 2
     assert "LEFT: the real black-and-white page" in vision.calls[0]
     assert "- the turned-over sheet shows a completely blank back" in vision.calls[0]
-    assert "- format: the pages of the book in the photo have other proportions" in vision.calls[0]
+    assert (
+        "- format: the pages of the book in the photo clearly have other proportions"
+        in vision.calls[0]
+    )
     entry = _manifest()["aplus"]["feature_images"][0]
     assert entry["attempts"] == 2 and entry["qa"] == {"pass": True, "issues": []}
     assert (book / "aplus/rejected/features_1_try1.png").is_file()
@@ -715,3 +718,23 @@ def test_page_format_names_the_book_proportions() -> None:
     letter = page_format((8.5, 11.0))
     assert letter.startswith("every page is portrait, 8.5 × 11 in (width : height = 0.77)")
     assert "1.55 times as wide" in letter
+
+
+def test_feature_qa_allows_figurines_and_perspective() -> None:
+    """Kalibracja na książce z Mikołajem (30.11.2026): figurki i nadruki z postaciami to nie
+    ludzie, a perspektywa otwartej książki to nie zły format."""
+    from kdp_studio.pipeline.aplus_qa import qa_instructions
+
+    theme = load_config().ages["wczesnoszkolne"].aplus_features[2]
+    text = qa_instructions(theme, "Santa sweeping a chimney", (8.5, 8.5))
+    assert "Santa or an elf on a mug" in text and "are not people and are fine" in text
+    assert "allowing for perspective" in text and "tall portrait pages in a square book" in text
+    assert "may stand nearby" in theme.scene
+
+
+def test_aplus_text_prompt_states_the_alt_text_length() -> None:
+    """Model pisał teksty alternatywne po 118–154 znaki, a pole przyjmuje 99."""
+    from kdp_studio.pipeline import aplus_text
+
+    assert "at most {alt_text} characters" in aplus_text.SYSTEM
+    assert "{alt_words} words" in aplus_text.SYSTEM
