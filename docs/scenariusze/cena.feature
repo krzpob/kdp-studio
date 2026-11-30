@@ -1,5 +1,5 @@
 # language: pl
-@FR-16 @cli
+@FR-16 @cli @uslugi
 Funkcja: Cena książki
   Przed publikacją użytkownik sprawdza, ile kosztuje druk i jaką najniższą cenę przyjmie KDP.
 

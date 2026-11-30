@@ -48,7 +48,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | ID | Stan | Uwagi |
 |---|---|---|
 | NFR-01 | ✅ | `potracer` i `resvg-py`, bez bibliotek natywnych. |
-| NFR-02 | ✅ | Pilnuje tego test `tests/test_architecture.py`. |
+| NFR-02 | ✅ | Pilnuje tego test `tests/test_architecture.py`. Sprawdza też granice usług (D11): `services/` nie importuje interfejsów ani SDK, a `pipeline/` nie importuje usług. |
 | NFR-03 | ✅ | Pokrycie modułów `pipeline/` wynosi 91–100%, całego pakietu 98%. Obróbkę testuje plik-wzorzec `tests/fixtures/line_art_bear.png`. |
 | NFR-04 | ✅ | Ponowienia z backoffem, atomowy zapis manifestu, wznawianie przez FR-17. |
 | NFR-05 | 🟡 | Obróbka strony trwa ok. 2,5 s. Czasu całej 30-stronicowej książki nie zmierzono. |
@@ -60,7 +60,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | NFR-11 | ✅ | CI na Linux, macOS i Windows (Python 3.12 i 3.14). |
 | NFR-12 | ✅ | |
 | NFR-13 | ✅ | `ruff`, `mypy --strict`, CI i pre-commit (`.pre-commit-config.yaml`: `uv lock --check`, `ruff check --fix`, `ruff format`, `mypy`; wersje z `uv.lock`). |
-| NFR-14 | 🟡 | Etap 1 (#99): `pytest-bdd`, interfejs `Driver`, sterownik CLI i 5 scenariuszy w zwykłym `uv run pytest` (scenariusz FR-21 ma tag `@planowane`). Brakuje sterownika Selenium (#100, po UI-3). [`scenariusze/README.md`](scenariusze/README.md). |
+| NFR-14 | 🟡 | Etap 1 (#99): `pytest-bdd`, interfejs `Driver`, sterownik CLI i 5 scenariuszy w zwykłym `uv run pytest` (scenariusz FR-21 ma tag `@planowane`). Sterownik usług (`@uslugi`, D11, #105) woła `services/` bez CLI. Brakuje sterownika Selenium (#100, po UI-3). [`scenariusze/README.md`](scenariusze/README.md). |
 
 ---
 
@@ -110,7 +110,7 @@ Wynik MVP to **jeden katalog** z grafikami i plikami metadanych. Każda grafika 
 | D8 | **Druk jednostronny** (grafika, potem pusta strona), od FR-22 domyślny, z opcją dwustronnego | Standard w kolorowankach, bo kredki i flamastry nie przebijają na następną grafikę. Wpływa na liczenie stron (FR-02). |
 | D9 | **PDF wnętrza składa program** (FR-22); wcześniej Canva | W MVP wnętrze składało się ręcznie w Canvie z pełnych stron PNG (Canva przyjmuje SVG tylko do 3 MB, 150–200 px szerokości i w profilu SVG 1.1, a gęsty line art z potrace przekracza te limity, więc dostaje PNG). Od FR-22 program pisze gotowy `interior.pdf` ze stronami wstępnymi (FR-23) i pustymi stronami. Strony PNG i `canva.md` zostają jako ręczna droga. |
 | D10 | **Geometria okładki liczona wzorami KDP**, nie odczytywana z szablonu przez LLM (FR-15) | Wymiary wynikają jednoznacznie z formatu i liczby stron (oprawa, papier i druk są stałe, FR-15), a pomyłka w jednej cyfrze odrzuca plik. Szablon KDP służy tylko do kontroli i podglądu, odczytywany deterministycznie po kolorach pikseli. Tekst na okładce wpisuje program, model obrazu rysuje tylko ilustracje. |
-| D11 | **Usługi aplikacji jako porty wejściowe**: CLI i UI (FR-25) wołają te same funkcje z `services/` (30.11.2026, #105) | Logika przypadków użycia siedziała w `cli.py` razem z wypisywaniem i kodami wyjścia, więc UI musiałby ją powtarzać albo czytać tekst z konsoli. Usługa dostaje żądanie (częściowe wejście od adaptera, rozwiązywane przez `resolve_input()`, FR-20) i port `Progress` (`typing.Protocol`), zwraca wynik albo wyjątek aplikacji; CLI mapuje wyjątki na kody z §9.3, UI pokazuje je słowami. Porty wyjściowe to istniejący dostawcy (NFR-02). Bez frameworka do wstrzykiwania zależności: miejsca składania to `cli.main()` i start UI. Przenoszenie stopniowo, od usług bez wywołań API, ze scenariuszami NFR-14 jako siatką bezpieczeństwa. |
+| D11 | **Usługi aplikacji jako porty wejściowe**: CLI i UI (FR-25) wołają te same funkcje z `services/` (30.11.2026, #105) | Logika przypadków użycia siedziała w `cli.py` razem z wypisywaniem i kodami wyjścia, więc UI musiałby ją powtarzać albo czytać tekst z konsoli. Usługa dostaje żądanie (częściowe wejście od adaptera, rozwiązywane przez `resolve_input()`, FR-20) i port `Progress` (`typing.Protocol`), zwraca wynik albo wyjątek aplikacji; CLI mapuje wyjątki na kody z §9.3, UI pokazuje je słowami. Porty wyjściowe to istniejący dostawcy (NFR-02). Bez frameworka do wstrzykiwania zależności: miejsca składania to `cli.main()` i start UI. Przenoszenie stopniowo, od usług bez wywołań API, ze scenariuszami NFR-14 jako siatką bezpieczeństwa. **Stan (#105):** są `price`, `finalize` i stan książki (§8.1a); pozostałe kroki są jeszcze w `cli.py` i przechodzą, gdy będą potrzebne w UI. |
 
 ## 4. Pojęcia
 
@@ -1723,6 +1723,25 @@ CLI (typer)
       └─ Manifest (zapis przyrostowy, koszty, wznawianie)        (FR-08..10)
 ```
 
+### 8.1a Usługi (D11)
+
+```
+CLI (typer) ──┐                         ┌─► pipeline/ ──► dostawcy (NFR-02)
+UI (FR-25) ───┴─► services/ ────────────┤
+                   ▲ Progress (port)    └─► pliki książki (manifest, log, blokada)
+```
+
+| Usługa | Wejście → wynik | Wymagania |
+|---|---|---|
+| `price.check_price()` | `PriceRequest` → `PriceResult` (ceny na każdym rynku) | FR-16 |
+| `finalize.finalize_book()` | `FinalizeRequest` → `FinalizeResult` (status, brakujące strony, wnętrze) | FR-17 krok 3, FR-22, FR-23 |
+| `state.book_state()` | katalog książki → `BookState` (manifest, pomysły, pliki stron, czy zajęta) | FR-25 |
+
+- **Żądanie:** częściowy `BookInput` od adaptera. Usługa rozwiązuje go przez `resolve_input()` (`Request.resolve()`). Dla gotowej książki liczą się tylko podane wartości, resztę ma manifest. Stan książki potrzebuje tylko katalogu.
+- **Port `Progress`:** początek i koniec kroku, postęp części pracy, komunikat, ostrzeżenie. Adapter tylko pokazuje; ostrzeżenia, błędy i czasy kroków zapisują w `kdp-studio.log` same usługi (NFR-09). `book_state()` nic nie zgłasza, więc portu nie dostaje.
+- **Wyjątki** (`services/errors.py`): `DataError`, `BookBusyError`, `BudgetExceededError`, `ProviderFailedError`. Kody wyjścia z §9.3 przypisuje im tylko `cli.EXIT_CODES`. Dwa ostatnie czekają na pierwsze usługi z wywołaniami API.
+- **Sesja książki:** `book_session()` trzyma blokadę i log przez cały krok. `finalize_step()` działa bez niej, bo w `generate` jest jednym z kroków pod wspólną blokadą.
+
 ### 8.2 Interfejsy (szkic, `typing.Protocol`)
 
 ```python
@@ -1961,6 +1980,12 @@ kdp-studio/
 │   ├── cli.py
 │   ├── models.py            # BookSpec, PageIdea, PageResult, Manifest
 │   ├── config.py            # ładowanie YAML i .env
+│   ├── services/            # D11: usługi dla CLI i UI
+│   │   ├── errors.py        # wyjątki aplikacji
+│   │   ├── progress.py      # port Progress
+│   │   ├── price.py
+│   │   ├── finalize.py
+│   │   └── state.py         # stan książki do odczytu
 │   ├── pipeline/
 │   │   ├── ideas.py
 │   │   ├── prompts.py

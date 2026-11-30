@@ -1,7 +1,7 @@
 """Interfejs sterownika scenariuszy (NFR-14): zamiary użytkownika, bez szczegółów interfejsu.
 
-Kroki znają tylko ten plik. Sterownik (dziś CLI, od #100 także Selenium) tłumaczy zamiar na
-polecenia albo kliknięcia. Jeden scenariusz to jedna książka.
+Kroki znają tylko ten plik. Sterownik (dziś CLI i usługi, od #100 także Selenium) tłumaczy
+zamiar na polecenia, wywołania usług albo kliknięcia. Jeden scenariusz to jedna książka.
 """
 
 from __future__ import annotations

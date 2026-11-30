@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import sys
 import tempfile
-import time
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import date
 from decimal import Decimal, InvalidOperation
 from enum import IntEnum
 from functools import partial
@@ -47,22 +44,15 @@ from kdp_studio.config import (
     ConfigError,
     CopyrightVariant,
     FirstPage,
-    FrontTexts,
     ImageQuality,
-    LogLevel,
     load_config,
 )
 from kdp_studio.models import (
     MAX_CHARACTERS,
-    PAGES_MAX,
-    PAGES_MIN,
     BookIdeas,
-    BookMetadata,
     BookSpec,
     Character,
     UserScene,
-    pages_in_book,
-    pages_per_image,
 )
 from kdp_studio.observability import (
     LOG_LEVELS,
@@ -70,7 +60,6 @@ from kdp_studio.observability import (
     LoggedTextProvider,
     LoggedVisionProvider,
     StepTimer,
-    book_log,
     format_duration,
     log_event,
     progress_bar,
@@ -91,25 +80,19 @@ from kdp_studio.pipeline.belongs_to import (
     FRONT_NAME,
     BelongsToMaker,
     BelongsToOutcome,
-    BelongsToRenderer,
     belongs_to_prompt,
 )
 from kdp_studio.pipeline.book import (
     BookError,
-    BookLock,
     check_assignment,
     fallback_art,
-    front_needs_finalize,
     front_raw_path,
     load_ideas,
     never_generated,
-    plan_finalize,
     plan_front,
     plan_images,
-    postprocess_sha256,
     spec_from_manifest,
     sync_order,
-    user_edits,
 )
 from kdp_studio.pipeline.canva import CANVA_FILE, render_canva_md
 from kdp_studio.pipeline.cost import CostTracker, format_usd, missing_prices
@@ -144,36 +127,18 @@ from kdp_studio.pipeline.cover_vision import qa_instructions as cover_qa_instruc
 from kdp_studio.pipeline.diversity import DiversityLimits, diversity_report
 from kdp_studio.pipeline.fonts import FontError, missing_chars
 from kdp_studio.pipeline.front_matter import (
-    COPYRIGHT_NAME,
-    INSTRUCTIONS_IDEA,
     INSTRUCTIONS_NAME,
-    TITLE_IDEA,
-    TITLE_NAME,
     FrontMatterError,
-    InstructionsRenderer,
-    TitleRenderer,
-    book_year,
     copyright_paragraphs,
     fallback_instructions_art,
     front_texts,
     instructions_prompt,
-    render_copyright,
     title_prompt,
 )
 from kdp_studio.pipeline.idea_review import IdeaReviewer
 from kdp_studio.pipeline.ideas import IdeaGenerator
-from kdp_studio.pipeline.interior import INTERIOR_FILE, InteriorError, write_interior
-from kdp_studio.pipeline.listing import (
-    DESCRIPTION_AIM_CHARS,
-    DESCRIPTION_FILE,
-    KDP_DESCRIPTION_MAX_CHARS,
-    book_facts,
-    render_description,
-)
 from kdp_studio.pipeline.manifest import (
-    AI_DISCLOSURE,
     MANIFEST_FILE,
-    CopyrightPage,
     CoverBackInfo,
     CoverCmykInfo,
     CoverFiles,
@@ -184,24 +149,16 @@ from kdp_studio.pipeline.manifest import (
     CoverSelectionInfo,
     CoverSpineBandInfo,
     CoverTemplateInfo,
-    DescriptionInfo,
-    FinalInfo,
     FrontKind,
     FrontPage,
     ImageProviderInfo,
     Manifest,
-    ManifestError,
     ManifestIdeas,
     ManifestInput,
-    ManifestLayout,
     ManifestPage,
     ManifestProviders,
     ManifestWriter,
-    PricingInfo,
     ProviderInfo,
-    sha256_bytes,
-    sha256_file,
-    sha256_text,
 )
 from kdp_studio.pipeline.output import (
     IDEAS_FILE,
@@ -215,23 +172,8 @@ from kdp_studio.pipeline.output import (
 )
 from kdp_studio.pipeline.pdf import write_cmyk_pdf
 from kdp_studio.pipeline.postprocess import (
-    PageGeometry,
     PagePostprocessor,
-    PostprocessError,
-    page_margin_in,
 )
-from kdp_studio.pipeline.pricing import (
-    MarketQuote,
-    below_threshold_note,
-    images_without_extra_cost,
-    money,
-    payback_copies,
-    price_errors,
-    printing_cost,
-    quote,
-    trim_class,
-)
-from kdp_studio.pipeline.pricing import stale as pricing_stale
 from kdp_studio.pipeline.prompts import PromptBuilder
 from kdp_studio.pipeline.qa import QAChecker, QAResult
 from kdp_studio.pipeline.worker import (
@@ -254,9 +196,37 @@ from kdp_studio.providers.registry import (
     create_text_provider,
     create_vision_provider,
 )
+from kdp_studio.services.common import (
+    book_layout,
+    book_session,
+    check_log_level,
+    load_book_ideas,
+    open_book,
+)
+from kdp_studio.services.description import write_description
+from kdp_studio.services.errors import (
+    AppError,
+    BookBusyError,
+    BudgetExceededError,
+    DataError,
+    ProviderFailedError,
+)
+from kdp_studio.services.finalize import (
+    FinalizeRequest,
+    FinalizeResult,
+    finalize_book,
+    finalize_step,
+)
+from kdp_studio.services.front_pages import (
+    FRONT_KINDS,
+    drop_front,
+    finalize_front,
+    front_renderer,
+)
+from kdp_studio.services.price import MarketPrice, PriceRequest, PriceResult, check_price
+from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.validation import (
     InputValidationError,
-    check_page_count,
     plural,
     validate_book_spec,
 )
@@ -271,6 +241,14 @@ class ExitCode(IntEnum):
     BUDGET_EXCEEDED = 3
     PROVIDER_ERROR = 4
 
+
+# Jedyne miejsce, w którym wyjątki usług (D11) dostają kody wyjścia; używa go `main()`.
+EXIT_CODES: dict[type[AppError], ExitCode] = {
+    DataError: ExitCode.VALIDATION_ERROR,
+    BookBusyError: ExitCode.VALIDATION_ERROR,
+    BudgetExceededError: ExitCode.BUDGET_EXCEEDED,
+    ProviderFailedError: ExitCode.PROVIDER_ERROR,
+}
 
 IMAGE_QUALITIES: tuple[str, ...] = get_args(ImageQuality)
 STEP_LABELS = {
@@ -305,46 +283,39 @@ def _fail(lines: Sequence[str], code: ExitCode = ExitCode.VALIDATION_ERROR) -> t
     return typer.Exit(code)
 
 
+class ConsoleProgress:
+    """Port `Progress` usług (D11) na konsoli: komunikaty na stdout, ostrzeżenia na stderr."""
+
+    def step_started(self, step: str) -> None:
+        pass  # początek kroku widać po jego komunikatach
+
+    def step_finished(self, step: str, duration_s: float, cost_usd: float | None) -> None:
+        line = f"Czas kroku ({STEP_LABELS[step]}): {format_duration(duration_s)}"
+        if cost_usd is not None:
+            line += f", koszt {format_usd(cost_usd)}"
+        typer.echo(f"{line}.")
+
+    def track(self, label: str, total: int) -> AbstractContextManager[Callable[[], None]]:
+        return progress_bar(label, total)
+
+    def info(self, message: str) -> None:
+        typer.echo(message)
+
+    def warning(self, message: str) -> None:
+        typer.echo(f"Ostrzeżenie: {message}", err=True)
+
+
+PROGRESS: Progress = ConsoleProgress()
+
+
 def _warn(lines: Sequence[str]) -> None:
-    for line in lines:
-        typer.echo(f"Ostrzeżenie: {line}", err=True)
-        log_event(_log, logging.WARNING, "warning", message=line)
+    warn(PROGRESS, lines)
 
 
 def _fail_lines(lines: Sequence[str]) -> None:
     for line in lines:
         typer.echo(f"Błąd: {line}", err=True)
         log_event(_log, logging.ERROR, "error", message=line)
-
-
-@contextmanager
-def _locked(target: Path, log_level: LogLevel) -> Iterator[None]:
-    """Blokada katalogu książki na czas kroku (FR-17); zajęty katalog to kod 1.
-
-    Na ten sam czas logi trafiają do `kdp-studio.log` w katalogu książki (NFR-09).
-    """
-    lock = BookLock(target)
-    try:
-        lock.acquire()
-    except BookError as e:
-        raise _fail(e.errors) from e
-    try:
-        with book_log(target, log_level):
-            yield
-    finally:
-        lock.release()
-
-
-@contextmanager
-def _timed(timer: StepTimer, step: str, costs: CostTracker | None = None) -> Iterator[None]:
-    """Krok z pomiarem czasu: zdarzenia step_start/step_end w logu, czas i koszt w konsoli."""
-    spent = 0.0 if costs is None else costs.spent
-    with timer.step(step, _log):
-        yield
-    line = f"Czas kroku ({STEP_LABELS[step]}): {format_duration(timer.steps[-1][1])}"
-    if costs is not None:
-        line += f", koszt {format_usd(costs.spent - spent)}"
-    typer.echo(f"{line}.")
 
 
 # --- Wspólne opcje ----------------------------------------------------------------------
@@ -668,15 +639,6 @@ def _quality(config: AppConfig, quality: str | None) -> str:
     return value
 
 
-def _log_level(config: AppConfig, level: str | None) -> LogLevel:
-    value = config.settings.log_level if level is None else level
-    if value == "debug":
-        return "debug"
-    if value == "info":
-        return "info"
-    raise _fail([f"--log-level: dozwolone {', '.join(LOG_LEVELS)} (podano '{value}')"])
-
-
 @dataclass(frozen=True)
 class _FrontChoice:
     """Ustawienia stron wstępnych nowej książki (FR-23), sprawdzone przed wywołaniem API."""
@@ -813,7 +775,7 @@ def _new_front(
 
 def _book_cost(target: Path) -> float:
     """Koszt istniejącej książki z manifestu (FR-10: limit obejmuje wcześniejsze uruchomienia)."""
-    return _open_book(target).manifest.cost_usd
+    return open_book(target).manifest.cost_usd
 
 
 def _spent_text(costs: CostTracker) -> str:
@@ -889,30 +851,6 @@ def _image_providers(
     return logged, None if vision is None else LoggedVisionProvider(
         vision, prices.get(vision.model)
     )
-
-
-def _open_book(target: Path) -> ManifestWriter:
-    try:
-        return ManifestWriter.load(target)
-    except ManifestError as e:
-        raise _fail([str(e)]) from e
-
-
-def _layout(config: AppConfig, spec: BookSpec) -> tuple[ManifestLayout, PageGeometry]:
-    settings = config.settings
-    fmt = config.formats[spec.format]
-    margin_in = page_margin_in(fmt, settings.kdp_margins, spec.pages_in_book)
-    gutter_in = settings.kdp_margins.gutter_in(spec.pages_in_book)
-    assert gutter_in is not None  # FR-02 odrzuca książki grubsze niż tabela marginesów
-    layout = ManifestLayout(
-        trim_in=fmt.trim_in,
-        page_px=fmt.page_px,
-        dpi=fmt.dpi,
-        pages_in_book=spec.pages_in_book,
-        gutter_in=gutter_in,
-        margin_in=margin_in,
-    )
-    return layout, PageGeometry.for_format(fmt, margin_in)
 
 
 # --- Krok 1: pomysły ---------------------------------------------------------------------
@@ -1007,7 +945,7 @@ def _step_ideas(
 
     cost = costs.add("ideas", provider.model, ideas_usage)
     typer.echo(f"Koszt pomysłów: {format_usd(cost)}.")
-    layout, _ = _layout(config, spec)
+    layout, _ = book_layout(config, spec)
     fmt = config.formats[spec.format]
     manifest = ManifestWriter.start(
         target,
@@ -1032,7 +970,7 @@ def _step_ideas(
         ),
     )
     typer.echo(f"Manifest: {manifest.path} (status: {manifest.manifest.status})")
-    _write_description(config, manifest, target, ideas.book)
+    write_description(config, manifest, target, ideas.book, PROGRESS)
     log_event(
         _log,
         logging.INFO,
@@ -1043,42 +981,6 @@ def _step_ideas(
         diversity_issues=[] if ideas.diversity is None else ideas.diversity.issues,
     )
     return ideas
-
-
-def _write_description(
-    config: AppConfig, writer: ManifestWriter, target: Path, book: BookMetadata
-) -> None:
-    """Opis do KDP (FR-03) z części od modelu i faktów z manifestu: `description.html`.
-
-    Fakty (liczba stron, tryb druku, strony wstępne) mogą się zmienić po kroku 1, dlatego
-    `finalize` składa opis jeszcze raz. Bez tłumaczeń dla języka rynku opis nie ma faktów.
-    """
-    manifest = writer.manifest
-    try:
-        texts: FrontTexts | None = front_texts(config, manifest.input.market)
-    except FrontMatterError:
-        texts = None
-        _warn([f"opis bez listy faktów: brak tekstów dla rynku {manifest.input.market}"])
-    text = render_description(book, book_facts(manifest, config), texts)
-    path = target / DESCRIPTION_FILE
-    write_bytes_atomic(path, text.encode("utf-8"))
-    chars = len(text.strip())
-    manifest.description = DescriptionInfo(
-        chars=chars,
-        sha256=sha256_text(text),
-        language=None if texts is None else texts.language,
-    )
-    writer.save()
-    typer.echo(f"Opis do KDP: {path} ({chars} znaków ze znacznikami HTML)")
-    if chars > KDP_DESCRIPTION_MAX_CHARS:
-        _warn([f"opis ma {chars} znaków, a KDP przyjmuje najwyżej {KDP_DESCRIPTION_MAX_CHARS}"])
-    elif chars > DESCRIPTION_AIM_CHARS:
-        _warn(
-            [
-                f"opis ma {chars} znaków; kupujący czyta zwykle początek (cel: do "
-                f"{DESCRIPTION_AIM_CHARS})"
-            ]
-        )
 
 
 def _manifest_input(
@@ -1122,7 +1024,7 @@ def _step_redo(
     costs: CostTracker,
 ) -> None:
     """`ideas <katalog> --redo`: nowe pomysły w miejsce wskazanych, z tymi samymi id."""
-    writer = _open_book(target)
+    writer = open_book(target)
     spec = spec_from_manifest(writer.manifest)
     try:
         ideas = load_ideas(target)
@@ -1226,7 +1128,7 @@ def ideas(
     config = _config()
     timer = StepTimer()
     if book is not None:
-        level = _log_level(config, log_level)
+        level = check_log_level(config, log_level)
         if config_file is not None:
             raise _fail(["--redo działa na istniejącej książce: nie podawaj --config-file"])
         if redo is None:
@@ -1250,7 +1152,7 @@ def ideas(
             raise _fail(["--redo: podaj id pomysłów, np. idea_07,idea_19"])
         provider = _text_provider(config)
         costs = _cost_tracker(config, max_cost, [provider.model], _book_cost(book))
-        with _locked(book, level), _timed(timer, "redo", costs):
+        with book_session(book, level), run_step(PROGRESS, timer, "redo", costs):
             _step_redo(config, book, list(dict.fromkeys(ids)), review_ideas, provider, costs)
         return
     if redo is not None:
@@ -1280,7 +1182,7 @@ def ideas(
         ),
     )
     inp = resolved.input
-    level = _log_level(config, inp.log_level)
+    level = check_log_level(config, inp.log_level)
     spec = _book_spec(config, resolved)
     front = _front_choice(
         config,
@@ -1295,7 +1197,7 @@ def ideas(
     provider = _text_provider(config)
     costs = _cost_tracker(config, inp.max_cost, [provider.model])
     do_review = bool(inp.review_ideas)
-    with _locked(target, level), _timed(timer, "ideas", costs):
+    with book_session(target, level), run_step(PROGRESS, timer, "ideas", costs):
         _step_ideas(config, spec, target, provider, do_review, costs, front, resolved)
     typer.echo(f"Przejrzyj {target / IDEAS_FILE}, a potem: kdp-studio images {target}")
 
@@ -1332,7 +1234,7 @@ def _step_images(
 ) -> ExitCode:
     """Surowe grafiki stron, których brakuje albo które trzeba wygenerować ponownie."""
     settings = config.settings
-    writer = _open_book(target)
+    writer = open_book(target)
     manifest = writer.manifest
     spec = spec_from_manifest(manifest)
     try:
@@ -1395,7 +1297,7 @@ def _step_images(
     checker = preview = None
     if vision is not None:
         checker = QAChecker(vision, spec, config, ideas)
-        _, geometry = _layout(config, spec)
+        _, geometry = book_layout(config, spec)
         preview = PagePostprocessor(
             book_dir=target, geometry=geometry, params=config.ages[spec.age].postprocess
         )
@@ -1564,77 +1466,6 @@ def _step_images(
     return ExitCode.OK
 
 
-@dataclass(frozen=True)
-class _FrontKindInfo:
-    """Strona wstępna z grafiką (FR-14, FR-23): plik, opis w konsoli i polecenie ponowienia."""
-
-    name: str
-    label: str
-    command: str
-    idea: str
-    box_label: str
-
-
-FRONT_KINDS: dict[FrontKind, _FrontKindInfo] = {
-    "belongs_to": _FrontKindInfo(
-        FRONT_NAME, "Strona „This book belongs to…”", "belongs-to", "belongs_to", "pole na imię"
-    ),
-    "title": _FrontKindInfo(
-        TITLE_NAME, "Strona tytułowa", "front-matter", TITLE_IDEA, "pole na tytuł"
-    ),
-    "instructions": _FrontKindInfo(
-        INSTRUCTIONS_NAME, "Instrukcja", "front-matter", INSTRUCTIONS_IDEA, "pole na tekst"
-    ),
-}
-
-
-def _texts(config: AppConfig, market: str) -> FrontTexts:
-    try:
-        return front_texts(config, market)
-    except FrontMatterError as e:
-        raise _fail([str(e)]) from e
-
-
-def _front_renderer(
-    config: AppConfig,
-    spec: BookSpec,
-    target: Path,
-    kind: FrontKind = "belongs_to",
-    title: str = "",
-) -> BelongsToRenderer | TitleRenderer | InstructionsRenderer:
-    """Renderer strony wstępnej; `config` już dla rynku książki (napis i czcionki, FR-19)."""
-    config = config.for_market(spec.market)
-    _, geometry = _layout(config, spec)
-    age = config.ages[spec.age]
-    settings = config.settings
-    if kind == "title":
-        return TitleRenderer(
-            book_dir=target,
-            geometry=geometry,
-            params=age.postprocess,
-            settings=settings.title_page,
-            font_path=settings.cover.title_font_path,
-            title=title,
-        )
-    if kind == "instructions":
-        return InstructionsRenderer(
-            book_dir=target,
-            geometry=geometry,
-            params=age.postprocess,
-            settings=settings.instructions,
-            front=settings.front_matter,
-            heading_font=settings.cover.title_font_path,
-            texts=_texts(config, spec.market).instructions,
-        )
-    return BelongsToRenderer(
-        book_dir=target,
-        geometry=geometry,
-        params=age.postprocess,
-        settings=settings.belongs_to_page,
-        age=age.belongs_to,
-    )
-
-
 def _front_prompt(
     config: AppConfig, spec: BookSpec, ideas: BookIdeas, kind: FrontKind
 ) -> tuple[str, list[str]]:
@@ -1686,7 +1517,7 @@ def _step_front(
         book_dir=target,
         aspect=config.formats[spec.format].aspect,
         quality=quality,
-        renderer=_front_renderer(config, spec, target, kind, title),
+        renderer=front_renderer(config, spec, target, kind, title),
         elements=front.elements,
         qa=checker,
         over_budget=costs.over_budget,
@@ -1778,10 +1609,10 @@ def images(
         ),
     )
     inp = resolved.input
-    level = _log_level(config, inp.log_level)
+    level = check_log_level(config, inp.log_level)
     workers = _workers(config, inp.concurrency)
     quality = _quality(config, inp.image_quality)
-    writer = _open_book(book)
+    writer = open_book(book)
     _check_book_file(resolved, writer.manifest)
     do_qa = bool(inp.qa)
     images_provider, vision = _image_providers(
@@ -1790,9 +1621,9 @@ def images(
     costs = _cost_tracker(
         config, inp.max_cost, _models(images_provider, vision), writer.manifest.cost_usd
     )
-    with _locked(book, level), _timed(StepTimer(), "images", costs):
+    with book_session(book, level), run_step(PROGRESS, StepTimer(), "images", costs):
         code = _step_images(config, book, images_provider, vision, workers, quality, costs)
-    if code == ExitCode.OK and _open_book(book).manifest.status != "completed":
+    if code == ExitCode.OK and open_book(book).manifest.status != "completed":
         typer.echo(f"Przejrzyj {book / RAW_DIR}, a potem: kdp-studio finalize {book}")
     raise typer.Exit(code)
 
@@ -1800,391 +1631,17 @@ def images(
 # --- Krok 3: gotowe strony -------------------------------------------------------------------
 
 
-def _set_sided(writer: ManifestWriter, config: AppConfig, single_sided: bool | None) -> None:
-    """`finalize --single-sided/--double-sided` (FR-22): nowy tryb druku książki. Liczba stron
-    musi się zmieścić w tabeli marginesów KDP (kod 1); za mała to ostrzeżenie jak w FR-02."""
-    data = writer.manifest.input
-    if single_sided is None or single_sided == data.single_sided:
-        return
-    errors, warnings = check_page_count(data.pages, data.front_matter_pages, single_sided, config)
-    if errors:
-        raise _fail(errors)
-    _warn(warnings)
-    data.single_sided = single_sided
-    writer.save()
-    typer.echo(
-        f"Tryb druku: {'jednostronny' if single_sided else 'dwustronny'}; strony, którym "
-        "zmienił się margines od grzbietu, zostaną obrobione ponownie."
-    )
-
-
-def _finalize_interior(config: AppConfig, writer: ManifestWriter, target: Path) -> None:
-    """`interior.pdf` (FR-22) z gotowych stron; brak stron albo zły układ to ostrzeżenie,
-    bez pliku (nieaktualny jest usuwany)."""
-    manifest = writer.manifest
-    if not config.settings.interior.pdf:
-        return
-    if manifest.input.copyright_owner is None:
-        typer.echo(
-            f"{INTERIOR_FILE}: książka nie ma stron wstępnych FR-23; zrobi je "
-            f"kdp-studio front-matter {target} --copyright-owner …"
-        )
-        return
-    try:
-        result = write_interior(target, manifest)
-    except InteriorError as e:
-        if manifest.interior is not None:
-            manifest.interior = None
-            writer.save()
-        _warn([f"{INTERIOR_FILE} nie powstał: {error}" for error in e.errors])
-        log_event(_log, logging.WARNING, "interior_failed", errors=e.errors)
-        return
-    manifest.interior = result.info
-    writer.save()
-    info = result.info
-    mode = "jednostronny" if info.single_sided else "dwustronny"
-    state = "zapisano" if result.written else "aktualny"
-    typer.echo(
-        f"Wnętrze do KDP: {target / INTERIOR_FILE} ({state}; "
-        f"{plural(info.pages, 'strona', 'strony', 'stron')}, druk {mode})"
-    )
-    log_event(
-        _log, logging.INFO, "interior_done", pages=info.pages, written=result.written, mode=mode
-    )
-
-
-def _step_finalize(config: AppConfig, target: Path, single_sided: bool | None = None) -> ExitCode:
-    """Gotowe strony z aktualnych surowych grafik, interior.pdf i canva.md (FR-17 krok 3)."""
-    writer = _open_book(target)
-    manifest = writer.manifest
-    if manifest.status == "ideas_ready" or never_generated(manifest):
-        raise _fail([f"brak surowych grafik: najpierw kdp-studio images {target}"])
-    _set_sided(writer, config, single_sided)
-    try:
-        ideas = load_ideas(target)
-    except BookError as e:
-        raise _fail(e.errors) from e
-    for number, digest in user_edits(target, manifest):
-        writer.mark_edited(number, digest)
-        typer.echo(f"{writer.page(number).name}: własna wersja surowej grafiki.")
-        log_event(_log, logging.INFO, "user_edit", page=number)
-
-    spec = spec_from_manifest(manifest)
-    layout, geometry = _layout(config, spec)
-    manifest.layout = layout
-    params = config.ages[spec.age].postprocess
-    params_sha = postprocess_sha256(params.model_dump_json(), geometry)
-    todo = plan_finalize(target, manifest, params_sha)
-    typer.echo(
-        f"Strona {layout.page_px[0]}×{layout.page_px[1]} px ({layout.dpi} DPI), margines "
-        f'{layout.margin_in:g}" z każdej strony (grzbiet KDP dla {layout.pages_in_book} '
-        f'stron: {layout.gutter_in:g}").'
-    )
-    postprocessor = PagePostprocessor(book_dir=target, geometry=geometry, params=params)
-    if todo:
-        typer.echo(f"Obrabiam {plural(len(todo), 'stronę', 'strony', 'stron')}…")
-    with progress_bar("Obróbka", len(todo)) as advance:
-        for i, page in enumerate(todo, start=1):
-            _finalize_page(writer, postprocessor, target, page, params_sha, f"[{i}/{len(todo)}]")
-            advance()
-    if not todo:
-        typer.echo("Gotowe strony są aktualne, nic do obróbki.")
-    _finalize_front_matter(config, spec, writer, target, geometry, ideas)
-
-    status = writer.update_status()
-    _finalize_interior(config, writer, target)
-    _write_description(config, writer, target, ideas.book)
-    _record_pricing(config, writer)
-    ok = len(manifest.ok_pages)
-    log_event(_log, logging.INFO, "finalize_done", ok=ok, pages=len(manifest.pages), status=status)
-    typer.echo(
-        f"Gotowe strony: {ok}/{len(manifest.pages)}. Do Canvy: {target}/page_*.png "
-        f"(wektory: {target / SVG_DIR}, surowe: {target / RAW_DIR})"
-    )
-    typer.echo(f"Manifest: {writer.path} (status: {status})")
-    canva = target / CANVA_FILE
-    write_bytes_atomic(canva, render_canva_md(manifest, ideas.book.title).encode("utf-8"))
-    typer.echo(f"Instrukcja składania w Canvie: {canva}")
-    typer.echo(f"Pamiętaj: {AI_DISCLOSURE}")
-    missing = [p.name for p in manifest.pages if p.status != "ok"]
-    if missing:
-        _warn([f"brakujące strony: {', '.join(missing)}; ponów: kdp-studio images {target}"])
-    failed_front = [p for p in manifest.front_matter.pages() if p.status != "ok"]
-    for front_page in failed_front:
-        command = "belongs-to" if front_page.name == FRONT_NAME else "front-matter"
-        _warn([f"brakuje strony {front_page.name}; ponów: kdp-studio {command} {target}"])
-    front = writer.front
-    if (
-        front is not None
-        and front.status == "ok"
-        and front_needs_finalize(
-            target, front, _front_params_sha256(config, spec, geometry, front.layout)
-        )
-    ):
-        _warn(
-            [
-                f"{FRONT_NAME} nie odpowiada obecnym ustawieniom (obróbka, napis albo czcionka); "
-                f"odśwież ją bez nowej grafiki: kdp-studio belongs-to {target}"
-            ]
-        )
-    cover = manifest.cover
-    if cover is not None and cover.geometry.get("pages_in_book") != layout.pages_in_book:
-        _warn(
-            [
-                f"okładka jest dla {cover.geometry.get('pages_in_book')} stron, a książka ma "
-                f"{layout.pages_in_book}: grzbiet się zmienił, zrób ją ponownie: "
-                f"kdp-studio cover {target}"
-            ]
-        )
-    if missing or failed_front:
-        return ExitCode.PARTIAL
-    return ExitCode.OK
-
-
-def _font_sha(path: Path) -> str:
-    return sha256_bytes(path.read_bytes() if path.is_file() else b"")
-
-
-def _front_params_sha256(
-    config: AppConfig,
-    spec: BookSpec,
-    geometry: PageGeometry,
-    layout: str | None,
-    kind: FrontKind = "belongs_to",
-    title: str = "",
-) -> str:
-    """Suma wszystkiego, co zmienia gotową stronę wstępną: obróbka, napisy, czcionki, układ."""
-    config = config.for_market(spec.market)
-    age = config.ages[spec.age]
-    settings = config.settings
-    if kind == "title":
-        parts = [
-            settings.title_page.model_dump_json(exclude={"composition", "max_retries"}),
-            _font_sha(settings.cover.title_font_path),
-            title,
-        ]
-    elif kind == "instructions":
-        parts = [
-            settings.instructions.model_dump_json(exclude={"composition", "max_retries"}),
-            settings.front_matter.model_dump_json(),
-            _font_sha(settings.cover.title_font_path),
-            _font_sha(settings.front_matter.text_font_path),
-            json.dumps(_texts(config, spec.market).instructions, sort_keys=True),
-        ]
-    else:
-        belongs = settings.belongs_to_page
-        parts = [
-            age.belongs_to.model_dump_json(),
-            belongs.model_dump_json(exclude={"composition", "max_retries"}),
-            _font_sha(belongs.font_path),
-        ]
-    parts.insert(0, age.postprocess.model_dump_json())
-    return postprocess_sha256("|".join(parts), geometry) + f"|{layout}"
-
-
-def _finalize_front(
-    config: AppConfig,
-    spec: BookSpec,
-    writer: ManifestWriter,
-    target: Path,
-    geometry: PageGeometry,
-    kind: FrontKind = "belongs_to",
-    title: str = "",
-) -> bool:
-    """Gotowa strona wstępna z napisami (FR-14, FR-23); True, gdy była obrabiana."""
-    info = FRONT_KINDS[kind]
-    front = writer.front_page(kind)
-    if front is None or front.layout is None:
-        return False
-    params_sha = _front_params_sha256(config, spec, geometry, front.layout, kind, title)
-    text_only = front.layout == "text_only"
-    if text_only:  # strona 1 bez modelu: nie ma surowej grafiki
-        final_now = front.final
-        fresh = (
-            front.status == "ok"
-            and final_now is not None
-            and final_now.postprocess_sha256 == params_sha
-            and (target / f"{info.name}.png").is_file()
-        )
-        if fresh:
-            return False
-    elif front.raw_sha256 is None or not front_needs_finalize(target, front, params_sha, info.name):
-        return False
-    final = FinalInfo(raw_sha256=front.raw_sha256 or "", postprocess_sha256=params_sha)
-    started = time.monotonic()
-    error = None
-    renderer = _front_renderer(config, spec, target, kind, title)
-    png: Path | None = None
-    svg: Path | None = None
-    try:
-        if text_only:
-            assert isinstance(renderer, TitleRenderer)
-            png = renderer.render_text_only()
-        else:
-            files = renderer.render(front_raw_path(target, info.name), front.layout)
-            png, svg = files.page, files.svg
-    except PostprocessError as e:
-        error = f"obróbka: {e}"
-    writer.record_front_final(png=png, svg=svg, final=final, error=error, kind=kind)
-    duration = time.monotonic() - started
-    log_event(
-        _log,
-        logging.INFO,
-        "front_final",
-        name=info.name,
-        layout=front.layout,
-        status="ok" if error is None else "failed",
-        duration_s=round(duration, 2),
-        error=error,
-    )
-    result = "ok" if error is None else f"nieudana: {error}"
-    layout = {"frame": "ramka", "fallback": "układ zapasowy", "text_only": "sam tytuł"}[
-        front.layout
-    ]
-    typer.echo(f"{info.name}: {result} ({layout}, {format_duration(duration)})")
-    return True
-
-
-def _finalize_front_matter(
-    config: AppConfig,
-    spec: BookSpec,
-    writer: ManifestWriter,
-    target: Path,
-    geometry: PageGeometry,
-    ideas: BookIdeas,
-) -> None:
-    """Strony wstępne FR-23 w kroku 3, bez wywołań API: strona 1 (gdy nie było
-    `front-matter`, sam tytuł), instrukcja (bez ilustracji z modelu: grafika zapasowa)
-    i prawa autorskie. Książki sprzed FR-23 (bez właściciela praw) zostają bez zmian."""
-    manifest = writer.manifest
-    owner = manifest.input.copyright_owner
-    if owner is None:
-        return
-    config = config.for_market(spec.market)
-    title = ideas.book.title
-    matter = manifest.front_matter
-    if matter.title is None and matter.belongs_to is None:
-        page = FrontPage(name=TITLE_NAME, provider="program", model="-", prompt="")
-        page.layout = "text_only"
-        writer.set_front(page, "title")
-        typer.echo(
-            f"Strona 1 bez modelu: sam tytuł ({TITLE_NAME}.png). Stronę tytułową do "
-            f"kolorowania albo „This book belongs to…” zrobi: kdp-studio front-matter {target}"
-        )
-    if matter.title is not None:
-        _finalize_front(config, spec, writer, target, geometry, "title", title)
-    if manifest.input.instructions:
-        if matter.instructions is None:
-            svg = config.settings.instructions.fallback_art_path
-            try:
-                raw = fallback_instructions_art(svg, front_raw_path(target, INSTRUCTIONS_NAME))
-            except PostprocessError as e:
-                raise _fail([f"instrukcja: {e}"]) from e
-            page = FrontPage(name=INSTRUCTIONS_NAME, provider="program", model="-", prompt="")
-            page.layout, page.fallback_source, page.status = "fallback", svg.name, "raw_ok"
-            page.raw_sha256 = sha256_file(raw)
-            writer.set_front(page, "instructions")
-            typer.echo(
-                f"Instrukcja bez ilustracji z postacią z książki (grafika zapasowa {svg.name}); "
-                f"ilustrację z modelu zrobi: kdp-studio front-matter {target}"
-            )
-        _finalize_front(config, spec, writer, target, geometry, "instructions", title)
-    elif _drop_front(writer, target, "instructions"):
-        typer.echo(f"Bez instrukcji: usunięto {INSTRUCTIONS_NAME}.png z książki.")
-    _finalize_copyright(config, spec, writer, target, geometry, owner)
-
-
-def _finalize_copyright(
-    config: AppConfig,
-    spec: BookSpec,
-    writer: ManifestWriter,
-    target: Path,
-    geometry: PageGeometry,
-    owner: str,
-) -> None:
-    """Strona praw autorskich (FR-23); zmiana tekstu, czcionki albo właściciela ją przelicza.
-    Tekst, który się nie mieści, albo brak znaku w czcionce to kod 1."""
-    manifest = writer.manifest
-    texts = _texts(config, spec.market)
-    variant = manifest.input.copyright
-    year = book_year(manifest.created_at)
-    paragraphs = copyright_paragraphs(texts, variant, year, owner)
-    settings = config.settings.front_matter
-    missing = missing_chars(settings.text_font_path, "".join(paragraphs))
-    if missing:
-        raise _fail(
-            [
-                f"czcionka {settings.text_font_path.name} (front_matter.text_font) nie ma znaków "
-                f"„{missing}” z tekstu praw autorskich"
-            ]
-        )
-    text_sha = sha256_text("\n".join(paragraphs))
-    parts = [settings.model_dump_json(), _font_sha(settings.text_font_path), text_sha]
-    params = postprocess_sha256("|".join(parts), geometry)
-    page = manifest.front_matter.copyright
-    path = target / f"{COPYRIGHT_NAME}.png"
-    unchanged = page is not None and page.final is not None
-    if unchanged and page is not None and page.final is not None:
-        unchanged = page.final.postprocess_sha256 == params
-    if unchanged and page is not None and (page.status == "failed" or path.is_file()):
-        return  # aktualna albo nieudana z tymi samymi danymi
-    page = CopyrightPage(
-        language=texts.language, variant=variant, owner=owner, year=year, text_sha256=text_sha
-    )
-    final = FinalInfo(raw_sha256="", postprocess_sha256=params)
-    try:
-        png = render_copyright(target, geometry, settings, paragraphs)
-    except PostprocessError as e:
-        writer.record_copyright(page, png=None, final=final, error=f"obróbka: {e}")
-        raise _fail([f"prawa autorskie: {e}"]) from e
-    writer.record_copyright(page, png=png, final=final, error=None)
-    typer.echo(f"{COPYRIGHT_NAME}: ok ({texts.language}, {variant})")
-
-
-def _finalize_page(
-    writer: ManifestWriter,
-    postprocessor: PagePostprocessor,
-    target: Path,
-    page: ManifestPage,
-    params_sha: str,
-    counter: str,
-) -> None:
-    """Obróbka jednej strony z wpisem w manifeście, konsoli i logu."""
-    assert page.raw_sha256 is not None
-    final = FinalInfo(raw_sha256=page.raw_sha256, postprocess_sha256=params_sha)
-    started = time.monotonic()
-    error = None
-    try:
-        files = postprocessor.process(target / RAW_DIR / f"{page.name}.png", page.name)
-    except PostprocessError as e:
-        error = f"obróbka: {e}"
-        writer.record_final(page.page, png=None, svg=None, final=final, error=error)
-    else:
-        writer.record_final(page.page, png=files.page, svg=files.svg, final=final, error=None)
-    duration = time.monotonic() - started
-    status = "ok" if error is None else "failed"
-    log_event(
-        _log,
-        logging.INFO,
-        "page_final",
-        page=page.page,
-        name=page.name,
-        status=status,
-        duration_s=round(duration, 2),
-        error=error,
-    )
-    result = "ok" if error is None else f"nieudana: {error}"
-    typer.echo(f"{counter} {page.name}: {result} ({format_duration(duration)})")
+def _finalize_code(result: FinalizeResult) -> ExitCode:
+    return ExitCode.OK if result.complete else ExitCode.PARTIAL
 
 
 @app.command()
 def finalize(book: BookArg, single_sided: SidedOpt = None, log_level: LogLevelOpt = None) -> None:
     """Krok 3: gotowe strony, wektory, interior.pdf i canva.md, bez wywołań API (FR-17, FR-22)."""
-    config = _config()
-    level = _log_level(config, log_level)
-    with _locked(book, level), _timed(StepTimer(), "finalize"):
-        code = _step_finalize(config, book, single_sided)
-    raise typer.Exit(code)
+    request = FinalizeRequest(
+        book=book, values=_cli_input(single_sided=single_sided, log_level=log_level)
+    )
+    raise typer.Exit(_finalize_code(finalize_book(_config(), request, PROGRESS)))
 
 
 # --- Strona „This book belongs to…” (FR-14) ----------------------------------------------------
@@ -2263,8 +1720,8 @@ def _make_front_page(
             writer.update_status(str(e))
             _fail_lines([str(e), f"po usunięciu przyczyny: kdp-studio {info.command} {target}"])
             return ExitCode.PROVIDER_ERROR
-    _, geometry = _layout(config, spec)
-    rendered = _finalize_front(config, spec, writer, target, geometry, kind, title)
+    _, geometry = book_layout(config, spec)
+    rendered = finalize_front(config, spec, writer, target, geometry, PROGRESS, kind, title)
     if reason is None and not rendered:
         typer.echo(f"{info.name} jest aktualna, nic do zrobienia.")
     return None
@@ -2304,8 +1761,8 @@ def _step_belongs_to(
     """Cała strona „This book belongs to…” (FR-14): ramka z modelu, gdy jej brakuje albo jest
     nieaktualna, potem napis i kontrola druku. Zmiana napisu czy czcionki nie kosztuje grafiki.
     W książce ze stronami FR-23 to strona 1 zamiast tytułowej (`--first-page belongs-to`)."""
-    writer = _open_book(target)
-    ideas = _load_book_ideas(target)
+    writer = open_book(target)
+    ideas = load_book_ideas(target)
     if writer.manifest.input.first_page is not None:
         _set_first_page(writer, target, "belongs-to")
     code = _make_front_page(
@@ -2318,29 +1775,11 @@ def _step_belongs_to(
     return _front_result(writer, ["belongs_to"])
 
 
-def _load_book_ideas(target: Path) -> BookIdeas:
-    try:
-        return load_ideas(target)
-    except BookError as e:
-        raise _fail(e.errors) from e
-
-
-def _drop_front(writer: ManifestWriter, target: Path, kind: FrontKind) -> bool:
-    """Usuwa stronę wstępną z książki (plik strony i wektory); surowa grafika zostaje."""
-    info = FRONT_KINDS[kind]
-    if writer.front_page(kind) is None:
-        return False
-    writer.set_front(None, kind)
-    for path in (target / f"{info.name}.png", target / SVG_DIR / f"{info.name}.svg"):
-        path.unlink(missing_ok=True)
-    return True
-
-
 def _set_first_page(writer: ManifestWriter, target: Path, first_page: FirstPage) -> None:
     """Strona 1 to tytułowa albo FR-14 (FR-23): druga z nich znika z książki."""
     writer.manifest.input.first_page = first_page
     other: FrontKind = "title" if first_page == "belongs-to" else "belongs_to"
-    if _drop_front(writer, target, other):
+    if drop_front(writer, target, other):
         typer.echo(f"Strona 1: {first_page}; usunięto {FRONT_KINDS[other].name}.png z książki.")
     writer.save()
 
@@ -2356,7 +1795,7 @@ def _set_instructions(writer: ManifestWriter, target: Path, instructions: bool) 
             "finalize przeliczy marginesy stron, jeśli zmienił się grzbiet."
         )
     manifest.input.front_matter_pages = pages
-    if not instructions and _drop_front(writer, target, "instructions"):
+    if not instructions and drop_front(writer, target, "instructions"):
         typer.echo(f"Usunięto {INSTRUCTIONS_NAME}.png z książki.")
     writer.save()
 
@@ -2375,8 +1814,8 @@ def _step_front_matter(
 ) -> ExitCode:
     """Strony wstępne z modelem (FR-23): strona 1 (tytułowa albo FR-14) i ilustracja
     instrukcji. Prawa autorskie i strona bez modelu powstają w finalize."""
-    writer = _open_book(target)
-    ideas = _load_book_ideas(target)
+    writer = open_book(target)
+    ideas = load_book_ideas(target)
     if first_page == "title":  # tytuł znany dopiero po pomysłach; litery przed API
         _check_glyphs(config, writer.manifest.input.market, "cover", ideas.book.title)
     _set_first_page(writer, target, first_page)
@@ -2395,15 +1834,15 @@ def _step_front_matter(
 
 def _remove_front(target: Path) -> None:
     """`belongs-to --remove`: strona znika z książki i z canva.md, surowa grafika zostaje."""
-    writer = _open_book(target)
-    if not _drop_front(writer, target, "belongs_to"):
+    writer = open_book(target)
+    if not drop_front(writer, target, "belongs_to"):
         typer.echo("Książka nie ma strony „This book belongs to…”, nic do usunięcia.")
         return
     typer.echo(
         f"Usunięto stronę „This book belongs to…” ({FRONT_NAME}.png i wpis w manifeście); "
         f"surowa grafika zostaje w {front_raw_path(target)}."
     )
-    _refresh_canva(target, writer.manifest, _load_book_ideas(target).book.title)
+    _refresh_canva(target, writer.manifest, load_book_ideas(target).book.title)
     status = writer.update_status()
     typer.echo(f"Manifest: {writer.path} (status: {status})")
 
@@ -2437,14 +1876,14 @@ def belongs_to(
         ),
     )
     section = resolved.input.belongs_to or SectionInput()
-    level = _log_level(config, resolved.input.log_level)
+    level = check_log_level(config, resolved.input.log_level)
     if remove:
         if image_quality is not None or qa is not None or max_cost is not None:
             raise _fail(["--remove nie łączy się z --image-quality, --qa ani --max-cost"])
-        with _locked(book, level):
+        with book_session(book, level):
             _remove_front(book)
         return
-    writer = _open_book(book)
+    writer = open_book(book)
     _check_book_file(resolved, writer.manifest)
     config = config.for_market(writer.manifest.input.market)  # napis i czcionka rynku (FR-19)
     _check_font(config)
@@ -2461,7 +1900,7 @@ def belongs_to(
     costs = _cost_tracker(
         config, section.max_cost, _models(images_provider, vision), manifest.cost_usd
     )
-    with _locked(book, level), _timed(StepTimer(), "belongs-to", costs):
+    with book_session(book, level), run_step(PROGRESS, StepTimer(), "belongs-to", costs):
         code = _step_belongs_to(
             config, book, images_provider, vision, quality, costs, refresh_canva=True
         )
@@ -2498,8 +1937,8 @@ def front_matter_cmd(
     )
     inp = resolved.input
     section = inp.front_matter or SectionInput()
-    level = _log_level(config, inp.log_level)
-    writer = _open_book(book)
+    level = check_log_level(config, inp.log_level)
+    writer = open_book(book)
     manifest = writer.manifest
     _check_book_file(resolved, manifest)
     market = manifest.input.market
@@ -2527,7 +1966,7 @@ def front_matter_cmd(
         _check_font(config)
         _check_glyphs(config, market, "belongs_to")
     else:
-        _check_glyphs(config, market, "cover", _load_book_ideas(book).book.title)
+        _check_glyphs(config, market, "cover", load_book_ideas(book).book.title)
     blocker = _belongs_to_blocker(book, manifest)
     if blocker is not None:
         raise _fail([blocker])
@@ -2539,8 +1978,8 @@ def front_matter_cmd(
     costs = _cost_tracker(
         config, section.max_cost, _models(images_provider, vision), manifest.cost_usd
     )
-    with _locked(book, level), _timed(StepTimer(), "front-matter", costs):
-        writer = _open_book(book)
+    with book_session(book, level), run_step(PROGRESS, StepTimer(), "front-matter", costs):
+        writer = open_book(book)
         writer.manifest.input.copyright = front.copyright
         writer.manifest.input.copyright_owner = front.owner
         writer.save()
@@ -2630,7 +2069,7 @@ def generate(
         GENERATE_FLAGS,
     )
     inp = resolved.input
-    level = _log_level(config, inp.log_level)
+    level = check_log_level(config, inp.log_level)
     spec = _book_spec(config, resolved)
     config = config.for_market(spec.market)  # napis FR-14 i czcionki napisów rynku (FR-19)
     front_in = inp.front_matter or SectionInput()
@@ -2662,14 +2101,14 @@ def generate(
     images_provider, vision = _image_providers(config, spec.format, inp.image_provider, need_vision)
     costs = _cost_tracker(config, inp.max_cost, [provider.model, *_models(images_provider, vision)])
 
-    with _locked(target, level):
+    with book_session(target, level):
         log_event(_log, logging.INFO, "run_start", command="generate", book=str(target))
-        with _timed(timer, "ideas", costs):
+        with run_step(PROGRESS, timer, "ideas", costs):
             _step_ideas(config, spec, target, provider, do_review, costs, front, resolved)
         if costs.over_budget():
             code = _stop_after_ideas(target, costs)
         else:
-            with _timed(timer, "images", costs):
+            with run_step(PROGRESS, timer, "images", costs):
                 code = _step_images(
                     config,
                     target,
@@ -2695,8 +2134,9 @@ def generate(
             )
         # Po błędzie krytycznym albo przekroczonym limicie krok 3 czeka na dokończenie kroku 2.
         if code not in (ExitCode.PROVIDER_ERROR, ExitCode.BUDGET_EXCEEDED):
-            with _timed(timer, "finalize"):
-                code = max(code, _step_finalize(config, target))
+            with run_step(PROGRESS, timer, "finalize"):
+                result = finalize_step(config, target, None, PROGRESS)
+                code = max(code, _finalize_code(result))
         if cover_setup is not None:
             cover_code = _step_cover(
                 config, target, cover_setup, images_provider, vision, costs, timer
@@ -2717,11 +2157,11 @@ def _generate_front_matter(
     front: _FrontChoice,
 ) -> ExitCode:
     """Krok `generate` między images a finalize (FR-23); canva.md pisze finalize."""
-    blocker = _belongs_to_blocker(target, _open_book(target).manifest)
+    blocker = _belongs_to_blocker(target, open_book(target).manifest)
     if blocker is not None:
         _warn([f"strony wstępne z modelem pominięte: {blocker}"])
         return ExitCode.PARTIAL
-    with _timed(timer, "front-matter", costs):
+    with run_step(PROGRESS, timer, "front-matter", costs):
         return _step_front_matter(
             config,
             target,
@@ -2773,7 +2213,7 @@ def _step_cover(
 ) -> ExitCode | None:
     """Ostatni krok `generate --cover`. Tylko gdy wszystkie strony są `ok`; inaczej pominięty
     z komunikatem (None: kod wyjścia zostaje z poprzednich kroków)."""
-    writer = _open_book(target)
+    writer = open_book(target)
     manifest = writer.manifest
     missing = [p.name for p in manifest.pages if p.status != "ok"]
     if missing:
@@ -2801,7 +2241,7 @@ def _step_cover(
             vision if setup.needs_vision else None,
             costs,
         )
-        with _timed(timer, "cover", costs):
+        with run_step(PROGRESS, timer, "cover", costs):
             return _make_cover(run)
     except typer.Exit as e:  # błąd okładki już wypisany; podsumowanie generate i tak powstaje
         return ExitCode(e.exit_code)
@@ -2813,7 +2253,7 @@ def _models(images: ImageProvider, vision: VisionProvider | None) -> list[str]:
 
 def _stop_after_ideas(target: Path, costs: CostTracker) -> ExitCode:
     """`generate`: same pomysły zużyły limit (FR-10), więc grafiki nie startują."""
-    writer = _open_book(target)
+    writer = open_book(target)
     message = (
         f"przekroczony limit kosztu książki {format_usd(costs.limit_usd)} już po pomysłach "
         f"(wydano {format_usd(costs.total)})"
@@ -2825,7 +2265,7 @@ def _stop_after_ideas(target: Path, costs: CostTracker) -> ExitCode:
 
 def _report_summary(target: Path, timer: StepTimer, costs: CostTracker, code: ExitCode) -> None:
     """Podsumowanie `generate` (FR-10, NFR-09): strony, koszt i czas każdego kroku i całości."""
-    manifest = _open_book(target).manifest
+    manifest = open_book(target).manifest
     ok = len(manifest.ok_pages)
     failed = sum(p.status == "failed" for p in manifest.pages)
     total = timer.total
@@ -3264,11 +2704,11 @@ def cover(
     )
     inp = resolved.input
     section = inp.cover or CoverInput()
-    level = _log_level(config, inp.log_level)
+    level = check_log_level(config, inp.log_level)
     cover_page = None if section.page is None else str(section.page)
     thumbnails = None if section.thumbnails is None else ",".join(map(str, section.thumbnails))
     template = None if section.template is None else Path(section.template)
-    writer = _open_book(book)
+    writer = open_book(book)
     manifest = writer.manifest
     _check_book_file(resolved, manifest)
     config = config.for_market(manifest.input.market)  # czcionka tytułu rynku (FR-19)
@@ -3327,7 +2767,7 @@ def cover(
         template_info,
     )
 
-    with _locked(book, level), _timed(StepTimer(), "cover", run.costs):
+    with book_session(book, level), run_step(PROGRESS, StepTimer(), "cover", run.costs):
         code = _make_cover(run)
     raise typer.Exit(code)
 
@@ -3795,22 +3235,6 @@ def _back_info(
 # --- Koszt druku, cena minimalna i tantiemy (FR-16) --------------------------------------------
 
 
-def _market_keys(config: AppConfig, value: str | None, default: str) -> list[str]:
-    """`--market US,UK,DE` (wielkość liter dowolna); bez flagi rynek książki albo domyślny."""
-    if value is None:
-        return [default]
-    keys = [part.strip().upper() for part in value.split(",") if part.strip()]
-    unknown = [key for key in keys if key not in config.markets.markets]
-    if unknown or not keys:
-        raise _fail(
-            [
-                f"--market: nieznany rynek {', '.join(unknown) or value!r}. Dostępne: "
-                f"{', '.join(config.markets.markets)}"
-            ]
-        )
-    return list(dict.fromkeys(keys))
-
-
 def _price_value(value: str | None) -> Decimal | None:
     if value is None:
         return None
@@ -3823,20 +3247,6 @@ def _price_value(value: str | None) -> Decimal | None:
     return price
 
 
-def _pricing_warnings(config: AppConfig) -> None:
-    markets = config.markets
-    if pricing_stale(markets.checked, date.today(), markets.stale_after_days):
-        links = ", ".join(
-            url for key, url in markets.sources.items() if key in ("printing_cost", "royalty")
-        )
-        _warn(
-            [
-                f"dane cenowe KDP w config/markets.yaml sprawdzono {markets.checked}, ponad "
-                f"{markets.stale_after_days} dni temu; zaktualizuj je ze stron: {links}"
-            ]
-        )
-
-
 def _pricing_footer(config: AppConfig) -> str:
     markets = config.markets
     calculator = markets.sources.get("calculator", "kalkulator KDP")
@@ -3846,94 +3256,46 @@ def _pricing_footer(config: AppConfig) -> str:
     )
 
 
-def _print_quote(
-    config: AppConfig,
-    result: MarketQuote,
-    *,
-    images: int,
-    front: int,
-    single_sided: bool,
-    book_cost: float | None = None,
-    price: Decimal | None = None,
-) -> None:
-    market = config.markets.markets[result.market]
-    pricing = config.markets.pricing(result.market)
-    cur = result.currency
-    size = "duży format" if result.trim == "large" else "format regularny"
-    limit = pricing.printing_cost.fixed_only_max_pages
+def _print_price(result: PriceResult, item: MarketPrice) -> None:
+    prices = item.quote
+    cur = prices.currency
+    limit = item.fixed_cost_max_pages
+    size = "duży format" if prices.trim == "large" else "format regularny"
     typer.echo(
-        f"\n{market.name}, {cur}: {plural(images, 'grafika', 'grafiki', 'grafik')}, "
-        f"{plural(result.pages_in_book, 'strona', 'strony', 'stron')} książki "
-        f"(druk {'jednostronny' if single_sided else 'dwustronny'}), {size}."
+        f"\n{item.name}, {cur}: {plural(result.images, 'grafika', 'grafiki', 'grafik')}, "
+        f"{plural(prices.pages_in_book, 'strona', 'strony', 'stron')} książki "
+        f"(druk {'jednostronny' if result.single_sided else 'dwustronny'}), {size}."
     )
-    fixed = " (koszt stały)" if result.pages_in_book <= limit else ""
+    fixed = " (koszt stały)" if item.fixed_cost else ""
     typer.echo(
-        f"Koszt druku: {result.cost_display} {cur}{fixed}. "
-        f"Cena minimalna: {result.min_price} {cur}."
+        f"Koszt druku: {prices.cost_display} {cur}{fixed}. "
+        f"Cena minimalna: {prices.min_price} {cur}."
     )
     typer.echo(f"  {'Cena':>9}  {'Stawka':>6}  {'Tantiema':>9}")
-    for row in result.rows:
+    for row in prices.rows:
         label = f"  {row.label}" if row.label else ""
         typer.echo(f"  {row.price:>9}  {row.rate * 100:>5.0f}%  {row.royalty:>9}{label}")
-    note = below_threshold_note(pricing, result)
-    if note:
-        _warn([note])
-    extra = images_without_extra_cost(pricing, images, front, single_sided)
-    if extra:
+    if item.note:
+        _warn([item.note])
+    if item.extra_images:
         typer.echo(
             f"Bez wzrostu kosztu druku zmieści się jeszcze "
-            f"{plural(extra, 'grafika', 'grafiki', 'grafik')} (koszt stały do {limit} stron)."
+            f"{plural(item.extra_images, 'grafika', 'grafiki', 'grafik')} "
+            f"(koszt stały do {limit} stron)."
         )
     else:
-        trim = (
-            pricing.printing_cost.large if result.trim == "large" else pricing.printing_cost.regular
-        )
-        step = money(pages_per_image(single_sided) * trim.per_page, cur)
         typer.echo(
-            f"Każda kolejna grafika podniesie koszt druku o ok. {step} {cur} "
+            f"Każda kolejna grafika podniesie koszt druku o ok. {item.next_image_cost} {cur} "
             f"(koszt stały tylko do {limit} stron)."
         )
-    if book_cost is not None and cur == "USD":
-        basis = price if price is not None else result.threshold_price
-        row = next(r for r in result.rows if r.price == basis)
-        copies = payback_copies(Decimal(str(book_cost)), row.royalty)
-        if copies is not None:
-            typer.echo(
-                f"Koszt generowania książki ({format_usd(book_cost)}) zwróci się po "
-                f"{plural(copies, 'egzemplarzu', 'egzemplarzach', 'egzemplarzach')} "
-                f"przy cenie {basis} {cur}."
-            )
-    if pricing.vat:
+    if item.payback is not None and result.book_cost_usd is not None:
+        copies = plural(item.payback.copies, "egzemplarzu", "egzemplarzach", "egzemplarzach")
+        typer.echo(
+            f"Koszt generowania książki ({format_usd(result.book_cost_usd)}) zwróci się po "
+            f"{copies} przy cenie {item.payback.price} {cur}."
+        )
+    if item.vat:
         typer.echo("Ceny netto: Amazon dolicza do nich VAT, więc klient zapłaci więcej.")
-
-
-def _record_pricing(config: AppConfig, writer: ManifestWriter) -> None:
-    """Po kroku 3: sekcja `pricing` manifestu i jedna linia dla rynku książki (FR-16)."""
-    manifest = writer.manifest
-    spec = spec_from_manifest(manifest)
-    if spec.market not in config.markets.markets:
-        return
-    pricing = config.markets.pricing(spec.market)
-    trim = trim_class(config.formats[spec.format].trim_in, config.markets.large_trim)
-    result = quote(spec.market, pricing, trim, spec.pages_in_book)
-    manifest.pricing = PricingInfo(
-        market=spec.market,
-        currency=result.currency,
-        pages_in_book=result.pages_in_book,
-        printing_cost=result.cost_display,
-        min_price=result.min_price,
-        threshold_price=result.threshold_price,
-        royalty_at_threshold=result.threshold_royalty,
-        checked=config.markets.checked,
-    )
-    writer.save()
-    cur = result.currency
-    typer.echo(
-        f"Cena ({config.markets.markets[spec.market].domain}): koszt druku "
-        f"{result.cost_display} {cur}, cena minimalna {result.min_price} {cur}, tantiema przy "
-        f"{result.threshold_price} {cur}: {result.threshold_royalty} {cur} (szacunek z tabel "
-        f"KDP, więcej: kdp-studio price {writer.path.parent})."
-    )
 
 
 @app.command()
@@ -3960,70 +3322,21 @@ def price(
 ) -> None:
     """Koszt druku, cena minimalna i tantiemy z tabel KDP, bez wywołań API (FR-16)."""
     config = _config()
-    target_price = _price_value(price)
-    book_cost: float | None = None
-    if book is not None:
-        given = [
-            flag
-            for flag, value in (
-                ("--format", format),
-                ("--pages", pages),
-                ("--single-sided/--double-sided", single_sided),
-                ("--instructions/--no-instructions", instructions),
-            )
-            if value is not None
-        ]
-        if given:
-            raise _fail([f"{', '.join(given)}: dla gotowej książki liczba stron jest w manifeście"])
-        spec = spec_from_manifest(_open_book(book).manifest)
-        book_cost = _open_book(book).manifest.cost_usd
-        fmt, images, front, sided = (
-            spec.format,
-            spec.pages,
-            spec.front_matter_pages,
-            spec.single_sided,
-        )
-        default_market = spec.market
-    else:
-        fmt = DEFAULT_FORMAT if format is None else format
-        images = 30 if pages is None else pages
-        if fmt not in config.formats:
-            raise _fail(
-                [f"--format: nieznany profil '{fmt}'. Dozwolone: {', '.join(config.formats)}"]
-            )
-        if not PAGES_MIN <= images <= PAGES_MAX:
-            raise _fail([f"--pages: liczba grafik musi być w zakresie {PAGES_MIN}–{PAGES_MAX}"])
-        settings = config.settings
-        front = settings.front_matter.pages if instructions is None else (4 if instructions else 2)
-        sided = settings.interior.single_sided if single_sided is None else single_sided
-        errors, warnings = check_page_count(images, front, sided, config)
-        if errors:
-            raise _fail(errors)
-        _warn(warnings)
-        default_market = settings.default_market
-    keys = _market_keys(config, market, default_market)
-    trim = trim_class(config.formats[fmt].trim_in, config.markets.large_trim)
-    total = pages_in_book(images, front, sided)
-    if target_price is not None:
-        errors = []
-        for key in keys:
-            pricing = config.markets.pricing(key)
-            cost = printing_cost(pricing, trim, total)
-            errors += price_errors(pricing, cost, target_price, key)
-        if errors:
-            raise _fail(errors)
-    _pricing_warnings(config)
-    for key in keys:
-        result = quote(key, config.markets.pricing(key), trim, total, target_price)
-        _print_quote(
-            config,
-            result,
-            images=images,
-            front=front,
-            single_sided=sided,
-            book_cost=book_cost,
-            price=target_price,
-        )
+    request = PriceRequest(
+        book=book,
+        values=_cli_input(
+            format=format, pages=pages, single_sided=single_sided, instructions=instructions
+        ),
+        names={
+            "single_sided": "--single-sided/--double-sided",
+            "instructions": "--instructions/--no-instructions",
+        },
+        markets=None if market is None else market.split(","),
+        price=_price_value(price),
+    )
+    result = check_price(config, request, PROGRESS)
+    for item in result.markets:
+        _print_price(result, item)
     typer.echo(f"\n{_pricing_footer(config)}")
 
 
@@ -4087,15 +3400,15 @@ def aplus(
     )
     inp = resolved.input
     section = inp.aplus or AplusBookInput()
-    level = _log_level(config, inp.log_level)
+    level = check_log_level(config, inp.log_level)
     quality = _quality(config, section.image_quality)
-    writer = _open_book(book)
+    writer = open_book(book)
     manifest = writer.manifest
     _check_book_file(resolved, manifest)
     blockers = aplus_blockers(book, manifest)
     if blockers:
         raise _fail(blockers)
-    ideas = _load_book_ideas(book)
+    ideas = load_book_ideas(book)
     market = config.markets.markets[manifest.input.market]
     aplus_texts = config.markets.aplus_for(market.locale)
     if aplus_texts is None:
@@ -4152,7 +3465,7 @@ def aplus(
         ]
     costs = _cost_tracker(config, section.max_cost, models, manifest.cost_usd) if models else None
     run.costs = costs
-    with _locked(book, level), _timed(StepTimer(), "aplus", costs):
+    with book_session(book, level), run_step(PROGRESS, StepTimer(), "aplus", costs):
         code = _make_aplus(writer, run)
     raise typer.Exit(code)
 
@@ -4244,6 +3557,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv) or ["--help"]
     try:
         result = app(args=args, prog_name="kdp-studio", standalone_mode=False)
+    except AppError as e:
+        _fail_lines(e.errors)
+        return EXIT_CODES[type(e)]
     except typer.TyperException as e:
         show = getattr(e, "show", None)
         if callable(show):
