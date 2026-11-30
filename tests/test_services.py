@@ -24,7 +24,7 @@ from kdp_studio.services.errors import (
 )
 from kdp_studio.services.finalize import FinalizeRequest, finalize_book
 from kdp_studio.services.price import PriceRequest, check_price
-from kdp_studio.services.state import book_names, book_state, recent_events
+from kdp_studio.services.state import book_list, book_names, book_state, recent_events
 from tests.scenariusze.service_driver import RecordedProgress
 from tests.test_cli import BASE, BOOK_DIR, fake_text_provider  # noqa: F401  (autouse)
 
@@ -294,6 +294,31 @@ def test_book_names_lists_dirs_with_a_manifest(book: Path, tmp_path: Path) -> No
     (book.parent / "plik.png").write_bytes(b"")
     assert book_names(book.parent) == ["a_uszkodzona", book.name]
     assert book_names(tmp_path / "nie-ma") == []
+
+
+def test_book_list_survives_broken_manifests(
+    book: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, content in {"a": b"{", "b": b"\xff\xfe", "c": b"{}"}.items():
+        (book.parent / name).mkdir()
+        (book.parent / name / "manifest.json").write_bytes(content)
+    with BookLock(book):
+        *broken, good = book_list(book.parent)
+
+    assert [summary.name for summary in broken] == ["a", "b", "c"]
+    for summary in broken:
+        assert summary.manifest is None and not summary.busy
+        assert "niepoprawny" in summary.errors[0]
+    assert (good.name, good.busy, good.errors) == (book.name, True, [])
+    assert good.manifest == book_state(book).manifest
+    assert book_list(tmp_path / "nie-ma") == []
+
+    def denied(path: Path) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", denied)
+    errors = [summary.errors[0] for summary in book_list(book.parent)]
+    assert len(errors) == 4 and all("nie można odczytać" in error for error in errors)
 
 
 def test_recent_events_are_newest_first(book: Path) -> None:

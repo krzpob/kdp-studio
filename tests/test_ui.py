@@ -75,6 +75,22 @@ def test_ui_without_a_book_opens_the_output_dir(started: list[UiArgs], tmp_path:
     assert started == [UiArgs((tmp_path / "output").resolve())]
 
 
+def test_ui_lists_another_output_dir(
+    started: list[UiArgs], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    books = tmp_path / "moje książki"
+    assert main(["ui", "--output-dir", str(books)]) == ExitCode.VALIDATION_ERROR
+    assert "--output-dir: nie ma katalogu" in capsys.readouterr().err
+
+    books.mkdir()
+    assert main(["ui", "--output-dir", books.name]) == ExitCode.OK
+    assert started == [UiArgs(books.resolve())]
+
+    assert main(["ui", "kotki", "--output-dir", str(books)]) == ExitCode.VALIDATION_ERROR
+    assert "nie oba naraz" in capsys.readouterr().err
+    assert len(started) == 1
+
+
 def test_ui_with_a_book_opens_its_parent_dir(
     started: list[UiArgs], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

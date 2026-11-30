@@ -7,9 +7,7 @@ bo podgląd A+ uruchamia skrypt z pliku HTML książki.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Sequence
-from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
@@ -19,13 +17,7 @@ from kdp_studio.pipeline.aplus_preview import PREVIEW_FILE
 from kdp_studio.pipeline.canva import CANVA_FILE
 from kdp_studio.pipeline.cost import format_usd
 from kdp_studio.pipeline.listing import DESCRIPTION_FILE, KDP_DESCRIPTION_MAX_CHARS
-from kdp_studio.pipeline.manifest import (
-    BookStatus,
-    CopyrightPage,
-    FrontPage,
-    ManifestPage,
-    PageStatus,
-)
+from kdp_studio.pipeline.manifest import CopyrightPage, FrontPage, ManifestPage
 from kdp_studio.pipeline.qa import QAResult
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.state import (
@@ -36,6 +28,7 @@ from kdp_studio.services.state import (
     book_state,
     recent_events,
 )
+from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, plain
 from kdp_studio.ui.launch import UiArgs
 from kdp_studio.ui.media import inline_images, thumbnail
 from kdp_studio.validation import plural
@@ -47,29 +40,10 @@ PAGE_PX = 800  # z zapasem na widok pełnoekranowy miniatury
 COVER_PX = 2000
 LOG_EVENTS = 200
 
-BOOK_STATUS: dict[BookStatus, str] = {
-    "ideas_ready": ":blue-badge[pomysły gotowe]",
-    "raw_ready": ":blue-badge[grafiki gotowe]",
-    "completed": ":green-badge[ukończona]",
-    "partial": ":orange-badge[niekompletna]",
-    "failed": ":red-badge[błąd]",
-    "budget_exceeded": ":red-badge[przekroczony limit kosztu]",
-    "running": ":gray-badge[w trakcie]",  # tylko manifesty sprzed FR-17
-}
-PAGE_STATUS: dict[PageStatus, str] = {
-    "pending": ":gray-badge[brak grafiki]",
-    "raw_ok": ":blue-badge[przed obróbką]",
-    "ok": ":green-badge[gotowa]",
-    "failed": ":red-badge[błąd]",
-}
 
-
-def plain(text: str) -> str:
-    """Tekst bez znaczenia w Markdownie: tytuły i błędy mogą mieć `$`, `*`, `_` albo `:`."""
-    return re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", text)
-
-
-def book_page(args: UiArgs) -> None:
+def book_page(args: UiArgs, books: st.Page) -> None:
+    """Strona książki; `books` to strona z listą, do której prowadzi link powrotu."""
+    st.page_link(books, label="Wszystkie książki", icon=":material/arrow_back:")
     names = book_names(args.output_dir)
     name = _choose_book(args, names)
     if name is None:
@@ -101,8 +75,6 @@ def book_page(args: UiArgs) -> None:
 
 def _choose_book(args: UiArgs, names: list[str]) -> str | None:
     """Nazwa książki z adresu strony; lista w panelu bocznym zmienia adres."""
-    if BOOK_KEY not in st.session_state and args.book is not None:  # początek sesji
-        st.query_params.setdefault(BOOK_PARAM, args.book)
     asked = st.query_params.get(BOOK_PARAM)
     name = asked if asked in names else None
     st.session_state[BOOK_KEY] = name
@@ -131,17 +103,19 @@ def _choose_book(args: UiArgs, names: list[str]) -> str | None:
     if names:
         st.info("Wybierz książkę z listy po lewej.")
     else:
-        st.info(
-            plain(f"W katalogu {args.output_dir} nie ma książek. Nową zaczyna kdp-studio ideas.")
-        )
+        no_books(args)
     return None
+
+
+def no_books(args: UiArgs) -> None:
+    st.info(plain(f"W katalogu {args.output_dir} nie ma książek. Nową zaczyna kdp-studio ideas."))
 
 
 def _header(state: BookState) -> None:
     manifest = state.manifest
     st.title(plain(manifest.input.theme if state.ideas is None else state.ideas.book.title))
     theme = plain(f"{state.path.name} · temat: {manifest.input.theme}")
-    st.markdown(f"{BOOK_STATUS[manifest.status]} {theme}")
+    st.markdown(f"{badge(BOOK_STATUS[manifest.status])} {theme}")
     if state.busy:
         st.info(
             "Na tej książce pracuje teraz inne uruchomienie KDP Studio. Odśwież stronę później."
@@ -198,13 +172,13 @@ def _card(
     image = final or raw
     if image is not None:
         _image(image, PAGE_PX)
-    badges = [PAGE_STATUS[info.status]]
+    badges = [badge(PAGE_STATUS[info.status])]
     if info.status == "ok" and final is None:
-        badges.append(f":red-badge[{plain(f'brak pliku {info.name}.png')}]")
+        badges.append(badge(("red", f"brak pliku {info.name}.png")))
     if not isinstance(info, CopyrightPage) and info.action == "regenerate":
-        badges.append(":orange-badge[do ponownego wygenerowania]")
+        badges.append(badge(("orange", "do ponownego wygenerowania")))
     if isinstance(info, ManifestPage) and info.edited_by_user:
-        badges.append(":violet-badge[podmieniona ręcznie]")
+        badges.append(badge(("violet", "podmieniona ręcznie")))
     st.markdown(f"**{plain(info.name)}** {' '.join(badges)}")
     for line in lines:
         st.markdown(plain(line))
@@ -313,16 +287,9 @@ def _canva(state: BookState) -> None:
     st.markdown(_read(path))
 
 
-def _local_time(time: str) -> str:
-    try:
-        return datetime.fromisoformat(time).astimezone().strftime("%d.%m.%Y %H:%M:%S")
-    except ValueError:
-        return time
-
-
 def _log_row(event: LogEvent) -> dict[str, str]:
     return {
-        "Czas": _local_time(event.time),
+        "Czas": local_time(event.time),
         "Poziom": event.level,
         "Zdarzenie": event.event,
         "Szczegóły": ", ".join(f"{key}: {value}" for key, value in event.fields.items()),

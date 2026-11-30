@@ -38,7 +38,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-22 | ✅ | #59 | Poza MVP (etap 2 roadmapy). Specyfikacja: #53. `interior.pdf` składany przez program w `finalize`, druk jednostronny jako opcja (domyślnie włączony). |
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
 | FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. |
-| FR-25 | 🟡 | #109 | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki z przeglądarki z planem kosztu przed płatną akcją. Zrobiony etap UI-2 (#87): `kdp-studio ui` i podgląd książki, tylko odczyt. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
+| FR-25 | 🟡 | #109, #110 | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki z przeglądarki z planem kosztu przed płatną akcją. Zrobione etapy UI-2 (#87) i UI-1 (#86): `kdp-studio ui` z listą książek i podglądem książki, tylko odczyt. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
 | FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52). |
 | FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Kontrola chronionych nazw w opisach czeka na FR-21 (#52). |
 | Profile (§7) | ✅ | #3, #15, #22 | |
@@ -1537,7 +1537,7 @@ aplus:
 
 ### 🟡 FR-25: Interfejs graficzny (poza MVP)
 
-Specyfikacja w osobnym pliku: [`docs/ui.md`](ui.md) (etap 4 roadmapy, zgłoszenie zbiorcze #95). W skrócie: Streamlit, tylko na własnym komputerze (`127.0.0.1`), UI woła te same usługi co CLI (D11) zamiast własnej logiki, płatna akcja dopiero po potwierdzeniu planu i kosztu, a etapy od samego odczytu (UI-1, UI-2) do nowej książki bez terminala (UI-6). Zrobiony jest UI-2: polecenie `kdp-studio ui` z podglądem książki.
+Specyfikacja w osobnym pliku: [`docs/ui.md`](ui.md) (etap 4 roadmapy, zgłoszenie zbiorcze #95). W skrócie: Streamlit, tylko na własnym komputerze (`127.0.0.1`), UI woła te same usługi co CLI (D11) zamiast własnej logiki, płatna akcja dopiero po potwierdzeniu planu i kosztu, a etapy od samego odczytu (UI-1, UI-2) do nowej książki bez terminala (UI-6). Zrobione są UI-2 i UI-1: polecenie `kdp-studio ui` z listą książek i podglądem książki.
 
 ### ✅ FR-26: Własne sceny `--scenes` (poza MVP)
 
@@ -1736,6 +1736,7 @@ UI (FR-25) ───┴─► services/ ────────────┤
 | `price.check_price()` | `PriceRequest` → `PriceResult` (ceny na każdym rynku) | FR-16 |
 | `finalize.finalize_book()` | `FinalizeRequest` → `FinalizeResult` (status, brakujące strony, wnętrze) | FR-17 krok 3, FR-22, FR-23 |
 | `state.book_state()` | katalog książki → `BookState` (manifest, pomysły, pliki stron i stron wstępnych, ostrzeżenia z manifestu, czy zajęta) | FR-25 |
+| `state.book_list()` | katalog z książkami → `BookSummary` każdej książki (manifest albo błąd jego odczytu, czy zajęta) | FR-25 |
 | `state.book_names()` | katalog z książkami → nazwy katalogów, które mają `manifest.json` | FR-25 |
 | `state.recent_events()` | katalog książki i limit → ostatnie zdarzenia z `kdp-studio.log`, od najnowszego | FR-25, NFR-09 |
 
@@ -1870,7 +1871,7 @@ kdp-studio price ./output/dinozaury_przedszkole_kawaii_square [--market US,UK,DE
 kdp-studio price --format letter --pages 30 [--market US]
 
 # Interfejs w przeglądarce, tylko na tym komputerze (FR-25, poza MVP); wymaga `uv sync --extra ui`
-kdp-studio ui [./output/dinozaury_przedszkole_kawaii_square]
+kdp-studio ui [./output/dinozaury_przedszkole_kawaii_square | --output-dir ./output]
 ```
 
 ### 9.2 Konfiguracja i sekrety
@@ -1994,7 +1995,9 @@ kdp-studio/
 │   ├── ui/                  # FR-25: interfejs w Streamlit (dodatek `ui`)
 │   │   ├── launch.py        # uruchomienie Streamlita z `kdp-studio ui`
 │   │   ├── app.py           # skrypt Streamlita, lista stron aplikacji
+│   │   ├── books_page.py    # lista książek, strona startowa (UI-1)
 │   │   ├── book_page.py     # podgląd książki (UI-2)
+│   │   ├── labels.py        # nazwy stanów, plakietki i daty
 │   │   └── media.py         # miniatury i obrazy w podglądzie HTML
 │   ├── pipeline/
 │   │   ├── ideas.py

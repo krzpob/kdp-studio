@@ -61,4 +61,4 @@ jobs:
           python-version: "3.12"
           enable-cache: true
       - run: uv sync --locked --extra ui
-      - run: uv run --extra ui pytest tests/test_ui.py tests/test_ui_book_page.py
+      - run: uv run --extra ui pytest tests/test_ui.py tests/test_ui_book_page.py tests/test_ui_books_page.py

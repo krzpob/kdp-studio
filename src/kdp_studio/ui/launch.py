@@ -26,7 +26,7 @@ STREAMLIT_OPTIONS = {
 @dataclass(frozen=True)
 class UiArgs:
     output_dir: Path  # katalog z książkami; strona pokazuje tylko książki z niego
-    book: str | None = None  # nazwa katalogu książki otwartej na początku
+    book: str | None = None  # nazwa katalogu książki otwartej na początku zamiast listy
 
     def to_argv(self) -> list[str]:
         return [str(self.output_dir), *([] if self.book is None else [self.book])]
