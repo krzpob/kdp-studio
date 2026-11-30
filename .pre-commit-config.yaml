@@ -37,10 +37,10 @@ repos:
         require_serial: true
 
       # mypy sprawdza cały projekt (`files` w pyproject.toml): zmiana w jednym pliku
-      # może zepsuć typy w innym.
+      # może zepsuć typy w innym. Dodatek `ui`, bo ui/ potrzebuje typów Streamlita (FR-25).
       - id: mypy
         name: mypy --strict
-        entry: uv run --frozen mypy
+        entry: uv run --frozen --extra ui mypy
         language: system
         files: ^((src|tests)/.*\.pyi?|pyproject\.toml|uv\.lock)$
         pass_filenames: false

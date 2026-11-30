@@ -38,7 +38,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-22 | ✅ | #59 | Poza MVP (etap 2 roadmapy). Specyfikacja: #53. `interior.pdf` składany przez program w `finalize`, druk jednostronny jako opcja (domyślnie włączony). |
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
 | FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. |
-| FR-25 | ⬜ | — | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki CLI z przeglądarki z planem kosztu przed płatną akcją. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
+| FR-25 | 🟡 | #109 | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki z przeglądarki z planem kosztu przed płatną akcją. Zrobiony etap UI-2 (#87): `kdp-studio ui` i podgląd książki, tylko odczyt. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
 | FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52). |
 | FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Kontrola chronionych nazw w opisach czeka na FR-21 (#52). |
 | Profile (§7) | ✅ | #3, #15, #22 | |
@@ -1535,9 +1535,9 @@ aplus:
 - **Pas nakładki a ramka z tekstem** (podgląd edytora 28.11.2026): na komputerze Amazon kładzie ramkę z tekstem nakładki na obrazie po prawej, na ok. 0,69–0,95 szerokości i prawie całej wysokości; na telefonie tekst jest pod obrazem. Program kładzie więc strony po stronie bez ramki, a pod ramką zostawia samo tło (`aplus.overlay_facts`: `text_side: right`, `text_width: 0.33`, marginesy i zachodzenie stron). Pierwsza wersja miała strony po prawej i ramka je zasłaniała.
 - **Sprawdzone na książkach z repozytorium:** wachlarz kotków wybiera pudrowy róż (ΔE 16,6) jak referencja, ciężarówek szałwię (20,5); wachlarz JPG ma ok. 0,4 MB.
 
-### ⬜ FR-25: Interfejs graficzny (poza MVP)
+### 🟡 FR-25: Interfejs graficzny (poza MVP)
 
-Specyfikacja w osobnym pliku: [`docs/ui.md`](ui.md) (etap 4 roadmapy, zgłoszenie zbiorcze #95). W skrócie: Streamlit, tylko na własnym komputerze (`127.0.0.1`), UI wywołuje polecenia CLI zamiast własnej logiki, płatna akcja dopiero po potwierdzeniu planu i kosztu, a etapy od samego odczytu (UI-1, UI-2) do nowej książki bez terminala (UI-6).
+Specyfikacja w osobnym pliku: [`docs/ui.md`](ui.md) (etap 4 roadmapy, zgłoszenie zbiorcze #95). W skrócie: Streamlit, tylko na własnym komputerze (`127.0.0.1`), UI woła te same usługi co CLI (D11) zamiast własnej logiki, płatna akcja dopiero po potwierdzeniu planu i kosztu, a etapy od samego odczytu (UI-1, UI-2) do nowej książki bez terminala (UI-6). Zrobiony jest UI-2: polecenie `kdp-studio ui` z podglądem książki.
 
 ### ✅ FR-26: Własne sceny `--scenes` (poza MVP)
 
@@ -1735,10 +1735,12 @@ UI (FR-25) ───┴─► services/ ────────────┤
 |---|---|---|
 | `price.check_price()` | `PriceRequest` → `PriceResult` (ceny na każdym rynku) | FR-16 |
 | `finalize.finalize_book()` | `FinalizeRequest` → `FinalizeResult` (status, brakujące strony, wnętrze) | FR-17 krok 3, FR-22, FR-23 |
-| `state.book_state()` | katalog książki → `BookState` (manifest, pomysły, pliki stron, czy zajęta) | FR-25 |
+| `state.book_state()` | katalog książki → `BookState` (manifest, pomysły, pliki stron i stron wstępnych, ostrzeżenia z manifestu, czy zajęta) | FR-25 |
+| `state.book_names()` | katalog z książkami → nazwy katalogów, które mają `manifest.json` | FR-25 |
+| `state.recent_events()` | katalog książki i limit → ostatnie zdarzenia z `kdp-studio.log`, od najnowszego | FR-25, NFR-09 |
 
 - **Żądanie:** częściowy `BookInput` od adaptera. Usługa rozwiązuje go przez `resolve_input()` (`Request.resolve()`). Dla gotowej książki liczą się tylko podane wartości, resztę ma manifest. Stan książki potrzebuje tylko katalogu.
-- **Port `Progress`:** początek i koniec kroku, postęp części pracy, komunikat, ostrzeżenie. Adapter tylko pokazuje; ostrzeżenia, błędy i czasy kroków zapisują w `kdp-studio.log` same usługi (NFR-09). `book_state()` nic nie zgłasza, więc portu nie dostaje.
+- **Port `Progress`:** początek i koniec kroku, postęp części pracy, komunikat, ostrzeżenie. Adapter tylko pokazuje; ostrzeżenia, błędy i czasy kroków zapisują w `kdp-studio.log` same usługi (NFR-09). Odczyt z `state.py` nic nie zgłasza, więc portu nie dostaje.
 - **Wyjątki** (`services/errors.py`): `DataError`, `BookBusyError`, `BudgetExceededError`, `ProviderFailedError`. Kody wyjścia z §9.3 przypisuje im tylko `cli.EXIT_CODES`. Dwa ostatnie czekają na pierwsze usługi z wywołaniami API.
 - **Sesja książki:** `book_session()` trzyma blokadę i log przez cały krok. `finalize_step()` działa bez niej, bo w `generate` jest jednym z kroków pod wspólną blokadą.
 
@@ -1866,6 +1868,9 @@ kdp-studio finalize ./output/dinozaury_przedszkole_kawaii_square [--single-sided
 # Koszt druku, cena minimalna i tantiemy (FR-16, poza MVP)
 kdp-studio price ./output/dinozaury_przedszkole_kawaii_square [--market US,UK,DE,PL] [--price 9.99]
 kdp-studio price --format letter --pages 30 [--market US]
+
+# Interfejs w przeglądarce, tylko na tym komputerze (FR-25, poza MVP); wymaga `uv sync --extra ui`
+kdp-studio ui [./output/dinozaury_przedszkole_kawaii_square]
 ```
 
 ### 9.2 Konfiguracja i sekrety
@@ -1986,6 +1991,11 @@ kdp-studio/
 │   │   ├── price.py
 │   │   ├── finalize.py
 │   │   └── state.py         # stan książki do odczytu
+│   ├── ui/                  # FR-25: interfejs w Streamlit (dodatek `ui`)
+│   │   ├── launch.py        # uruchomienie Streamlita z `kdp-studio ui`
+│   │   ├── app.py           # skrypt Streamlita, lista stron aplikacji
+│   │   ├── book_page.py     # podgląd książki (UI-2)
+│   │   └── media.py         # miniatury i obrazy w podglądzie HTML
 │   ├── pipeline/
 │   │   ├── ideas.py
 │   │   ├── prompts.py

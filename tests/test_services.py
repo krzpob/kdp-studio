@@ -13,6 +13,7 @@ from kdp_studio.book_input import BookInput
 from kdp_studio.cli import EXIT_CODES, ExitCode, main
 from kdp_studio.config import AppConfig, load_config
 from kdp_studio.pipeline.book import LOCK_FILE, BookLock
+from kdp_studio.pipeline.manifest import CopyrightPage, CoverInfo, ManifestWriter
 from kdp_studio.pipeline.output import LOG_FILE
 from kdp_studio.services.errors import (
     AppError,
@@ -23,7 +24,7 @@ from kdp_studio.services.errors import (
 )
 from kdp_studio.services.finalize import FinalizeRequest, finalize_book
 from kdp_studio.services.price import PriceRequest, check_price
-from kdp_studio.services.state import book_state
+from kdp_studio.services.state import book_names, book_state, recent_events
 from tests.scenariusze.service_driver import RecordedProgress
 from tests.test_cli import BASE, BOOK_DIR, fake_text_provider  # noqa: F401  (autouse)
 
@@ -239,3 +240,74 @@ def test_book_state_without_a_valid_manifest(book: Path, tmp_path: Path) -> None
     with pytest.raises(DataError, match="to nie jest katalog książki"):
         book_state(tmp_path / "nie-ma")
     assert not (tmp_path / "nie-ma").exists()
+
+
+def test_book_state_has_front_pages_and_files(book: Path) -> None:
+    writer = ManifestWriter.load(book)
+    writer.set_copyright(
+        CopyrightPage(name="front_test", language="en", variant="short", owner="Jan", year=2026)
+    )
+    (page,) = book_state(book).front[-1:]
+    assert (page.info.name, page.raw, page.final) == ("front_test", None, None)
+
+    (book / "front_test.png").write_bytes(b"png")
+    state = book_state(book)
+    assert state.front[-1].final == book / "front_test.png"
+    assert state.file("canva.md") == book / "canva.md"
+    assert state.file("nie-ma.md") is None and state.file(None) is None
+
+
+def test_book_state_collects_manifest_warnings(book: Path) -> None:
+    assert book_state(book).warnings == []
+    writer = ManifestWriter.load(book)
+    manifest = writer.manifest
+    manifest.error = "przekroczony limit"
+    manifest.pages[1].error = "moderation_blocked"
+    manifest.cover = CoverInfo.model_validate(
+        {
+            "status": "qa_failed",
+            "geometry": {},
+            "front_page": "page_01",
+            "thumbnails": [],
+            "selection": "default",
+            "title": "Tytuł",
+            "subtitle": "",
+            "spine_text": False,
+            "qa": {"pass": False, "issues": [{"criterion": "text", "detail": "napis"}]},
+            "warnings": ["zmiana kolorów"],
+        }
+    )
+    writer.save()
+    assert book_state(book).warnings == [
+        "przekroczony limit",
+        "page_02: moderation_blocked",
+        "okładka: odrzucona przez QA (text: napis)",
+        "okładka: zmiana kolorów",
+    ]
+
+
+def test_book_names_lists_dirs_with_a_manifest(book: Path, tmp_path: Path) -> None:
+    broken = book.parent / "a_uszkodzona"
+    broken.mkdir()
+    (broken / "manifest.json").write_text("{", encoding="utf-8")
+    (book.parent / "inny_katalog").mkdir()
+    (book.parent / "plik.png").write_bytes(b"")
+    assert book_names(book.parent) == ["a_uszkodzona", book.name]
+    assert book_names(tmp_path / "nie-ma") == []
+
+
+def test_recent_events_are_newest_first(book: Path) -> None:
+    logged = _log(book)
+    with (book / LOG_FILE).open("a", encoding="utf-8") as log:
+        log.write('"tekst"\n{"ts": "2026-11-30T12:0')  # zły wiersz i wiersz w trakcie zapisu
+
+    events = recent_events(book, limit=4)
+
+    assert [e.event for e in events] == [logged[-1]["event"], logged[-2]["event"]]
+    newest = events[0]
+    assert (newest.time, newest.level) == (logged[-1]["ts"], logged[-1]["level"])
+    assert newest.fields["command"] == "generate"
+    assert not {"ts", "level", "event", "logger"} & set(newest.fields)
+
+    (book / LOG_FILE).unlink()
+    assert recent_events(book, limit=4) == []

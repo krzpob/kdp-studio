@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from enum import IntEnum
 from functools import partial
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
 
@@ -21,6 +22,7 @@ from PIL import Image
 
 from kdp_studio.book_input import (
     DEFAULT_FORMAT,
+    DEFAULT_OUTPUT_DIR,
     AplusBookInput,
     BookInput,
     BookInputError,
@@ -225,6 +227,7 @@ from kdp_studio.services.front_pages import (
 )
 from kdp_studio.services.price import MarketPrice, PriceRequest, PriceResult, check_price
 from kdp_studio.services.progress import Progress, run_step, warn
+from kdp_studio.ui.launch import UiArgs, run_ui
 from kdp_studio.validation import (
     InputValidationError,
     plural,
@@ -3546,6 +3549,29 @@ def profiles(
     kinds: tuple[ProfileKind, ...] = PROFILE_KINDS if kind is None else (kind,)
     for line in format_profiles(config, kinds, default_format=DEFAULT_FORMAT):
         typer.echo(line)
+
+
+@app.command()
+def ui(
+    book: Annotated[
+        Path | None,
+        typer.Argument(
+            help=f"Katalog książki do otwarcia; bez niego wybór z katalogu {DEFAULT_OUTPUT_DIR}/."
+        ),
+    ] = None,
+) -> None:
+    """Interfejs w przeglądarce, tylko na tym komputerze (FR-25); wymaga `uv sync --extra ui`."""
+    if find_spec("streamlit") is None:
+        raise _fail(["interfejs wymaga dodatku ui: uv sync --extra ui"])
+    if book is None:
+        args = UiArgs(Path(DEFAULT_OUTPUT_DIR).resolve())
+    else:
+        target = book.resolve()  # także dla `kdp-studio ui .`
+        if not (target / MANIFEST_FILE).is_file():
+            raise _fail([f"brak {book / MANIFEST_FILE}: to nie jest katalog książki"])
+        args = UiArgs(target.parent, target.name)
+    if run_ui(args) != 0:
+        raise typer.Exit(ExitCode.VALIDATION_ERROR)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
