@@ -162,17 +162,17 @@ def approve_all(system: str, user: str) -> dict[str, Any]:
     return review_response(user)
 
 
-def install_fake_cli(
+def use_test_config(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     config_dir: ConfigDirFactory,
     settings: dict[str, Any],
-) -> FakeTextProvider:
-    """CLI bez sieci i bez zapisu w repo: fałszywi dostawcy, kopia config/ i katalog tmp_path.
+) -> None:
+    """Kopia config/ i katalog roboczy w tmp_path, także dla procesów uruchomionych w teście.
 
     Formaty mają te same wymiary w calach, ale 30 DPI zamiast 300, żeby obróbka
     setek stron w testach CLI trwała ułamek sekundy. Pełną rozdzielczość sprawdza
-    tests/test_postprocess.py. Wspólne dla testów CLI i sterownika CLI scenariuszy (NFR-14).
+    tests/test_postprocess.py.
     """
     formats = yaml.safe_load((DEFAULT_CONFIG_DIR / "formats.yaml").read_text(encoding="utf-8"))
     for fmt in formats.values():
@@ -181,6 +181,18 @@ def install_fake_cli(
     directory = config_dir(formats=formats, settings=settings)
     monkeypatch.setenv("KDP_STUDIO_CONFIG_DIR", str(directory))
     monkeypatch.delenv(CMYK_PROFILE_ENV, raising=False)  # własny profil z .env użytkownika
+    monkeypatch.chdir(tmp_path)
+
+
+def install_fake_cli(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    config_dir: ConfigDirFactory,
+    settings: dict[str, Any],
+) -> FakeTextProvider:
+    """CLI bez sieci i bez zapisu w repo: `use_test_config()` i fałszywi dostawcy w procesie
+    testu. Wspólne dla testów CLI i sterownika CLI scenariuszy (NFR-14)."""
+    use_test_config(monkeypatch, tmp_path, config_dir, settings)
     provider = FakeTextProvider(
         [llm_ideas_response(300)],
         routes={"_Review": approve_all, "_LLMUserScenes": user_scenes_response},
@@ -196,7 +208,6 @@ def install_fake_cli(
         raise AssertionError("bez --qa model z wizją nie powinien powstać")
 
     monkeypatch.setattr(cli, "create_vision_provider", no_vision)
-    monkeypatch.chdir(tmp_path)
     return provider
 
 

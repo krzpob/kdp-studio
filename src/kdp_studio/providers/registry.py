@@ -12,21 +12,27 @@ from typing import cast
 from kdp_studio.config import ConfigError
 from kdp_studio.providers.base import ImageProvider, TextProvider, VisionProvider
 
+# Dostawca do testów w innych procesach (NFR-14); komunikaty go nie podpowiadają.
+FAKE = "fake"
+
 TEXT_PROVIDERS: dict[str, str] = {
     "openai": "kdp_studio.providers.openai_text:OpenAITextProvider",
+    FAKE: "kdp_studio.providers.fake_file:FileTextProvider",
 }
 IMAGE_PROVIDERS: dict[str, str] = {
     "openai": "kdp_studio.providers.openai_image:OpenAIImageProvider",
+    FAKE: "kdp_studio.providers.fake_file:FileImageProvider",
 }
 VISION_PROVIDERS: dict[str, str] = {
     "openai": "kdp_studio.providers.openai_vision:OpenAIVisionProvider",
+    FAKE: "kdp_studio.providers.fake_file:FileVisionProvider",
 }
 
 
 def _instantiate(registry: dict[str, str], kind: str, name: str, model: str) -> object:
     target = registry.get(name)
     if target is None:
-        allowed = ", ".join(registry)
+        allowed = ", ".join(key for key in registry if key != FAKE)
         raise ConfigError(f"nieznany dostawca {kind} '{name}'. Dostępni: {allowed}")
     module_name, class_name = target.split(":")
     return getattr(importlib.import_module(module_name), class_name)(model=model)

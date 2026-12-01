@@ -36,6 +36,9 @@ dev = [
     "ruff>=0.5",
     "types-pyyaml>=6.0",
 ]
+ui-test = [
+    "selenium>=4.30",
+]
 
 [build-system]
 requires = ["hatchling"]

@@ -24,7 +24,7 @@ from tests.ui_app import BOOK_URL, go_to, new_session, start_ui, texts
 
 PAGES = 24
 NAME = BOOK_DIR.name
-FINALIZE, PRICE = "Składanie", "Cena"
+FINALIZE, PRICE = book_page.FINALIZE_TAB, book_page.PRICE_TAB
 Open = Callable[..., AppTest]
 UseCommand = Callable[[Sequence[str]], StepRunner]
 

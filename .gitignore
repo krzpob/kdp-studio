@@ -25,3 +25,6 @@ output/
 .DS_Store
 .idea/
 .vscode/
+
+# Log UI i zrzut strony po nieudanym scenariuszu @ui (NFR-14)
+ui-artifacts/
