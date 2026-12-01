@@ -137,6 +137,14 @@ def load_ideas(book_dir: Path) -> BookIdeas:
         raise BookError(problems) from e
 
 
+def find_page(manifest: Manifest, ref: str) -> ManifestPage | None:
+    """`7`, `07` albo `page_07` → strona książki; None, gdy takiej nie ma."""
+    digits = ref.strip().removeprefix("page_")
+    if not (digits.isascii() and digits.isdigit()):
+        return None
+    return next((p for p in manifest.pages if p.page == int(digits)), None)
+
+
 def check_assignment(manifest: Manifest, ideas: BookIdeas) -> list[str]:
     """Błędy przypisania pomysłów do stron, zanim powstanie jakakolwiek grafika (kod 1)."""
     errors: list[str] = []

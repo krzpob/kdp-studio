@@ -124,6 +124,11 @@ def redo_page(driver: Driver, page: int) -> int:
     return page
 
 
+@when(parsers.parse("próbuję wygenerować ponownie stronę {page:d}"), target_fixture="result")
+def try_to_redo_page(driver: Driver, page: int) -> Result:
+    return driver.redo_pages([page])
+
+
 @when("składam książkę", target_fixture="result")
 def finish_book(driver: Driver) -> Result:
     return driver.finish_book()
@@ -195,6 +200,12 @@ def other_pages_unchanged(driver: Driver, before: Before, redone_page: int) -> N
         return {number: page for number, page in book.pages.items() if number != redone_page}
 
     assert others(_book(driver)) == others(before.book)
+
+
+@then("książka jest bez zmian, a próba nic nie kosztowała")
+def nothing_changed(driver: Driver, before: Before) -> None:
+    assert driver.api_calls() == before.api_calls
+    assert _book(driver) == before.book
 
 
 @then("koszt książki wzrósł o koszt jednej grafiki")

@@ -86,6 +86,7 @@ from kdp_studio.pipeline.book import (
     BookError,
     check_assignment,
     fallback_art,
+    find_page,
     front_raw_path,
     load_ideas,
     never_generated,
@@ -1148,13 +1149,11 @@ def ideas(
             raise _fail(
                 ["--redo: strony wstępne zmienia kdp-studio front-matter, nie --copyright itp."]
             )
-        ids = [i.strip() for i in redo.split(",") if i.strip()]
-        if not ids:
-            raise _fail(["--redo: podaj id pomysłów, np. idea_07,idea_19"])
+        ids = _redo_list("--redo", redo, "id pomysłów, np. idea_07,idea_19")
         provider = _text_provider(config)
         costs = _cost_tracker(config, max_cost, [provider.model], _book_cost(book))
         with book_session(book, level), run_step(PROGRESS, timer, "redo", costs):
-            _step_redo(config, book, list(dict.fromkeys(ids)), review_ideas, provider, costs)
+            _step_redo(config, book, ids, review_ideas, provider, costs)
         return
     if redo is not None:
         raise _fail(["--redo wymaga katalogu książki: kdp-studio ideas <katalog> --redo …"])
@@ -1224,6 +1223,31 @@ def _replaced_scenes(
     ]
 
 
+def _redo_list(option: str, value: str, example: str) -> list[str]:
+    """Pozycje opcji z listą po przecinku, bez powtórzeń; pusta lista to błąd (kod 1)."""
+    items = [item.strip() for item in value.split(",") if item.strip()]
+    if not items:
+        raise _fail([f"{option}: podaj {example}"])
+    return list(dict.fromkeys(items))
+
+
+def _redo_pages(redo: str | None, manifest: Manifest) -> list[int]:
+    """Numery stron z `images --redo`; nieznana strona to błąd, zanim cokolwiek się zmieni."""
+    if redo is None:
+        return []
+    refs = _redo_list("--redo", redo, "strony, np. page_07,page_12")
+    found = {ref: find_page(manifest, ref) for ref in refs}
+    unknown = [ref for ref, page in found.items() if page is None]
+    if unknown:
+        raise _fail(
+            [
+                f"--redo: nie ma stron {', '.join(unknown)} (książka ma strony od "
+                f"{manifest.pages[0].name} do {manifest.pages[-1].name})"
+            ]
+        )
+    return sorted({page.page for page in found.values() if page is not None})
+
+
 def _step_images(
     config: AppConfig,
     target: Path,
@@ -1232,8 +1256,12 @@ def _step_images(
     workers: int,
     quality: str,
     costs: CostTracker,
+    redo: Sequence[int] = (),
 ) -> ExitCode:
-    """Surowe grafiki stron, których brakuje albo które trzeba wygenerować ponownie."""
+    """Surowe grafiki stron, których brakuje albo które trzeba wygenerować ponownie.
+
+    Strony `redo` (numery, `images --redo`) dostają najpierw `action: regenerate`.
+    """
     settings = config.settings
     writer = open_book(target)
     manifest = writer.manifest
@@ -1247,6 +1275,9 @@ def _step_images(
     errors = check_assignment(manifest, ideas)
     if errors:
         raise _fail(errors)
+    if redo:
+        writer.mark_regenerate(redo)
+        log_event(_log, logging.INFO, "pages_redo", pages=[writer.page(n).name for n in redo])
 
     prompts = PromptBuilder(spec, config).build(ideas)
     write_json_atomic(target / PROMPTS_FILE, prompts)
@@ -1588,6 +1619,14 @@ def _report_front(outcome: BelongsToOutcome, cost: float, name: str = FRONT_NAME
 def images(
     book: BookArg,
     config_file: ConfigFileOpt = None,
+    redo: Annotated[
+        str | None,
+        typer.Option(
+            help="Strony z nową grafiką z tego samego pomysłu, po przecinku (np. "
+            "page_07,page_12 albo 7,12). Nowa grafika zastępuje plik w raw/, także własną "
+            "poprawioną wersję."
+        ),
+    ] = None,
     concurrency: ConcurrencyOpt = None,
     image_provider: ImageProviderOpt = None,
     image_quality: QualityOpt = None,
@@ -1615,6 +1654,7 @@ def images(
     quality = _quality(config, inp.image_quality)
     writer = open_book(book)
     _check_book_file(resolved, writer.manifest)
+    redo_pages = _redo_pages(redo, writer.manifest)
     do_qa = bool(inp.qa)
     images_provider, vision = _image_providers(
         config, writer.manifest.input.format, inp.image_provider, do_qa
@@ -1623,7 +1663,9 @@ def images(
         config, inp.max_cost, _models(images_provider, vision), writer.manifest.cost_usd
     )
     with book_session(book, level), run_step(PROGRESS, StepTimer(), "images", costs):
-        code = _step_images(config, book, images_provider, vision, workers, quality, costs)
+        code = _step_images(
+            config, book, images_provider, vision, workers, quality, costs, redo_pages
+        )
     if code == ExitCode.OK and open_book(book).manifest.status != "completed":
         typer.echo(f"Przejrzyj {book / RAW_DIR}, a potem: kdp-studio finalize {book}")
     raise typer.Exit(code)
@@ -2349,13 +2391,15 @@ cmyk_converter = cmyk.converter_from  # testy podmieniają na konwerter bez prof
 
 def _page_ref(value: str, manifest: Manifest) -> ManifestPage:
     """`7`, `07` albo `page_07` → strona książki."""
-    raw = value.strip().removeprefix("page_")
-    if not raw.isdigit():
-        raise _fail([f"nie ma strony {value!r}: podaj numer, np. 07 albo page_07"])
-    number = int(raw)
-    if not 1 <= number <= len(manifest.pages):
-        raise _fail([f"nie ma strony {value!r}: książka ma strony 1–{len(manifest.pages)}"])
-    return manifest.pages[number - 1]
+    page = find_page(manifest, value)
+    if page is None:
+        raise _fail(
+            [
+                f"nie ma strony {value!r}: książka ma strony 1–{len(manifest.pages)} "
+                "(podaj numer, np. 07 albo page_07)"
+            ]
+        )
+    return page
 
 
 @dataclass
@@ -3359,12 +3403,44 @@ AplusQaOpt = Annotated[
 ]
 
 
+def _redo_columns(value: str | None) -> list[int]:
+    """Numery kolumn z `--redo-feature`; czy mają grafikę z modelu, sprawdza `AplusRun`."""
+    if value is None:
+        return []
+    items = _redo_list("--redo-feature", value, "numery kolumn, np. 2 albo 2,3")
+    wrong = [item for item in items if not (item.isascii() and item.isdigit())]
+    if wrong:
+        raise _fail([f"--redo-feature: to nie są numery kolumn: {', '.join(wrong)}"])
+    return sorted({int(item) for item in items})
+
+
+def _use_feature_images(resolved: Resolved, manifest: Manifest, redo: Sequence[int]) -> bool:
+    """Czy kolumny mają grafiki z modelu. Z `--redo-feature` wystarczy, że książka już je ma
+    (wybór z flagi albo pliku ma pierwszeństwo): samo `--redo-feature` nie zamienia kolumn
+    ze stronami książki na płatne grafiki."""
+    made = manifest.aplus is not None and bool(manifest.aplus.feature_images)
+    if redo and made and not resolved.given("aplus.feature_images"):
+        return True
+    section = resolved.input.aplus
+    return section is not None and bool(section.feature_images)
+
+
 @app.command()
 def aplus(
     book: BookArg,
     config_file: ConfigFileOpt = None,
     color_page: ColorPageOpt = None,
     feature_images: FeatureImagesOpt = None,
+    redo_feature: Annotated[
+        str | None,
+        typer.Option(
+            "--redo-feature",
+            help="Kolumny z nową grafiką z modelu, po przecinku (np. 2 albo 2,3). Stara trafia "
+            "do aplus/rejected/, a aktualne grafiki pozostałych kolumn zostają. Pozostałe opcje "
+            "podaj jak poprzednio (np. --config-file z tabelą porównawczą): od nich zależy, "
+            "które strony są w kolumnach.",
+        ),
+    ] = None,
     qa: AplusQaOpt = None,
     image_quality: QualityOpt = None,
     max_cost: MaxCostOpt = None,
@@ -3373,6 +3449,7 @@ def aplus(
     """Grafiki i teksty modułów A+ Content z okładki i stron (FR-24): katalog aplus/ i podgląd
     aplus.html z przyciskami kopiowania. Po okładce; grafiki bez API, teksty jednym wywołaniem."""
     config = read_config()
+    redo_columns = _redo_columns(redo_feature)
     resolved = _resolve(
         config,
         config_file,
@@ -3427,14 +3504,14 @@ def aplus(
         plan=plan,
         color_page=bool(section.color_page),
         quality=quality,
-        feature_images=(
-            section.feature_images
-            if section.feature_images is not None
-            else config.settings.aplus.features.source == "generated"
-        ),
+        feature_images=_use_feature_images(resolved, manifest, redo_columns),
         qa=section.qa if section.qa is not None else config.settings.aplus.features.qa,
+        redo_features=redo_columns,
         log=typer.echo,
     )
+    problems = run.redo_problems()
+    if problems:
+        raise _fail([f"--redo-feature: {problem}" for problem in problems])
     try:
         texts_state = run.texts_state()
     except AplusError as e:
@@ -3459,11 +3536,31 @@ def aplus(
     raise typer.Exit(code)
 
 
+def _redo_features(writer: ManifestWriter, run: AplusRun) -> None:
+    """Odkłada stare grafiki kolumn z `--redo-feature`, zanim powstanie pierwsza nowa."""
+    extra = run.extra_features()
+    if extra:
+        _warn(
+            [
+                f"nowe grafiki dostaną też kolumny {', '.join(map(str, extra))}: nie mają "
+                "grafiki albo zmieniła się ich strona, motyw lub model (sprawdź, czy opcje są "
+                "takie jak poprzednio)"
+            ]
+        )
+    moved = run.set_aside_features()
+    writer.save()
+    log_event(_log, logging.INFO, "aplus_redo", columns=list(run.redo_features), extra=extra)
+    for path in moved:
+        typer.echo(f"Poprzednia grafika: {path}")
+
+
 def _make_aplus(writer: ManifestWriter, run: AplusRun) -> ExitCode:
     """Krok A+ pod blokadą książki: grafiki, teksty, podgląd, wpis w manifeście."""
     target = run.book_dir
     for warning in run.plan.warnings:
         _warn([warning])
+    if run.redo_features:
+        _redo_features(writer, run)
     try:
         outcome = run.run()
     except AplusError as e:
@@ -3474,7 +3571,13 @@ def _make_aplus(writer: ManifestWriter, run: AplusRun) -> ExitCode:
         if run.costs is not None and run.costs.spent > 0:
             writer.manifest.cost_usd = round(writer.manifest.cost_usd + run.costs.spent, 6)
             writer.save()
-        _fail_lines([f"A+: {e}"])
+        lines = [f"A+: {e}"]
+        if run.redo_features:  # stare grafiki są już w aplus/rejected/
+            lines.append(
+                f"po usunięciu przyczyny: kdp-studio aplus {target} --feature-images "
+                "(z tymi samymi opcjami) zrobi tylko brakujące grafiki"
+            )
+        _fail_lines(lines)
         return ExitCode.PROVIDER_ERROR
     info = outcome.info
     spent = run.costs.spent if run.costs is not None else 0.0
