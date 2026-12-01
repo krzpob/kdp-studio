@@ -9,7 +9,6 @@ import tempfile
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
 from enum import IntEnum
 from functools import partial
 from importlib.util import find_spec
@@ -47,7 +46,6 @@ from kdp_studio.config import (
     CopyrightVariant,
     FirstPage,
     ImageQuality,
-    load_config,
 )
 from kdp_studio.models import (
     MAX_CHARACTERS,
@@ -204,6 +202,7 @@ from kdp_studio.services.common import (
     check_log_level,
     load_book_ideas,
     open_book,
+    read_config,
 )
 from kdp_studio.services.description import write_description
 from kdp_studio.services.errors import (
@@ -225,7 +224,13 @@ from kdp_studio.services.front_pages import (
     finalize_front,
     front_renderer,
 )
-from kdp_studio.services.price import MarketPrice, PriceRequest, PriceResult, check_price
+from kdp_studio.services.price import (
+    MarketPrice,
+    PriceRequest,
+    PriceResult,
+    check_price,
+    parse_price,
+)
 from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.ui.launch import UiArgs, run_ui
 from kdp_studio.validation import (
@@ -499,13 +504,6 @@ LogLevelOpt = Annotated[
         "(debug zapisuje też każde wywołanie API). Domyślnie z settings.yaml.",
     ),
 ]
-
-
-def _config() -> AppConfig:
-    try:
-        return load_config()
-    except ConfigError as e:
-        raise _fail([str(e)]) from e
 
 
 def _cli_input(**values: Any) -> BookInput:
@@ -1128,7 +1126,7 @@ def ideas(
     log_level: LogLevelOpt = None,
 ) -> None:
     """Krok 1: pomysły, prompty i manifest, bez grafik (FR-17). Tani podgląd książki."""
-    config = _config()
+    config = read_config()
     timer = StepTimer()
     if book is not None:
         level = check_log_level(config, log_level)
@@ -1598,7 +1596,7 @@ def images(
     log_level: LogLevelOpt = None,
 ) -> None:
     """Krok 2: surowe grafiki stron, których brakuje albo trzeba je odnowić (FR-17)."""
-    config = _config()
+    config = read_config()
     resolved = _resolve(
         config,
         config_file,
@@ -1644,7 +1642,7 @@ def finalize(book: BookArg, single_sided: SidedOpt = None, log_level: LogLevelOp
     request = FinalizeRequest(
         book=book, values=_cli_input(single_sided=single_sided, log_level=log_level)
     )
-    raise typer.Exit(_finalize_code(finalize_book(_config(), request, PROGRESS)))
+    raise typer.Exit(_finalize_code(finalize_book(read_config(), request, PROGRESS)))
 
 
 # --- Strona „This book belongs to…” (FR-14) ----------------------------------------------------
@@ -1869,7 +1867,7 @@ def belongs_to(
 ) -> None:
     """Strona „This book belongs to…” w motywie książki (FR-14): ramka z modelu obrazu, napis
     i miejsce na imię wpisuje program. Po kroku images; po finalize odświeża też canva.md."""
-    config = _config()
+    config = read_config()
     resolved = _resolve(
         config,
         config_file,
@@ -1925,7 +1923,7 @@ def front_matter_cmd(
 ) -> None:
     """Strony wstępne z modelem obrazu (FR-23): strona 1 (tytułowa do kolorowania albo
     „This book belongs to…”) i ilustracja instrukcji. Prawa autorskie wpisuje finalize."""
-    config = _config()
+    config = read_config()
     resolved = _resolve(
         config,
         config_file,
@@ -2038,7 +2036,7 @@ def generate(
     """Generuje kolorowankę: kroki ideas, images i finalize po kolei (FR-17), opcjonalnie
     stronę „This book belongs to…” przed finalize (FR-14) i okładkę na końcu (FR-15)."""
     timer = StepTimer()
-    config = _config()
+    config = read_config()
     resolved = _resolve(
         config,
         config_file,
@@ -2683,7 +2681,7 @@ def cover(
     log_level: LogLevelOpt = None,
 ) -> None:
     """Okładka paperback do KDP: cover.pdf w CMYK, podglądy i strefy (FR-15)."""
-    config = _config()
+    config = read_config()
     resolved = _resolve(
         config,
         config_file,
@@ -3238,18 +3236,6 @@ def _back_info(
 # --- Koszt druku, cena minimalna i tantiemy (FR-16) --------------------------------------------
 
 
-def _price_value(value: str | None) -> Decimal | None:
-    if value is None:
-        return None
-    try:
-        price = Decimal(value.replace(",", "."))
-    except InvalidOperation:
-        price = None
-    if price is None or not price.is_finite() or price <= 0:
-        raise _fail([f"--price: '{value}' to nie jest cena (np. 9.99)"])
-    return price
-
-
 def _pricing_footer(config: AppConfig) -> str:
     markets = config.markets
     calculator = markets.sources.get("calculator", "kalkulator KDP")
@@ -3324,7 +3310,7 @@ def price(
     instructions: InstructionsOpt = None,
 ) -> None:
     """Koszt druku, cena minimalna i tantiemy z tabel KDP, bez wywołań API (FR-16)."""
-    config = _config()
+    config = read_config()
     request = PriceRequest(
         book=book,
         values=_cli_input(
@@ -3335,7 +3321,7 @@ def price(
             "instructions": "--instructions/--no-instructions",
         },
         markets=None if market is None else market.split(","),
-        price=_price_value(price),
+        price=None if price is None else parse_price(price),
     )
     result = check_price(config, request, PROGRESS)
     for item in result.markets:
@@ -3386,7 +3372,7 @@ def aplus(
 ) -> None:
     """Grafiki i teksty modułów A+ Content z okładki i stron (FR-24): katalog aplus/ i podgląd
     aplus.html z przyciskami kopiowania. Po okładce; grafiki bez API, teksty jednym wywołaniem."""
-    config = _config()
+    config = read_config()
     resolved = _resolve(
         config,
         config_file,
@@ -3541,11 +3527,7 @@ def profiles(
     """Wypisuje dostępne profile wieku, stylu i formatu oraz rynki z opisami (FR-12, FR-19)."""
     if kind is not None and kind not in PROFILE_KINDS:
         raise _fail([f"nieznany rodzaj profili '{kind}'. Dozwolone: {', '.join(PROFILE_KINDS)}"])
-    try:
-        config = load_config()
-    except ConfigError as e:
-        raise _fail([str(e)]) from e
-
+    config = read_config()
     kinds: tuple[ProfileKind, ...] = PROFILE_KINDS if kind is None else (kind,)
     for line in format_profiles(config, kinds, default_format=DEFAULT_FORMAT):
         typer.echo(line)

@@ -21,6 +21,7 @@ from kdp_studio.ui.labels import (
     badge,
     local_time,
     plain,
+    printing,
 )
 from kdp_studio.ui.launch import UiArgs
 from kdp_studio.validation import plural
@@ -123,7 +124,6 @@ def _book(summary: BookSummary, book: st.Page) -> None:
 def _details(manifest: Manifest) -> dict[str, str]:
     """Pola książki: etykieta i wartość w Markdownie."""
     inp = manifest.input
-    printing = "jednostronny" if inp.single_sided else "dwustronny"
     statuses = [page.status for page in manifest.pages]
     pages = ", ".join(f"{label} {statuses.count(s)}" for s, label in PAGE_COUNTS.items())
     limit = "niezapisany" if inp.max_cost is None else format_usd(inp.max_cost)
@@ -131,7 +131,7 @@ def _details(manifest: Manifest) -> dict[str, str]:
     description, pricing = manifest.description, manifest.pricing
     return {
         "Profil": plain(f"{inp.age}, {inp.style}, {inp.format}"),
-        "Rynek i druk": plain(f"{inp.market}, {printing}"),
+        "Rynek i druk": plain(f"{inp.market}, {printing(inp.single_sided)}"),
         "Strony": plain(pages),
         "Koszt": plain(f"{format_usd(manifest.cost_usd)}, limit {limit}"),
         "Okładka": badge(NOT_MADE if cover is None else COVER_STATUS[cover.status]),

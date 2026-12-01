@@ -19,6 +19,7 @@ from kdp_studio.models import pages_in_book
 
 TrimClass = Literal["regular", "large"]
 
+PRICE_NAME = "--price"  # domyślna nazwa sprawdzanej ceny w komunikatach
 RATE_50 = Decimal("0.5")
 RATE_60 = Decimal("0.6")
 # Waluty bez części ułamkowej: cena i tantiema w pełnych jednostkach.
@@ -126,14 +127,17 @@ class MarketQuote:
         return next(r.royalty for r in self.rows if r.price == self.threshold_price)
 
 
-def price_errors(pricing: MarketPricing, cost: Decimal, price: Decimal, market: str) -> list[str]:
-    """`--price` poniżej ceny minimalnej albo powyżej maksymalnej (kod 1)."""
+def price_errors(
+    pricing: MarketPricing, cost: Decimal, price: Decimal, market: str, name: str = PRICE_NAME
+) -> list[str]:
+    """Sprawdzana cena poniżej minimalnej albo powyżej maksymalnej (kod 1). `name` to jej
+    nazwa w interfejsie użytkownika."""
     lowest = min_price(pricing, cost)
     if price < lowest:
-        return [f"--price {price} {pricing.currency}: poniżej ceny minimalnej {market} ({lowest})"]
+        return [f"{name} {price} {pricing.currency}: poniżej ceny minimalnej {market} ({lowest})"]
     if price > pricing.royalty.max_price:
         return [
-            f"--price {price} {pricing.currency}: powyżej ceny maksymalnej {market} "
+            f"{name} {price} {pricing.currency}: powyżej ceny maksymalnej {market} "
             f"({pricing.royalty.max_price})"
         ]
     return []
@@ -145,9 +149,10 @@ def quote(
     trim: TrimClass,
     pages: int,
     price: Decimal | None = None,
+    price_name: str = PRICE_NAME,
 ) -> MarketQuote:
     """Koszt druku, cena minimalna i tabela tantiem: cena minimalna, ceny z `candidate_prices`
-    rynku, ostatnia cena przed progiem, cena progowa i cena z `--price`."""
+    rynku, ostatnia cena przed progiem, cena progowa i sprawdzana cena `price`."""
     cost = printing_cost(pricing, trim, pages)
     lowest = min_price(pricing, cost)
     royalty = pricing.royalty
@@ -158,7 +163,7 @@ def quote(
     labels[royalty.rate_60_min_price] = "próg 60%"
     labels[lowest] = "cena minimalna"
     if price is not None:
-        labels[price] = "--price"
+        labels[price] = price_name
     cur = pricing.currency
     rows = [
         PriceRow(

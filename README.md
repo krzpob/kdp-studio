@@ -228,7 +228,7 @@ Dla każdego rynku program wypisuje koszt druku, cenę minimalną i tabelę tant
 
 To szacunek: wiążący jest [kalkulator KDP](https://kdp.amazon.com/en_US/royalty-calculator). Gdy dane cenowe są starsze niż `stale_after_days` (180 dni), program prosi o ich aktualizację.
 
-### Lista i podgląd książek w przeglądarce (FR-25)
+### Interfejs w przeglądarce (FR-25)
 
 Interfejs w Streamlit jest w dodatku `ui`, który instalujesz osobno:
 
@@ -239,7 +239,7 @@ uv run kdp-studio ui --output-dir <katalog>   # lista książek z innego katalog
 uv run kdp-studio ui output/<książka>    # od razu otwarta książka
 ```
 
-Przeglądarka otworzy się sama, a UI zamkniesz przez Ctrl+C w terminalu. Na razie służy tylko do przeglądania: niczego nie zmienia i nie wywołuje API.
+Przeglądarka otworzy się sama, a UI zamkniesz przez Ctrl+C w terminalu. Zamknięcie kończy też trwający krok. Na razie UI pokazuje książki, składa je (`finalize`) i liczy cenę. Nie wywołuje API, więc nic nie kosztuje.
 
 Strona startowa to lista książek. Przy każdej widać profile, rynek, status, liczbę stron gotowych, surowych, czekających i nieudanych, koszt z limitem, okładkę, A+, długość opisu, cenę i datę zmiany. Listę posortujesz według daty zmiany, tematu albo kosztu i przefiltrujesz po statusie. Książka z uszkodzonym manifestem jest na końcu listy z opisem błędu.
 
@@ -249,6 +249,10 @@ Kliknięcie tematu otwiera stronę książki, która pokazuje:
 - tytuł, podtytuł, słowa kluczowe i opis do KDP z liczbą znaków, z przyciskami kopiowania;
 - podgląd A+ Content z przyciskami „Kopiuj” i `canva.md`;
 - ostrzeżenia z manifestu i ostatnie zdarzenia z `kdp-studio.log`.
+
+Na stronie książki są też dwie karty z akcjami:
+- **Składanie** robi to samo co `kdp-studio finalize`, z wyborem druku jedno- albo dwustronnego. Postęp i wynik widać nad kartami, także po odświeżeniu strony. „Stop” przerywa krok: zrobione strony zostają, a następne składanie zrobi resztę. Gdy na książce trwa inny krok, przycisk jest nieaktywny.
+- **Cena** pokazuje to samo co `kdp-studio price`: koszt druku, cenę minimalną i tantiemy na wybranych rynkach. Możesz też wpisać własną cenę.
 
 Do listy wraca link „Wszystkie książki”. Inną książkę otworzysz też z pola po lewej albo w adresie: `/ksiazka?book=<nazwa katalogu>`. UI działa tylko na Twoim komputerze (`127.0.0.1`) i nie wysyła statystyk do twórców Streamlita. Samo `uv sync`, bez `--extra ui`, usuwa dodatek. Plan kolejnych etapów jest w [`docs/ui.md`](docs/ui.md).
 
@@ -272,7 +276,7 @@ Dostępne profile wieku, stylu i formatu wypisuje `uv run kdp-studio profiles` (
 uv run pytest                           # wszystkie testy razem ze scenariuszami, bez sieci i przeglądarki
 uv run pytest tests/scenariusze         # same scenariusze i testy ich tagów
 uv run pytest -m "FR-17 and not ui"     # scenariusze jednego wymagania
-uv run --extra ui pytest tests/test_ui_book_page.py tests/test_ui_books_page.py   # strony UI (FR-25); bez dodatku ui te testy się pomijają
+uv run --extra ui pytest tests/test_ui_book_page.py tests/test_ui_books_page.py tests/test_ui_step_panel.py   # strony UI (FR-25); bez dodatku ui te testy się pomijają
 ```
 
 Główne ścieżki użytkownika są zapisane po polsku w Gherkinie, w plikach [`docs/scenariusze/*.feature`](docs/scenariusze/README.md). `pytest-bdd` uruchamia je przez CLI, a scenariusze z tagiem `@uslugi` także bezpośrednio przez usługi (`services/`, D11). Dostawcy są fałszywi, więc testy nic nie kosztują. Scenariusz z tagiem `@planowane` opisuje wymaganie, którego jeszcze nie ma w programie, i jest w wyniku jako `XFAIL`. Jak dopisać scenariusz, kroki i sterownik, opisuje [`docs/scenariusze/README.md`](docs/scenariusze/README.md).
