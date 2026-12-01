@@ -9,10 +9,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from kdp_studio.book_input import BookInput, Resolved, resolve_input
-from kdp_studio.config import AppConfig, LogLevel
+from kdp_studio.config import AppConfig, ConfigError, LogLevel, load_config
 from kdp_studio.models import BookIdeas, BookSpec
 from kdp_studio.observability import LOG_LEVELS, book_log, log_event
-from kdp_studio.pipeline.book import BookError, BookLock, load_ideas
+from kdp_studio.pipeline.book import BookError, BookLock, load_ideas, lock_pid
 from kdp_studio.pipeline.manifest import ManifestError, ManifestLayout, ManifestWriter
 from kdp_studio.pipeline.postprocess import PageGeometry, page_margin_in
 from kdp_studio.services.errors import AppError, BookBusyError, DataError
@@ -34,6 +34,14 @@ class Request:
         """Skuteczne wartości. Dla gotowej książki usługa bierze z nich tylko podane
         (`Resolved.given()`), bo resztę trzyma manifest."""
         return resolve_input(self.values, None, config, self.names)
+
+
+def read_config() -> AppConfig:
+    """Konfiguracja programu; zły albo brakujący plik to DataError."""
+    try:
+        return load_config()
+    except ConfigError as e:
+        raise DataError([str(e)]) from e
 
 
 @contextmanager
@@ -58,6 +66,21 @@ def book_session(target: Path, log_level: LogLevel) -> Iterator[None]:
                 raise
     finally:
         lock.release()
+
+
+def close_dead_session(target: Path, pid: int) -> bool:
+    """Zdejmuje blokadę, którą zostawił zakończony proces `pid`, i zapisuje to w logu książki.
+
+    Zabity proces nie wychodzi z `book_session()` (na Windowsie każde przerwanie z zewnątrz
+    to zabicie). Woła to tylko ten, kto uruchomił proces i doczekał się jego końca. Blokada
+    innego procesu zostaje; wynik mówi, czy było co zdejmować.
+    """
+    if lock_pid(target) != pid:
+        return False
+    with book_log(target, "info"):
+        log_event(_log, logging.WARNING, "step_killed", pid=pid)
+    BookLock(target).release()
+    return True
 
 
 def check_log_level(config: AppConfig, level: str | None) -> LogLevel:

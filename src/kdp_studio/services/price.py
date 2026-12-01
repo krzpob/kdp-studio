@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from kdp_studio.config import AppConfig
@@ -13,6 +13,7 @@ from kdp_studio.models import PAGES_MAX, PAGES_MIN, pages_in_book, pages_per_ima
 from kdp_studio.pipeline.book import spec_from_manifest
 from kdp_studio.pipeline.manifest import ManifestWriter, PricingInfo
 from kdp_studio.pipeline.pricing import (
+    PRICE_NAME,
     MarketQuote,
     TrimClass,
     below_threshold_note,
@@ -38,12 +39,16 @@ _NEW_BOOK_KEYS = ("format", "pages", "single_sided", "instructions")
 @dataclass(frozen=True, kw_only=True)
 class PriceRequest(Request):
     """Cena gotowej książki (`book`) albo planowanej: wtedy z `values` liczą się `format`,
-    `pages`, `single_sided` i `instructions`."""
+    `pages`, `single_sided` i `instructions`. `names` może też nazwać pole `price`."""
 
     book: Path | None = None
     # None: rynek książki, a bez niej `default_market`. Wielkość liter dowolna.
     markets: Sequence[str] | None = None
     price: Decimal | None = None  # cena netto do sprawdzenia, w walucie rynku
+
+    @property
+    def price_name(self) -> str:
+        return self.names.get("price", PRICE_NAME)
 
 
 @dataclass(frozen=True)
@@ -94,6 +99,17 @@ class _Book:
         return pages_in_book(self.images, self.front, self.single_sided)
 
 
+def parse_price(text: str, name: str = PRICE_NAME) -> Decimal:
+    """Cena wpisana przez użytkownika, także z przecinkiem; `name` to nazwa pola."""
+    try:
+        price = Decimal(text.strip().replace(",", "."))
+    except InvalidOperation:
+        price = None
+    if price is None or not price.is_finite() or price <= 0:
+        raise DataError([f"{name}: '{text}' to nie jest cena (np. 9.99)"])
+    return price
+
+
 def check_price(config: AppConfig, request: PriceRequest, progress: Progress) -> PriceResult:
     """Ceny na każdym wybranym rynku. Nic nie zapisuje i nie bierze blokady książki."""
     if request.book is None:
@@ -107,7 +123,7 @@ def check_price(config: AppConfig, request: PriceRequest, progress: Progress) ->
         for key in keys:
             pricing = config.markets.pricing(key)
             cost = printing_cost(pricing, trim, book.pages)
-            errors += price_errors(pricing, cost, request.price, key)
+            errors += price_errors(pricing, cost, request.price, key, request.price_name)
         if errors:
             raise DataError(errors)
     _warn_stale(config, progress)
@@ -115,7 +131,7 @@ def check_price(config: AppConfig, request: PriceRequest, progress: Progress) ->
         images=book.images,
         single_sided=book.single_sided,
         book_cost_usd=book.cost_usd,
-        markets=[_market_price(config, key, book, trim, request.price) for key in keys],
+        markets=[_market_price(config, key, book, trim, request) for key in keys],
     )
 
 
@@ -186,10 +202,11 @@ def _warn_stale(config: AppConfig, progress: Progress) -> None:
 
 
 def _market_price(
-    config: AppConfig, key: str, book: _Book, trim: TrimClass, price: Decimal | None
+    config: AppConfig, key: str, book: _Book, trim: TrimClass, request: PriceRequest
 ) -> MarketPrice:
     pricing = config.markets.pricing(key)
-    result = quote(key, pricing, trim, book.pages, price)
+    price = request.price
+    result = quote(key, pricing, trim, book.pages, price, request.price_name)
     costs = pricing.printing_cost
     per_page = (costs.large if trim == "large" else costs.regular).per_page
     payback = None

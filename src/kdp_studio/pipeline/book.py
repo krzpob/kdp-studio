@@ -8,6 +8,7 @@ nie robi. Moduł nie woła API: plan liczy się z plików, a wykonuje go CLI.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -31,6 +32,7 @@ from kdp_studio.pipeline.postprocess import PageGeometry
 from kdp_studio.pipeline.worker import PageJob
 
 LOCK_FILE = ".kdp-studio.lock"
+_LOCK_PID = re.compile(r"pid (\d+),")
 
 
 class BookError(Exception):
@@ -90,6 +92,15 @@ class BookLock:
             ) from e
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(f"pid {os.getpid()}, {datetime.now(UTC).isoformat(timespec='seconds')}\n")
+
+
+def lock_pid(book_dir: Path) -> int | None:
+    """PID procesu z pliku blokady; None, gdy blokady nie ma albo nie da się jej odczytać."""
+    try:
+        match = _LOCK_PID.match((book_dir / LOCK_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None if match is None else int(match[1])
 
 
 # --- Wczytanie i walidacja ------------------------------------------------------------

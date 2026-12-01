@@ -38,7 +38,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-22 | ✅ | #59 | Poza MVP (etap 2 roadmapy). Specyfikacja: #53. `interior.pdf` składany przez program w `finalize`, druk jednostronny jako opcja (domyślnie włączony). |
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
 | FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. |
-| FR-25 | 🟡 | #109, #110 | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki z przeglądarki z planem kosztu przed płatną akcją. Zrobione etapy UI-2 (#87) i UI-1 (#86): `kdp-studio ui` z listą książek i podglądem książki, tylko odczyt. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
+| FR-25 | 🟡 | #109, #110, #112 | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki z przeglądarki z planem kosztu przed płatną akcją. Zrobione etapy UI-2 (#87), UI-1 (#86) i UI-3 (#88): `kdp-studio ui` z listą i podglądem książek, składaniem książki w osobnym procesie i ceną, bez wywołań API. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
 | FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52). |
 | FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Kontrola chronionych nazw w opisach czeka na FR-21 (#52). |
 | Profile (§7) | ✅ | #3, #15, #22 | |
@@ -324,7 +324,7 @@ Własna poprawiona wersja pliku w `raw/` (np. z Photoshopa) jest dozwolona. Prog
 - Zapas dla QA to pomysły bez strony, w kolejności z `ideas.json`, bez pomysłów już odrzuconych przez QA.
 - Odrzucona albo nieudana w obróbce podglądu surowa grafika trafia do `rejected/<strona>_tryN.png`. Pusty slot w `raw/` oznacza, że kolejne `kdp-studio images` wygeneruje stronę ponownie.
 - Błąd krytyczny (kod 4) zostawia stan `failed`. Po usunięciu przyczyny `kdp-studio images` dokańcza tylko brakujące strony.
-- Plik blokady to `.kdp-studio.lock` w katalogu książki. Po twardym przerwaniu procesu (bez Ctrl+C) zostaje i trzeba go usunąć ręcznie: komunikat to mówi.
+- Plik blokady to `.kdp-studio.lock` w katalogu książki. Po twardym przerwaniu procesu (bez Ctrl+C) zostaje i trzeba go usunąć ręcznie: komunikat to mówi. Wyjątek to krok uruchomiony z UI (FR-25): UI czeka na koniec swojego procesu i zdejmuje blokadę z jego PID-em.
 
 **QA w kroku 2**
 - Z `--qa` każda strona przechodzi kontrolę jakości w kroku 2, a odrzucone są wymieniane na zapas jak dotąd (FR-07). Użytkownik ogląda już przefiltrowany zestaw.
@@ -1537,7 +1537,7 @@ aplus:
 
 ### 🟡 FR-25: Interfejs graficzny (poza MVP)
 
-Specyfikacja w osobnym pliku: [`docs/ui.md`](ui.md) (etap 4 roadmapy, zgłoszenie zbiorcze #95). W skrócie: Streamlit, tylko na własnym komputerze (`127.0.0.1`), UI woła te same usługi co CLI (D11) zamiast własnej logiki, płatna akcja dopiero po potwierdzeniu planu i kosztu, a etapy od samego odczytu (UI-1, UI-2) do nowej książki bez terminala (UI-6). Zrobione są UI-2 i UI-1: polecenie `kdp-studio ui` z listą książek i podglądem książki.
+Specyfikacja w osobnym pliku: [`docs/ui.md`](ui.md) (etap 4 roadmapy, zgłoszenie zbiorcze #95). W skrócie: Streamlit, tylko na własnym komputerze (`127.0.0.1`), UI woła te same usługi co CLI (D11) zamiast własnej logiki, płatna akcja dopiero po potwierdzeniu planu i kosztu, a etapy od samego odczytu (UI-1, UI-2) do nowej książki bez terminala (UI-6). Zrobione są UI-2, UI-1 i UI-3: polecenie `kdp-studio ui` z listą i podglądem książek, składaniem książki (`finalize`) i ceną (`price`).
 
 ### ✅ FR-26: Własne sceny `--scenes` (poza MVP)
 
@@ -1743,7 +1743,9 @@ UI (FR-25) ───┴─► services/ ────────────┤
 - **Żądanie:** częściowy `BookInput` od adaptera. Usługa rozwiązuje go przez `resolve_input()` (`Request.resolve()`). Dla gotowej książki liczą się tylko podane wartości, resztę ma manifest. Stan książki potrzebuje tylko katalogu.
 - **Port `Progress`:** początek i koniec kroku, postęp części pracy, komunikat, ostrzeżenie. Adapter tylko pokazuje; ostrzeżenia, błędy i czasy kroków zapisują w `kdp-studio.log` same usługi (NFR-09). Odczyt z `state.py` nic nie zgłasza, więc portu nie dostaje.
 - **Wyjątki** (`services/errors.py`): `DataError`, `BookBusyError`, `BudgetExceededError`, `ProviderFailedError`. Kody wyjścia z §9.3 przypisuje im tylko `cli.EXIT_CODES`. Dwa ostatnie czekają na pierwsze usługi z wywołaniami API.
-- **Sesja książki:** `book_session()` trzyma blokadę i log przez cały krok. `finalize_step()` działa bez niej, bo w `generate` jest jednym z kroków pod wspólną blokadą.
+- **Wspólne dla adapterów** (`services/common.py`, `services/price.py`): `read_config()` (zła konfiguracja to `DataError`) i `parse_price()` (cena wpisana przez użytkownika).
+- **Krok z UI** woła usługę w osobnym procesie. Żądanie, zdarzenia portu, wynik i wyjątek przechodzą między procesami jako JSON (`docs/ui.md`, UI-3).
+- **Sesja książki:** `book_session()` trzyma blokadę i log przez cały krok. Po zabitym procesie blokadę zdejmuje `close_dead_session()`, i tylko tę z PID-em tego procesu. `finalize_step()` działa bez niej, bo w `generate` jest jednym z kroków pod wspólną blokadą.
 
 ### 8.2 Interfejsy (szkic, `typing.Protocol`)
 
@@ -1996,7 +1998,11 @@ kdp-studio/
 │   │   ├── launch.py        # uruchomienie Streamlita z `kdp-studio ui`
 │   │   ├── app.py           # skrypt Streamlita, lista stron aplikacji
 │   │   ├── books_page.py    # lista książek, strona startowa (UI-1)
-│   │   ├── book_page.py     # podgląd książki (UI-2)
+│   │   ├── book_page.py     # strona książki: podgląd (UI-2), karty UI-3
+│   │   ├── step_panel.py    # składanie, postęp, „Stop” i wynik (UI-3)
+│   │   ├── price_tab.py     # cena (UI-3)
+│   │   ├── step_runner.py   # procesy kroków uruchomione z UI (UI-3)
+│   │   ├── step_process.py  # proces kroku: woła usługę, pisze zdarzenia (UI-3)
 │   │   ├── labels.py        # nazwy stanów, plakietki i daty
 │   │   └── media.py         # miniatury i obrazy w podglądzie HTML
 │   ├── pipeline/

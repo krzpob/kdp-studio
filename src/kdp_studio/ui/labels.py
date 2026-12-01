@@ -5,6 +5,14 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
+from kdp_studio.services.errors import (
+    AppError,
+    BookBusyError,
+    BudgetExceededError,
+    DataError,
+    ProviderFailedError,
+)
+
 # Kolor plakietki Streamlita i nazwa stanu. Testy sprawdzają, że każdy stan z manifestu ma nazwę.
 Label = tuple[str, str]
 
@@ -34,6 +42,23 @@ APLUS_STATUS: dict[str, Label] = {
     "partial": ("orange", "niekompletne"),
     "failed": ("red", "błąd"),
 }
+
+# Kroki uruchamiane z UI i słowa, którymi UI mówi to, co CLI kodami wyjścia (§9.3).
+STEP_NAMES = {"finalize": "Składanie książki"}
+STEP_DONE: Label = ("green", "gotowe")
+STEP_PARTIAL: Label = ("orange", "częściowo")
+STEP_STOPPED: Label = ("gray", "zatrzymane")
+STEP_CRASHED: Label = ("red", "awaria")
+STEP_ERRORS: dict[type[AppError], Label] = {
+    DataError: ("red", "błąd danych"),
+    BookBusyError: ("orange", "książka zajęta"),
+    BudgetExceededError: ("red", "przekroczony limit kosztu"),
+    ProviderFailedError: ("red", "błąd dostawcy"),
+}
+
+
+def printing(single_sided: bool) -> str:
+    return "jednostronny" if single_sided else "dwustronny"
 
 
 def plain(text: str) -> str:

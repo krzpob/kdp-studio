@@ -23,7 +23,7 @@ from kdp_studio.services.errors import (
     ProviderFailedError,
 )
 from kdp_studio.services.finalize import FinalizeRequest, finalize_book
-from kdp_studio.services.price import PriceRequest, check_price
+from kdp_studio.services.price import PriceRequest, check_price, parse_price
 from kdp_studio.services.state import book_list, book_names, book_state, recent_events
 from tests.scenariusze.service_driver import RecordedProgress
 from tests.test_cli import BASE, BOOK_DIR, fake_text_provider  # noqa: F401  (autouse)
@@ -145,6 +145,21 @@ def test_finalize_busy_book_keeps_the_other_lock(book: Path, progress: RecordedP
 
 
 # --- price -----------------------------------------------------------------------------------
+
+
+def test_price_messages_use_the_name_from_the_request(
+    book: Path, progress: RecordedProgress
+) -> None:
+    names = {"price": "Twoja cena"}
+    request = PriceRequest(book=book, names=names, price=parse_price(" 12,99 "))
+    rows = check_price(load_config(), request, progress).markets[0].quote.rows
+    assert [row.price for row in rows if row.label == "Twoja cena"] == [Decimal("12.99")]
+
+    with pytest.raises(DataError, match="Twoja cena 3 USD: poniżej"):
+        check_price(load_config(), PriceRequest(book=book, names=names, price=Decimal(3)), progress)
+    for text in ("abc", "0", "-1", "NaN", "Infinity"):
+        with pytest.raises(DataError, match=f"^Twoja cena: '{text}' to nie jest cena"):
+            parse_price(text, "Twoja cena")
 
 
 def test_price_of_planned_book_is_structured(

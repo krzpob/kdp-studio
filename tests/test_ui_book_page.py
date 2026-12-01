@@ -194,7 +194,7 @@ def test_canva_and_log(book: Path, open_page: Open) -> None:
         ("Strony wstępne", "nie ma jeszcze stron wstępnych"),
         ("Okładka", "kdp-studio cover"),
         ("A+ Content", "kdp-studio aplus"),
-        ("Canva", "kdp-studio finalize"),
+        ("Canva", "przy składaniu książki"),
         ("Log", "Log książki jest pusty"),
     ],
 )

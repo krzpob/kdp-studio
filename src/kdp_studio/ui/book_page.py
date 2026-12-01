@@ -1,4 +1,4 @@
-"""Podgląd jednej książki (FR-25, UI-2): tylko odczyt, bez wywołań API.
+"""Strona jednej książki (FR-25): podgląd (UI-2), składanie i cena (UI-3), bez wywołań API.
 
 Książkę wskazuje parametr adresu `?book=<katalog>`. Musi to być nazwa z listy książek w
 `UiArgs.output_dir`: link z innej strony nie może otworzyć dowolnego katalogu na dysku,
@@ -14,6 +14,7 @@ import streamlit as st
 
 from kdp_studio.models import BookIdeas
 from kdp_studio.pipeline.aplus_preview import PREVIEW_FILE
+from kdp_studio.pipeline.book import LOCK_FILE
 from kdp_studio.pipeline.canva import CANVA_FILE
 from kdp_studio.pipeline.cost import format_usd
 from kdp_studio.pipeline.listing import DESCRIPTION_FILE, KDP_DESCRIPTION_MAX_CHARS
@@ -31,6 +32,8 @@ from kdp_studio.services.state import (
 from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, plain
 from kdp_studio.ui.launch import UiArgs
 from kdp_studio.ui.media import inline_images, thumbnail
+from kdp_studio.ui.price_tab import price_tab
+from kdp_studio.ui.step_panel import finalize_tab, step_panel, step_runner
 from kdp_studio.validation import plural
 
 BOOK_PARAM = "book"
@@ -48,14 +51,22 @@ def book_page(args: UiArgs, books: st.Page) -> None:
     name = _choose_book(args, names)
     if name is None:
         return
+    path = args.output_dir / name
+    run = step_runner().run_of(path)
+    # Przed odczytem stanu: gdy krok skończy się w trakcie rysowania, strona ma stary stan,
+    # więc musi dalej pokazywać trwający krok, a odświeży ją dopiero panel kroku.
+    running = run is not None and run.running
     try:
-        state = book_state(args.output_dir / name)
+        state = book_state(path)
     except AppError as e:
         st.title(plain(name))
         for line in e.errors:
             st.error(plain(line))
         return
-    _header(state)
+    _header(state, running)
+    if run is not None:
+        step_panel(run, running)
+    busy = state.busy or running
     views: dict[str, Callable[[BookState], None]] = {
         "Strony": _pages,
         "Strony wstępne": _front_pages,
@@ -63,6 +74,8 @@ def book_page(args: UiArgs, books: st.Page) -> None:
         "Metadane i opis": _metadata,
         "A+ Content": _aplus,
         "Canva": _canva,
+        "Składanie": lambda state: finalize_tab(state, busy),
+        "Cena": price_tab,
         "Log": _log,
     }
     # `on_change="rerun"`: liczy się tylko otwarta karta, więc okładka i A+ nie spowalniają galerii.
@@ -111,14 +124,15 @@ def no_books(args: UiArgs) -> None:
     st.info(plain(f"W katalogu {args.output_dir} nie ma książek. Nową zaczyna kdp-studio ideas."))
 
 
-def _header(state: BookState) -> None:
+def _header(state: BookState, running: bool) -> None:
     manifest = state.manifest
     st.title(plain(manifest.input.theme if state.ideas is None else state.ideas.book.title))
     theme = plain(f"{state.path.name} · temat: {manifest.input.theme}")
     st.markdown(f"{badge(BOOK_STATUS[manifest.status])} {theme}")
-    if state.busy:
+    if state.busy and not running:
         st.info(
-            "Na tej książce pracuje teraz inne uruchomienie KDP Studio. Odśwież stronę później."
+            "Na tej książce pracuje teraz inne uruchomienie KDP Studio. Odśwież stronę później. "
+            + plain(f"Jeśli żadne nie działa, usuń plik {LOCK_FILE} z katalogu książki.")
         )
     metrics = {
         "Gotowe strony": f"{len(manifest.ok_pages)} / {len(manifest.pages)}",
@@ -282,7 +296,7 @@ def _aplus(state: BookState) -> None:
 def _canva(state: BookState) -> None:
     path = state.file(CANVA_FILE)
     if path is None:
-        st.info(f"Nie ma jeszcze pliku {CANVA_FILE}. Robi go polecenie kdp-studio finalize.")
+        st.info(f"Nie ma jeszcze pliku {CANVA_FILE}. Powstaje przy składaniu książki.")
         return
     st.markdown(_read(path))
 
