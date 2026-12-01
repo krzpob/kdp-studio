@@ -28,3 +28,7 @@ output/
 
 # Log UI i zrzut strony po nieudanym scenariuszu @ui (NFR-14)
 ui-artifacts/
+
+# Skils for developing with streamlit
+.agents/skills/developing-with-streamlit
+.claude/skills/developing-with-streamlit
