@@ -146,7 +146,7 @@ def finalize_step(
     status = writer.update_status()
     _finalize_interior(config, writer, target, progress)
     write_description(config, writer, target, ideas.book, progress)
-    record_pricing(config, writer, progress)
+    _finalize_price(config, writer, progress)
     ok = len(manifest.ok_pages)
     log_event(_log, logging.INFO, "finalize_done", ok=ok, pages=len(manifest.pages), status=status)
     progress.info(
@@ -390,4 +390,18 @@ def _finalize_interior(
     )
     log_event(
         _log, logging.INFO, "interior_done", pages=info.pages, written=result.written, mode=mode
+    )
+
+
+def _finalize_price(config: AppConfig, writer: ManifestWriter, progress: Progress) -> None:
+    """Cena na rynku książki (FR-16): liczy i zapisuje ją usługa `price`, tu jedna linia."""
+    price = record_pricing(config, writer)
+    if price is None:
+        return
+    cur = price.currency
+    progress.info(
+        f"Cena ({config.markets.markets[price.market].domain}): koszt druku "
+        f"{price.printing_cost} {cur}, cena minimalna {price.min_price} {cur}, tantiema przy "
+        f"{price.threshold_price} {cur}: {price.royalty_at_threshold} {cur} (szacunek z tabel "
+        f"KDP, więcej: kdp-studio price {writer.path.parent})."
     )

@@ -1,4 +1,4 @@
-"""Karta „Cena” (FR-16, FR-25, UI-3): usługa `price` w procesie UI, bo nic nie zapisuje."""
+"""Karta „Cena” (FR-16, FR-25, UI-3): `check_price()` w procesie UI, bo nic nie zapisuje."""
 
 from __future__ import annotations
 

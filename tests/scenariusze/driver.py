@@ -37,6 +37,7 @@ class BookState:
     cost_usd: float
     pages: dict[int, PageState]
     interior_pages: int | None  # strony w zapisanym interior.pdf; None: nie ma pliku
+    saved_min_price: Decimal | None  # cena minimalna z manifestu, którą pokazuje lista książek
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,10 @@ class Driver(Protocol):
 
     def book_price(self, market: str) -> Price:
         """Koszt druku i cena minimalna książki na rynku."""
+        ...
+
+    def forget_price(self) -> None:
+        """Książka jak sprzed zapisywania ceny: bez ceny w manifeście."""
         ...
 
     def book_state(self) -> BookState | None:

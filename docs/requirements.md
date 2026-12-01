@@ -29,7 +29,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-13 | ✅ | #13 | |
 | FR-14 | ✅ | #30, #46 | Poza MVP. Specyfikacja: #16. Czcionka Fredoka (OFL), układ zapasowy z grafiką pierwszej strony. Polecenie `belongs-to` i krok `generate --belongs-to-page` między `images` a `finalize` (zmiana z 17.11). |
 | FR-15 | ✅ | #31, #32, #39, #40, #41, #47, #97 | Poza MVP. Specyfikacja: #17. Trzy etapy zrobione: geometria, szablon, układ, CMYK i PDF; kolorowy przód z modelu; tył z grzbietem z modelu z kontrolą styku, wybór stron i QA modelem z wizją, opis na tyle. `generate --cover` jako ostatni krok generowania. Opcjonalny pas na grzbiecie zamiast wygładzenia styku, `--spine-band` (#67). Kryterium wyjścia etapu 1b (plik przyjęty przez KDP) czeka na próbę. |
-| FR-16 | ✅ | #65 | Poza MVP. Specyfikacja: #18. Polecenie `price` (gotowa książka albo `--format`/`--pages`), sekcja `pricing` w manifeście i linia z ceną po kroku 3. Dane cenowe w `config/markets.yaml` (FR-19). |
+| FR-16 | ✅ | #65, #115 | Poza MVP. Specyfikacja: #18. Polecenie `price` (gotowa książka albo `--format`/`--pages`), sekcja `pricing` w manifeście (zapisują ją `price` i krok 3 tą samą funkcją) i linia z ceną po kroku 3. Dane cenowe w `config/markets.yaml` (FR-19). |
 | FR-17 | ✅ | #23, #24, #114 | Nowe grafiki wybranych stron bez edycji manifestu: `images --redo` (#89). |
 | FR-18 | ⬜ | | Poza MVP. Specyfikacja: #25. |
 | FR-19 | ✅ | #56 | Poza MVP. Specyfikacja: #42. Rynek docelowy Amazona (`--market`), dane rynków w `config/markets.yaml`. Rynki poza US i UK piszą napisy czcionką Baloo 2 (Fredoka nie ma polskich liter); JP czeka na czcionkę z japońskimi znakami. |
@@ -767,7 +767,7 @@ Przykład (Amazon.com, letter albo kwadrat):
   - ostrzeżenie o cenach tuż pod progiem;
   - informacja, ile grafik zmieści się jeszcze bez wzrostu kosztu druku.
 - `--price` poniżej ceny minimalnej albo powyżej maksymalnej to błąd walidacji (kod 1).
-- `generate` po zakończeniu wypisuje jedną linię dla domyślnego rynku: koszt druku, cenę minimalną i tantiemę przy cenie progowej. `manifest.json` dostaje sekcję `pricing` z tymi wartościami i datą danych (`checked`).
+- `generate` po zakończeniu wypisuje jedną linię dla domyślnego rynku: koszt druku, cenę minimalną i tantiemę przy cenie progowej. `manifest.json` dostaje sekcję `pricing` z tymi wartościami i datą danych (`checked`). Tę samą sekcję zapisuje `price` dla gotowej książki (zmiana z 1.12.2026).
 
 **Zastrzeżenia**
 - To szacunek z tabel; wiążący jest kalkulator KDP, a wynik zawiera link do niego.
@@ -783,7 +783,12 @@ Przykład (Amazon.com, letter albo kwadrat):
 - **Cena progowa** w wyniku i w manifeście to najniższa dozwolona cena ze stawką 60%: próg rynku albo cena minimalna, gdy jest wyższa (np. 402 strony: $13.06).
 - **Cena między progami:** w PLN (39 i 40) KDP nie podaje stawki dla cen między progami; program liczy je ostrożnie ze stawką 50%.
 - **Zwrot kosztu generowania** liczy się tylko dla rynków w USD, bo koszt API jest w USD, a program nie przelicza walut. Podstawą jest tantiema przy `--price` albo przy cenie progowej.
-- **Sekcja `pricing` w manifeście i linia z ceną** powstają po kroku 3 (`finalize`, więc też na końcu `generate`), dla rynku książki. Liczba stron jest wtedy pewna, także po zmianie trybu druku w `finalize`.
+- **Linia z ceną** powstaje po kroku 3 (`finalize`, więc też na końcu `generate`), dla rynku książki. Liczba stron jest wtedy pewna, także po zmianie trybu druku w `finalize`.
+- **Sekcja `pricing` w manifeście** (zmiana z 1.12.2026; wcześniej zapisywał ją tylko krok 3, więc książki złożone przed FR-16 jej nie miały i na liście w UI cena była „nie policzona” mimo `price`). Liczy ją i zapisuje jedna funkcja, `record_pricing()`, którą wołają `price <książka>` i krok 3:
+  - sekcja ma cenę jednego rynku, rynku książki. Gdy nie ma go w `--market`, `price` nic nie zapisuje i mówi dlaczego. `--price` służy tylko do sprawdzenia i nie zmienia zapisu;
+  - zapis wymaga blokady książki (FR-17), a manifest jest pod nią wczytywany od nowa, więc postęp innego kroku nie ginie. Gdy książka jest zajęta albo nie da się w niej zapisać, `price` pokazuje ceny, ostrzega, że ich nie zapisał, i kończy się kodem 0;
+  - gdy sekcja jest aktualna, nic się nie zapisuje: zostają `updated_at` i log. Zapis dodaje do logu zdarzenie `pricing_saved`;
+  - cena planowanej książki (`--format`/`--pages`) nie ma manifestu, więc się nie zapisuje.
 
 Konfiguracja (szkic, wartości z KDP sprawdzone 16.11.2026; po FR-19 te dane są częścią `config/markets.yaml`):
 
@@ -1748,7 +1753,8 @@ UI (FR-25) ───┴─► services/ ────────────┤
 
 | Usługa | Wejście → wynik | Wymagania |
 |---|---|---|
-| `price.check_price()` | `PriceRequest` → `PriceResult` (ceny na każdym rynku) | FR-16 |
+| `price.check_price()` | `PriceRequest` → `PriceResult` (ceny na każdym rynku), bez zapisu i blokady | FR-16 |
+| `price.price_book()` | jak `check_price()`, a dla gotowej książki też zapis sekcji `pricing` pod blokadą; używa jej polecenie `price` | FR-16 |
 | `finalize.finalize_book()` | `FinalizeRequest` → `FinalizeResult` (status, brakujące strony, wnętrze) | FR-17 krok 3, FR-22, FR-23 |
 | `state.book_state()` | katalog książki → `BookState` (manifest, pomysły, pliki stron i stron wstępnych, ostrzeżenia z manifestu, czy zajęta) | FR-25 |
 | `state.book_list()` | katalog z książkami → `BookSummary` każdej książki (manifest albo błąd jego odczytu, czy zajęta) | FR-25 |

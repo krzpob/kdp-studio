@@ -434,7 +434,7 @@ class Manifest(_Model):
     interior: InteriorInfo | None = None  # FR-22
     aplus: AplusInfo | None = None  # FR-24
     description: DescriptionInfo | None = None  # FR-03: opis do KDP
-    pricing: PricingInfo | None = None  # FR-16: po kroku 3
+    pricing: PricingInfo | None = None  # FR-16: po `price` albo kroku 3
     ai_disclosure: str = AI_DISCLOSURE
 
     @property

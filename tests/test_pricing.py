@@ -204,6 +204,21 @@ def test_finalize_records_pricing_and_price_reads_book(capsys: pytest.CaptureFix
     assert main(["price", str(BOOK_DIR), "--pages", "40"]) == ExitCode.VALIDATION_ERROR
 
 
+def test_price_command_saves_the_missing_price(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([*BASE, "--pages", "12"]) == ExitCode.OK
+    path = BOOK_DIR / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    del manifest["pricing"]  # książka złożona, zanim program zapisywał ceny
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    capsys.readouterr()
+
+    assert main(["price", str(BOOK_DIR)]) == ExitCode.OK
+    out = capsys.readouterr().out
+    assert f"Cenę na rynku US zapisano w {path}." in out and "Cena minimalna: 5.68 USD" in out
+    pricing = json.loads(path.read_text(encoding="utf-8"))["pricing"]
+    assert pricing["min_price"] == "5.68" and pricing["threshold_price"] == "9.99"
+
+
 def test_threshold_is_min_price_when_book_is_expensive() -> None:
     result = quote("US", _us(), "large", 402)  # cena minimalna 13.06 > 9.99
     assert result.threshold_price == D("13.06")

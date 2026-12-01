@@ -229,8 +229,8 @@ from kdp_studio.services.price import (
     MarketPrice,
     PriceRequest,
     PriceResult,
-    check_price,
     parse_price,
+    price_book,
 )
 from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.ui.launch import UiArgs, run_ui
@@ -3353,7 +3353,10 @@ def price(
     single_sided: SidedOpt = None,
     instructions: InstructionsOpt = None,
 ) -> None:
-    """Koszt druku, cena minimalna i tantiemy z tabel KDP, bez wywołań API (FR-16)."""
+    """Koszt druku, cena minimalna i tantiemy z tabel KDP, bez wywołań API (FR-16).
+
+    Dla gotowej książki zapisuje w manifeście cenę na jej rynku.
+    """
     config = read_config()
     request = PriceRequest(
         book=book,
@@ -3367,7 +3370,7 @@ def price(
         markets=None if market is None else market.split(","),
         price=None if price is None else parse_price(price),
     )
-    result = check_price(config, request, PROGRESS)
+    result = price_book(config, request, PROGRESS)
     for item in result.markets:
         _print_price(result, item)
     typer.echo(f"\n{_pricing_footer(config)}")
