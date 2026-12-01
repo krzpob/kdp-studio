@@ -10,6 +10,7 @@ from kdp_studio.pipeline.ideas import (
     IdeaGenerator,
     build_prompts,
     keyword_issues,
+    keyword_support,
     reserve_count,
 )
 from kdp_studio.providers.base import ProviderError, Usage
@@ -184,8 +185,72 @@ def test_prompt_plans_title_subtitle_and_keywords(repo_config: AppConfig) -> Non
     assert "printed on the front cover" in system
     assert 'no lists of audiences or words separated by "|"' in system
     assert "never more than 200 characters" in system
-    assert "exactly 7 short phrases" in system
+    assert "exactly 7 search phrases" in system
     assert '"kids ages 5-8"' in system
+
+
+def test_prompt_asks_for_search_queries_that_match_the_pages(repo_config: AppConfig) -> None:
+    """Słowa kluczowe to zapytania kupujących, nie opis (2.12.2026: „magical equine friends”,
+    „bold simple outlines” w prawdziwych książkach), a słowo tematu musi pasować do stron."""
+    system, _ = build_prompts(_spec(), repo_config)
+    assert "A keyword is not a description of the book" in system
+    assert '"magical equine friends"' in system and '"stocking stuffers for kids"' in system
+    assert '"christmas gifts for kids who love trucks"' in system
+    assert "never one that is missing or only in the background" in system
+
+
+def _with_plan(*plan: dict[str, Any]) -> dict[str, Any]:
+    return llm_ideas_response(12, keywords=list(plan))
+
+
+def test_keyword_plan_is_kept_with_the_phrases(repo_config: AppConfig) -> None:
+    result, _ = _generate(
+        repo_config,
+        _with_plan(
+            {"phrase": "T-Rex coloring pages", "role": "theme", "motifs": ["Dinosaur"]},
+            {"phrase": "t-rex coloring pages ", "role": "occasion", "motifs": []},
+            {"phrase": "birthday gift for kids", "role": "occasion", "motifs": ["cake"]},
+        ),
+    )
+    book = result.ideas.book
+    assert book.keywords == ["T-Rex coloring pages", "birthday gift for kids"]
+    assert [(k.phrase, k.role, k.motifs) for k in book.keyword_plan] == [
+        ("T-Rex coloring pages", "theme", ["dinosaur"]),  # pierwsze wystąpienie, małe litery
+        ("birthday gift for kids", "occasion", []),  # motywy tylko przy słowie tematu
+    ]
+
+
+def test_keyword_support_checks_theme_motifs_against_the_book_pages(
+    repo_config: AppConfig,
+) -> None:
+    result, _ = _generate(
+        repo_config,
+        _with_plan(
+            {"phrase": "dinosaur coloring book", "role": "theme", "motifs": ["dinosaurs"]},
+            {"phrase": "rock collecting kids", "role": "theme", "motifs": ["rock3"]},
+            {"phrase": "cute rocks", "role": "theme", "motifs": ["rock3", "rock4"]},
+            {"phrase": "meadow dinosaur", "role": "theme", "motifs": ["dinosaur meadow"]},
+            {"phrase": "dinosaur rocks", "role": "theme", "motifs": ["dinosaur rock5"]},
+            {"phrase": "volcano coloring pages", "role": "theme", "motifs": ["volcano"]},
+            {"phrase": "prehistoric fun", "role": "theme", "motifs": []},
+            {"phrase": "kids ages 2-5", "role": "audience", "motifs": []},
+        ),
+    )
+    ideas = result.ideas.model_copy(update={"theme_anchors": ["volcano"]})
+    assert keyword_support(ideas, 10) == [
+        "„rock collecting kids” (motyw „rock3” na 1 z 10 stron, najmniej 2)",
+        "„dinosaur rocks” (motyw „dinosaur rock5” na 1 z 10 stron, najmniej 2)",
+        "„prehistoric fun” (słowo tematu bez motywu)",
+    ]
+    # Słowo poprawione ręcznie w ideas.json nie ma już planu, więc go nie sprawdzamy.
+    edited = ideas.book.model_copy(update={"keywords": ["rock hunting"]})
+    assert keyword_support(ideas.model_copy(update={"book": edited}), 10) == []
+
+
+def test_keyword_support_ignores_old_books_without_a_plan(repo_config: AppConfig) -> None:
+    result, _ = _generate(repo_config, llm_ideas_response(12))
+    old = result.ideas.book.model_copy(update={"keyword_plan": []})
+    assert keyword_support(result.ideas.model_copy(update={"book": old}), 10) == []
 
 
 def test_too_long_title_and_subtitle_retries(repo_config: AppConfig) -> None:

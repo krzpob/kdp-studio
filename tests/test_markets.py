@@ -14,7 +14,7 @@ import yaml
 from kdp_studio import cli
 from kdp_studio.cli import ExitCode, main
 from kdp_studio.config import DEFAULT_CONFIG_DIR, AppConfig, ConfigError, load_config
-from kdp_studio.models import BookMetadata, BookSpec
+from kdp_studio.models import BookMetadata, BookSpec, KeywordPlan
 from kdp_studio.pipeline.book import spec_from_manifest
 from kdp_studio.pipeline.cmyk import NaiveConverter
 from kdp_studio.pipeline.fonts import missing_chars
@@ -109,8 +109,13 @@ def test_spelling_follows_the_market(repo_config: AppConfig) -> None:
         subtitle="Fun COLORING pages",
         description="Kids color their favorite ponies.",
         keywords=["coloring book", "colouring book"],
+        keyword_plan=[
+            KeywordPlan(phrase="coloring book", role="theme", motifs=["pony"]),
+            KeywordPlan(phrase="colouring book", role="audience"),
+        ],
     )
     uk, changes = apply_spelling(book, repo_config.markets.markets["UK"].spelling)
+    assert uk.keyword_plan == [KeywordPlan(phrase="colouring book", role="theme", motifs=["pony"])]
     assert uk.title == "Winter Colouring Book" and uk.subtitle == "Fun COLOURING pages"
     assert uk.description == "Kids colour their favourite ponies."
     assert uk.keywords == ["colouring book"]  # po poprawce dwa słowa kluczowe to jedno

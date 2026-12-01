@@ -82,13 +82,21 @@ def scene_tags(
     return {"subject": subject, "characters": characters, "action": action, "setting": setting}
 
 
+def keyword_entries(keywords: list[Any]) -> list[dict[str, Any]]:
+    """Słowa kluczowe w schemacie `_LLMKeyword`; samo słowo to słowo odbiorców (bez kontroli)."""
+    return [
+        k if isinstance(k, dict) else {"phrase": k, "role": "audience", "motifs": []}
+        for k in keywords
+    ]
+
+
 def llm_ideas_response(count: int, **book: Any) -> dict[str, Any]:
     """Odpowiedź LLM w kształcie schematu `_LLMIdeas` z `count` różnymi pomysłami.
 
     Co drugi pomysł ma dwie postacie, a przedmioty się nie powtarzają, więc rozkład
     spełnia limity różnorodności (FR-03b) i nie wywołuje wyrównania.
     """
-    return {
+    response: dict[str, Any] = {
         "book": {
             "title": "Dino Friends",
             "subtitle": "A Coloring Book for Kids Ages 3–5",
@@ -97,7 +105,10 @@ def llm_ideas_response(count: int, **book: Any) -> dict[str, Any]:
             "about": "Simple dinosaur scenes with thick lines to color.",
             "benefits": ["Builds fine motor skills", "Calm, screen-free time"],
             "closing": "A great gift for young dinosaur fans.",
-            "keywords": ["dinosaur coloring book", "toddler coloring"],
+            "keywords": [
+                {"phrase": "dinosaur coloring book", "role": "theme", "motifs": ["dinosaur"]},
+                "toddler coloring",
+            ],
             **book,
         },
         "theme_anchors": [],
@@ -111,6 +122,8 @@ def llm_ideas_response(count: int, **book: Any) -> dict[str, Any]:
             for i in range(1, count + 1)
         ],
     }
+    response["book"]["keywords"] = keyword_entries(response["book"]["keywords"])
+    return response
 
 
 def user_scenes_response(system: str, user: str) -> dict[str, Any]:

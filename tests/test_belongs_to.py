@@ -124,7 +124,8 @@ def _ideas(count: int = 6) -> BookIdeas:
         page["id"] = f"idea_{i + 1:02d}"
         page.update(scene_tags(subject="dinosaur"))
         page["elements"] = ["Volcano", "palm tree"] if i % 2 else ["volcano", "egg"]
-    return BookIdeas.model_validate({"book": data["book"], "pages": data["pages"]})
+    book = {**data["book"], "keywords": [k["phrase"] for k in data["book"]["keywords"]]}
+    return BookIdeas.model_validate({"book": book, "pages": data["pages"]})
 
 
 def _spec(pages: int = 4) -> BookSpec:

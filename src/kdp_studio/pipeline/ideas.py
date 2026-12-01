@@ -20,6 +20,8 @@ from kdp_studio.models import (
     BookMetadata,
     BookSpec,
     Character,
+    KeywordPlan,
+    KeywordRole,
     PageIdea,
 )
 from kdp_studio.pipeline.listing import (
@@ -73,6 +75,19 @@ CAST_HELP = (
 # Ograniczenia egzekwuje `_normalize` przy budowaniu modeli domenowych.
 
 
+class _LLMKeyword(BaseModel):
+    phrase: str = Field(description="The search phrase, as a buyer types it into Amazon search.")
+    role: KeywordRole = Field(
+        description="audience: who the book is for; occasion: when or why it is bought; theme: "
+        "a motif drawn in the book."
+    )
+    motifs: list[str] = Field(
+        description="For a theme keyword: what a page must show to fit it, in lowercase English, "
+        "with the words the page scenes use; one entry per alternative, e.g. ['santa truck'] for "
+        "'santa truck coloring pages', ['puppy', 'kitten'] for 'cute animals'. Empty otherwise."
+    )
+
+
 class _LLMBook(BaseModel):
     title: str = Field(description="Book title for the Amazon KDP listing.")
     subtitle: str = Field(description="Subtitle; may be empty.")
@@ -80,7 +95,7 @@ class _LLMBook(BaseModel):
     about: str = Field(description="Description: 2-3 sentences about what is inside the book.")
     benefits: list[str] = Field(description="3-5 short benefit points for the buyer.")
     closing: str = Field(description="One closing sentence with a reason to buy.")
-    keywords: list[str] = Field(description="Up to 7 search keywords or short phrases.")
+    keywords: list[_LLMKeyword] = Field(description="Exactly 7 search phrases with their role.")
 
 
 class _LLMPage(BaseModel):
@@ -183,13 +198,25 @@ characters.
   In these texts use only <b>, <i> and <u>, sparingly and without attributes; no other HTML, no \
 emojis, no URLs or contact details, no prices or words like "free" or "sale", no requests for \
 reviews, no "buy now", no claims like "bestseller", no keyword lists, no mention of AI.
-- Keywords: exactly {max_keywords} short phrases that buyers would type, each at most \
-{keyword_chars} characters. They carry what the title and subtitle leave out, so plan them:
-  - 2-3 for other audiences: for children, age ranges that overlap the target ages (e.g. \
-"kids ages 5-8" or "ages 4-8" for ages 6-8), girls and boys, a school stage such as preschool or \
-kindergarten; for adults, e.g. teens and adults or seniors;
-  - 1-2 for buying occasions and uses (a gift, a holiday, travel, quiet time, relaxation);
-  - the rest for other words buyers use for the theme and its motifs (synonyms, sub-themes).
+- Keywords: exactly {max_keywords} search phrases, each at most {keyword_chars} characters. A \
+keyword is not a description of the book: it is what a buyer types into Amazon search when \
+looking for a book like this one, in common words, as a whole query; repeating \
+"{coloring_book}" is fine when the query has it. A good set for a Christmas truck book for ages \
+6-8: "christmas {coloring_book} for boys", "truck {coloring_book} for kids ages 4-8", \
+"christmas tree truck {coloring_book}", "stocking stuffers for kids", "christmas gifts for kids \
+who love trucks", "santa truck coloring pages", "cute animals christmas {coloring_book}". Never \
+an invented or poetic phrase that nobody searches for (bad, from real books: "magical equine \
+friends", "snowy tire track adventures", "stocking surprises", "yuletide animals", "bold simple \
+outlines"). They carry what the title and subtitle leave out, so plan them by role:
+  - audience, 2-3: for children, age ranges that overlap the target ages (e.g. "kids ages 5-8" \
+or "ages 4-8" for ages 6-8), girls and boys, a school stage such as preschool or kindergarten; \
+for adults, e.g. teens and adults or seniors;
+  - occasion, 1-2: buying occasions and uses (a gift, a holiday, travel, quiet time, \
+relaxation);
+  - theme, the rest: the words buyers search for the theme and its motifs (synonyms, \
+sub-themes). A theme keyword must match the inside of the book: it names a motif that is drawn \
+on several of the pages above, never one that is missing or only in the background. Give its \
+motifs with the words the page scenes use for them, so the program can check them.
   Every keyword adds at least one word that is not in the title or subtitle. No keyword may \
 differ from another only in spacing, punctuation, capitalization, word order or plural. No \
 trademarks, brand or character names, quality claims ("best"), time-limited words ("new", "on \
@@ -494,6 +521,11 @@ def _unique_pages(pages: list[_LLMPage]) -> list[_LLMPage]:
     return result
 
 
+def _plan(phrase: str, keyword: _LLMKeyword) -> KeywordPlan:
+    motifs = _clean_list([m.casefold() for m in keyword.motifs]) if keyword.role == "theme" else []
+    return KeywordPlan(phrase=phrase, role=keyword.role, motifs=motifs)
+
+
 def _metadata(book: _LLMBook) -> tuple[BookMetadata, list[str]]:
     """Metadane z odpowiedzi modelu i usterki HTML w częściach opisu (FR-03).
 
@@ -512,11 +544,17 @@ def _metadata(book: _LLMBook) -> tuple[BookMetadata, list[str]]:
     benefits = [b for b in (clean(item) for item in book.benefits) if plain_text(b)]
     closing = clean(book.closing)
     description = " ".join(t for t in (plain_text(headline), plain_text(about)) if t)
+    keywords = _clean_list([k.phrase for k in book.keywords])[:KDP_MAX_KEYWORDS]
+    roles: dict[str, _LLMKeyword] = {}
+    for k in book.keywords:
+        roles.setdefault(k.phrase.strip().casefold(), k)
+    plan = [_plan(phrase, roles[phrase.casefold()]) for phrase in keywords]
     metadata = BookMetadata(
         title=book.title,
         subtitle=book.subtitle,
         description=description,
-        keywords=_clean_list(book.keywords)[:KDP_MAX_KEYWORDS],
+        keywords=keywords,
+        keyword_plan=plan,
         headline=headline or None,
         about=about or None,
         benefits=benefits,
@@ -545,6 +583,15 @@ def _respell(text: str, spelling: Mapping[str, str]) -> tuple[str, list[str]]:
     return pattern.sub(fix, text), changes
 
 
+def _respelled_plan(plan: list[KeywordPlan], spelling: Mapping[str, str]) -> list[KeywordPlan]:
+    """Plan słów kluczowych w pisowni rynku; słowa, które po poprawce się pokrywają, raz."""
+    result: dict[str, KeywordPlan] = {}
+    for k in plan:
+        phrase = _respell(k.phrase, spelling)[0]
+        result.setdefault(phrase.casefold(), k.model_copy(update={"phrase": phrase}))
+    return list(result.values())
+
+
 def apply_spelling(
     book: BookMetadata, spelling: Mapping[str, str]
 ) -> tuple[BookMetadata, list[str]]:
@@ -570,6 +617,7 @@ def apply_spelling(
             "subtitle": fixed(book.subtitle),
             "description": fixed(book.description),
             "keywords": _clean_list([fixed(k) for k in book.keywords]),
+            "keyword_plan": _respelled_plan(book.keyword_plan, lowered),
             "headline": maybe(book.headline),
             "about": maybe(book.about),
             "benefits": [fixed(b) for b in book.benefits],
@@ -615,6 +663,52 @@ def keyword_issues(book: BookMetadata) -> list[str]:
 def missing_audience(book: BookMetadata, audience: str) -> bool:
     """Czy podtytuł nie podaje odbiorców z frazy rynku (np. „for Kids Ages 6–8”)."""
     return not set(_words(audience)) <= set(_words(book.subtitle))
+
+
+KEYWORD_MOTIF_MIN_PAGES = 2
+
+
+def _motif_words(text: str) -> set[str]:
+    return set(_words(text))
+
+
+def keyword_support(ideas: BookIdeas, pages: int) -> list[str]:
+    """Słowa kluczowe tematu z motywem, którego strony książki nie pokazują (FR-03); ostrzeżenia.
+
+    Słowo kluczowe ma odpowiadać temu, co kupujący wpisuje w wyszukiwarkę, ale nie może
+    obiecywać czegoś, czego w środku nie ma. Model podaje przy słowie tematu motywy tak, jak
+    w scenach, jako warianty („cute animals”: puppy albo kitten); kod liczy strony książki
+    (pierwsze `pages` pomysłów), których tytuł, scena, przedmioty albo postać zawierają
+    wszystkie słowa któregoś motywu („santa truck”: santa i truck). Motyw z `theme_anchors` jest
+    w temacie książki, więc przechodzi. Słowa spoza planu (np. dopisane ręcznie w
+    `ideas.json`) i słowa odbiorców lub okazji program pomija.
+    """
+    book = ideas.book
+    current = {k.casefold() for k in book.keywords}
+    anchors = [_motif_words(a) for a in ideas.theme_anchors]
+    texts = [
+        _motif_words(" ".join([p.title, p.scene, *p.elements, p.subject or ""]))
+        for p in ideas.pages[:pages]
+    ]
+    needed = min(KEYWORD_MOTIF_MIN_PAGES, len(texts))
+    issues: list[str] = []
+    for k in book.keyword_plan:
+        if k.role != "theme" or k.phrase.casefold() not in current:
+            continue
+        motifs = [w for w in (_motif_words(m) for m in k.motifs) if w]
+        if not motifs:
+            issues.append(f"„{k.phrase}” (słowo tematu bez motywu)")
+            continue
+        if any(words <= anchor for words in motifs for anchor in anchors if anchor):
+            continue
+        shown = sum(any(words <= text for words in motifs) for text in texts)
+        if shown < needed:
+            listed = ", ".join(k.motifs)
+            issues.append(
+                f"„{k.phrase}” (motyw „{listed}” na {shown} z {len(texts)} stron, "
+                f"najmniej {needed})"
+            )
+    return issues
 
 
 def _page_id(index: int) -> str:

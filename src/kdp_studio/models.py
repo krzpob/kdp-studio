@@ -70,6 +70,24 @@ class BookSpec(BaseModel):
 KDP_MAX_KEYWORDS = 7
 
 
+KeywordRole = Literal["audience", "occasion", "theme"]
+
+
+class KeywordPlan(BaseModel):
+    """Rola słowa kluczowego (FR-03): kto szuka, przy jakiej okazji albo jakiego motywu.
+
+    Słowo tematu (`theme`) podaje motywy po angielsku tak, jak w scenach stron, żeby kod
+    sprawdził, że książka naprawdę je pokazuje (`ideas.keyword_support()`); „cute animals”
+    to np. `["puppy", "kitten"]`.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    phrase: NonEmptyStr
+    role: KeywordRole
+    motifs: list[NonEmptyStr] = Field(default_factory=list)
+
+
 class BookMetadata(BaseModel):
     """Metadane pod listing KDP (FR-03)."""
 
@@ -86,6 +104,9 @@ class BookMetadata(BaseModel):
     about: str | None = None
     benefits: list[NonEmptyStr] = Field(default_factory=list)
     closing: str | None = None
+    # Role słów kluczowych od modelu (od 02.12.2026); w starszych plikach pusta. Słowo, którego
+    # nie ma już w `keywords` (np. poprawione ręcznie), program pomija.
+    keyword_plan: list[KeywordPlan] = Field(default_factory=list)
 
 
 class PageIdea(BaseModel):
