@@ -22,10 +22,11 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: true
-      - run: uv sync --locked --extra ui  # mypy sprawdza też ui/ (FR-25)
+      # mypy sprawdza też ui/ (FR-25) i sterownik Selenium (NFR-14)
+      - run: uv sync --locked --extra ui --group ui-test
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run --extra ui mypy
+      - run: uv run --extra ui --group ui-test mypy
 
   test:
     name: Testy (${{ matrix.os }}, Python ${{ matrix.python }})
@@ -64,3 +65,24 @@ jobs:
       - run: >-
           uv run --extra ui pytest tests/test_ui.py tests/test_ui_steps.py
           tests/test_ui_book_page.py tests/test_ui_books_page.py tests/test_ui_step_panel.py
+
+  # NFR-14: scenariusze @ui w Chrome, który jest w obrazie ubuntu-latest. Osobno od macierzy
+  # NFR-11, bo tylko to zadanie potrzebuje przeglądarki.
+  scenarios-ui:
+    name: Scenariusze UI (Selenium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked --extra ui --group ui-test
+      - run: uv run --extra ui --group ui-test pytest -m ui
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: scenariusze-ui
+          path: ui-artifacts/  # log UI i zrzut strony nieudanych scenariuszy
+          if-no-files-found: ignore

@@ -122,6 +122,8 @@ class ProviderSettings(_Strict):
     text: str = "openai"
     image: str = "openai"
     vision: str = "openai"  # QA (FR-07)
+    # Tylko testy (NFR-14): odpowiedzi dostawcy `fake`, ścieżka względem katalogu konfiguracji.
+    fake_responses: Path | None = None
 
 
 class ModelSettings(_Strict):

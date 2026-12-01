@@ -20,6 +20,11 @@ from kdp_studio.providers.base import (
 
 Responder = Callable[[str, str], Any]
 
+# Zużycie jednego wywołania, to samo u każdego fałszywego dostawcy.
+TEXT_USAGE = Usage(input_tokens=100, output_tokens=50)
+IMAGE_USAGE = Usage(input_tokens=10, output_tokens=100)
+VISION_USAGE = Usage(input_tokens=1000, output_tokens=20)
+
 
 @dataclass
 class TextCall:
@@ -41,7 +46,7 @@ class FakeTextProvider:
     routes: dict[str, Any | Responder] = field(default_factory=dict)
     name: str = "fake"
     model: str = "fake-text"
-    usage_per_call: Usage = field(default_factory=lambda: Usage(input_tokens=100, output_tokens=50))
+    usage_per_call: Usage = TEXT_USAGE
     calls: list[TextCall] = field(default_factory=list)
 
     def complete_json(self, system: str, user: str, schema: type[SchemaT]) -> tuple[SchemaT, Usage]:
@@ -105,7 +110,7 @@ class FakeImageProvider:
     aspects: list[str] = field(default_factory=lambda: ["1:1", "3:4"])
     size: tuple[int, int] = (96, 128)
     fail: Callable[[ImageRequest], ProviderError | None] | None = None
-    usage_per_call: Usage = field(default_factory=lambda: Usage(input_tokens=10, output_tokens=100))
+    usage_per_call: Usage = IMAGE_USAGE
     requests: list[ImageRequest] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -137,9 +142,7 @@ class FakeVisionProvider:
     respond: VisionResponder | None = None
     name: str = "fake"
     model: str = "fake-vision"
-    usage_per_call: Usage = field(
-        default_factory=lambda: Usage(input_tokens=1000, output_tokens=20)
-    )
+    usage_per_call: Usage = VISION_USAGE
     calls: list[str] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 

@@ -2,26 +2,21 @@
 
 from __future__ import annotations
 
-import io
 import json
 import re
-import threading
-from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 import yaml
-from PIL import Image, ImageDraw
 
 from kdp_studio.cli import ExitCode, main
 from kdp_studio.pipeline.interior import INTERIOR_FILE
 from kdp_studio.pipeline.manifest import MANIFEST_FILE, ManifestWriter, sha256_bytes
 from kdp_studio.pipeline.pdf import read_bilevel_pages
-from kdp_studio.providers.base import ImageRequest, ImageResult
-from kdp_studio.providers.fake import FakeImageProvider, FakeTextProvider
 from tests.conftest import llm_ideas_response
 from tests.scenariusze.driver import BookState, PageState, Price, Result
+from tests.scenariusze.fakes import Fakes
 
 OUTPUT_DIR = Path("output")
 PRICE_LINE = re.compile(
@@ -30,55 +25,14 @@ PRICE_LINE = re.compile(
 )
 
 
-def numbered_png(number: int, size: tuple[int, int]) -> bytes:
-    """Ramka z zębami w miejscach jedynek z zapisu dwójkowego `number` (do 255).
-
-    Zęby są połączone z ramką, bo osobne kwadraty usunęłoby odszumianie (FR-06), a gotowe
-    strony byłyby takie same. Środek jest pusty, więc grafika nadaje się też na ramkę FR-14.
-    """
-    width, height = size
-    image = Image.new("L", size, 255)
-    draw = ImageDraw.Draw(image)
-    draw.rectangle((4, 4, width - 5, height - 5), outline=0, width=3)
-    for bit in range(8):
-        if number >> bit & 1:
-            x = 12 + 9 * bit
-            draw.rectangle((x, 4, x + 5, 20), fill=0)
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return buffer.getvalue()
-
-
-@dataclass
-class NumberedImageProvider(FakeImageProvider):
-    """Fałszywe grafiki, z których każda jest inna: widać, które strony są nowe."""
-
-    count: int = 0
-    _count_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-
-    def generate(self, req: ImageRequest) -> ImageResult:
-        result = super().generate(req)
-        with self._count_lock:
-            self.count += 1
-            number = self.count
-        png = numbered_png(number, self.size)
-        return ImageResult(png, result.width, result.height, result.usage)
-
-
 def file_sha256(path: Path) -> str | None:
     return sha256_bytes(path.read_bytes()) if path.is_file() else None
 
 
 class CliDriver:
-    def __init__(
-        self,
-        capsys: pytest.CaptureFixture[str],
-        text: FakeTextProvider,
-        images: FakeImageProvider,
-    ) -> None:
+    def __init__(self, capsys: pytest.CaptureFixture[str], fakes: Fakes) -> None:
         self._capsys = capsys
-        self._text = text
-        self._images = images
+        self._fakes = fakes
 
     def new_book(
         self, theme: str, pages: int, *, max_cost: str | None = None, strict: bool = False
@@ -103,7 +57,7 @@ class CliDriver:
         response = llm_ideas_response(300)
         for page in response["pages"]:
             page.update(scene=f"{name}: {page['scene']}", cast=[name])
-        self._text.routes["_LLMIdeas"] = response
+        self._fakes.answer("_LLMIdeas", response)
         path = Path("bohater.md")
         path.write_text(f"# Look\n{look}\n\n# Name\n{name}\n", encoding="utf-8")
         args = ["generate", "--theme", theme, "--pages", str(pages), "--character", f"@{path}"]
@@ -155,7 +109,7 @@ class CliDriver:
         )
 
     def api_calls(self) -> int:
-        return len(self._text.calls) + len(self._images.requests)
+        return self._fakes.calls()
 
     def _run(self, *args: str) -> Result:
         self._capsys.readouterr()  # tylko komunikaty tego polecenia

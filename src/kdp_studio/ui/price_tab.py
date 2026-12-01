@@ -26,6 +26,11 @@ PRICE_KEY = "price_value"
 PRICE_LABEL = "Twoja cena"
 
 
+def market_key(market: str) -> str:
+    """Klucz ramki z cenami na jednym rynku (NFR-14)."""
+    return f"price_market_{market}"
+
+
 class PageProgress:
     """Port `Progress` (D11) usługi wołanej w procesie UI: komunikaty od razu na stronie."""
 
@@ -75,7 +80,7 @@ def price_tab(state: BookState) -> None:
             st.error(plain(line))
         return
     for item in result.markets:
-        with st.container(border=True):
+        with st.container(border=True, key=market_key(item.quote.market)):
             _market(result, item)
     source = plain(f"Szacunek z tabel KDP (sprawdzone {config.markets.checked}).")
     calculator = config.markets.sources.get("calculator")

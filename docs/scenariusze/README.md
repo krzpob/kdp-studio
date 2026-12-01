@@ -1,6 +1,6 @@
 # NFR-14: Scenariusze użycia w Gherkinie 🟡
 
-Przypadki użycia KDP Studio zapisane jako scenariusze Gherkin (`*.feature`, po polsku) i uruchamiane przez `pytest-bdd` na kilku interfejsach: CLI i usługi (D11) dziś, przeglądarkowy UI z FR-25 ([`../ui.md`](../ui.md)) od etapu UI-3. Ten sam scenariusz przechodzi przez każdy interfejs, który go obsługuje, więc UI nie może rozjechać się z CLI (zasada 1 z FR-25: UI robi tylko to, co umie CLI). Ustalone 29.11.2026.
+Przypadki użycia KDP Studio zapisane jako scenariusze Gherkin (`*.feature`, po polsku) i uruchamiane przez `pytest-bdd` na kilku interfejsach: CLI, usługi (D11) i przeglądarkowy UI z FR-25 ([`../ui.md`](../ui.md)). Ten sam scenariusz przechodzi przez każdy interfejs, który go obsługuje, więc UI nie może rozjechać się z CLI (zasada 1 z FR-25: UI robi tylko to, co umie CLI). Ustalone 29.11.2026.
 
 Ten dokument jest częścią specyfikacji z `requirements.md` (§11, NFR-14) i obowiązują w nim te same identyfikatory.
 
@@ -9,7 +9,7 @@ Ten dokument jest częścią specyfikacji z `requirements.md` (§11, NFR-14) i o
 1. **Przypadki użycia, nie szczegóły.** 10–15 głównych ścieżek użytkownika (nowa książka, ponowne generowanie, limit kosztu, odrzucenie przez QA, chroniona nazwa w temacie, okładka, A+, cena). Szczegóły zachowania zostają w zwykłych testach pytest (NFR-03); scenariusz ich nie powtarza.
 2. **Po polsku**, jak specyfikacja: każdy plik zaczyna się od `# language: pl` (słowa kluczowe Gherkina: `Funkcja`, `Scenariusz`, `Zakładając`, `Kiedy`, `Wtedy`, `Oraz`, `Ale`).
 3. **Specyfikacja i test w jednym.** Pliki `*.feature` leżą w `docs/scenariusze/` i są częścią dokumentacji; każdy scenariusz ma tag z identyfikatorem wymagania (`@FR-17`), a zmiana zachowania zaczyna się od zmiany scenariusza. Scenariusz wymagania, którego jeszcze nie ma w programie, dostaje tag `@planowane` (niżej).
-4. **Bez płatnych wywołań.** Scenariusze używają tylko fałszywych dostawców (`providers/fake.py`), także w UI: proces CLI uruchamiany przez UI dostaje katalog konfiguracji testów (`KDP_STUDIO_CONFIG_DIR`) z dostawcami `fake` z rejestru (`providers/registry.py`) i przygotowanymi odpowiedziami z pliku.
+4. **Bez płatnych wywołań.** Scenariusze używają tylko fałszywych dostawców (`providers/fake.py`), także w UI: UI i procesy kroków dostają katalog konfiguracji testów (`KDP_STUDIO_CONFIG_DIR`) z dostawcami `fake` z rejestru (`providers/registry.py`) i przygotowanymi odpowiedziami z pliku (niżej, „Fałszywi dostawcy”).
 5. **Kroki opisują zamiar, nie kliknięcia.** „Kiedy generuję ponownie stronę 7”, a nie „Kiedy klikam przycisk w trzecim wierszu”. Jak to zrobić, wie sterownik.
 
 ## Sterowniki
@@ -20,7 +20,7 @@ Jeden zestaw kroków (`tests/scenariusze/steps/`) woła interfejs `Driver` (np. 
 |---|---|---|---|
 | `@cli` | CLI | `cli.main([...])` w procesie, fałszywi dostawcy jak w `tests/test_cli.py` | zawsze, w `uv run pytest` i w CI na wszystkich systemach |
 | `@uslugi` | Usługi (D11) | woła funkcje z `services/` bez CLI i konsoli; akcje bez usługi (nowa książka, ponowne generowanie) robi na razie sterownik CLI | zawsze, razem z `@cli` |
-| `@ui` | Selenium | `kdp-studio ui` na wolnym porcie `127.0.0.1`, przeglądarka bez okna (Chrome headless), kroki przez stronę | osobno: `uv run pytest -m ui` i osobne zadanie CI na Linuksie |
+| `@ui` | Selenium | `kdp-studio ui` na wolnym porcie `127.0.0.1`, przeglądarka bez okna (Chrome headless), kroki przez stronę | osobno: `uv run --extra ui --group ui-test pytest -m ui` (potrzebny Chrome) i osobne zadanie CI na Linuksie |
 
 - Scenariusz z kilkoma tagami przechodzi przez każdy z tych sterowników. `@uslugi` dostaje scenariusz, w którym krok „Kiedy” albo sprawdzana akcja ma już usługę; kolejna usługa to nadpisana metoda w `service_driver.py` i tag w scenariuszach, które obejmuje. Domyślne uruchomienie pomija sterownik UI (`-m "not ui"` w `pyproject.toml`), więc lokalne `uv run pytest` nie potrzebuje przeglądarki.
 - Tagi `@cli`, `@uslugi` i `@ui` nie są znacznikami całego testu. `pytest-bdd` domyślnie tak je zamienia, ale wtedy scenariusz z `@cli` i `@ui` zniknąłby z domyślnego uruchomienia także dla CLI. Wtyczka `tests/scenariusze/tags.py` daje więc testowi parametr `driver_name` z jedną wartością na interfejs (`…[cli]`, `…[uslugi]`, `…[ui]`) i dopiero ta wartość ma znacznik `cli`, `uslugi` albo `ui`.
@@ -30,7 +30,28 @@ Jeden zestaw kroków (`tests/scenariusze/steps/`) woła interfejs `Driver` (np. 
 - Strony wstępne (FR-23) są w scenariuszach włączone tak jak w programie, więc liczby stron zgadzają się z prawdziwą książką. Strony mają 30 DPI zamiast 300, żeby scenariusz trwał ułamek sekundy.
 - **Selenium:** sterowniki przeglądarki pobiera Selenium Manager, bez ręcznej instalacji. Elementy strony wskazujemy po kluczach widżetów: Streamlit dodaje klucz widżetu do HTML jako klasę z przedrostkiem `st-key-`, więc każdy widżet, którego dotyka scenariusz, ma stały `key=` (np. `key="redo-page_07"`). Nie używamy klas generowanych przez Streamlit (zmieniają się między wersjami) ani położenia na stronie.
 - **AppTest** (`streamlit.testing.v1`) zostaje do szybkich testów pojedynczych stron UI w zgłoszeniach etapów FR-25; Selenium sprawdza całe ścieżki tak, jak widzi je użytkownik.
-- Zależności `pytest-bdd` i `selenium` są w grupie `dev` (`pytest-bdd`) i w dodatku testów UI (`selenium`), żeby CI bez przeglądarki ich nie potrzebowało (NFR-11).
+- Zależności: `pytest-bdd` jest w grupie `dev`, a `selenium` w osobnej grupie `ui-test`, więc testy bez przeglądarki go nie potrzebują (NFR-11). To grupa, a nie dodatek jak `ui`, bo Selenium służy tylko testom. Instalują ją zadanie ze scenariuszami `@ui` i mypy, które sprawdza też sterownik.
+
+## Sterownik UI
+
+- **Uruchomienie** (`ui_server.py`): każdy scenariusz ma własne `kdp-studio ui` w `tmp_path`, z prawdziwym poleceniem i procesem kroku. Port i tryb bez otwierania przeglądarki ustawiają zmienne Streamlita. Test czeka, aż Streamlit zgłosi gotowość, a na końcu zamyka całą grupę procesów. Chrome jest jeden na całe uruchomienie testów.
+- **Prawdziwy klucz nie trafi do testu.** `kdp-studio ui` wczytuje `.env`, dlatego `OPENAI_API_KEY` i ścieżka własnego profilu ICC są w jego środowisku ustawione na puste. Ustawionych zmiennych, nawet pustych, `.env` nie nadpisuje.
+- **Akcje** (`ui_driver.py`): składanie i cena zaczynają się od listy książek, a każda akcja to nowa sesja przeglądarki. Nową książkę i ponowne generowanie robi na razie sterownik CLI, a stan książki sterownik czyta z jej plików. Nowa akcja w UI to nadpisana metoda i tag `@ui` w scenariuszach, które obejmuje.
+- **Wynik kroku** sterownik czyta ze słów na stronie i zamienia na kod z §9.3 według `EXIT_CODES`. „Zatrzymane”, „awaria” albo brak elementu na stronie to `RuntimeError`, więc `@planowane` takiego błędu nie ukryje.
+- **Wybór elementów:** klucz widżetu i rola ARIA (`tab`, `option`, `combobox`). `st.page_link` nie ma `key=`, więc pozycję listy książek wskazuje klucz jej ramki. Sterownik czeka na stan strony, bez stałych pauz.
+- **Po nieudanym scenariuszu** w `ui-artifacts/` (poza repozytorium) zostaje log UI i zrzut strony, a gdy UI nie ruszy, sam log. W CI to artefakt `scenariusze-ui`.
+- Selenium Manager szuka chromedrivera pasującego do zainstalowanego Chrome i w razie potrzeby go pobiera. Statystyki użycia są wyłączone (`SE_AVOID_STATS`).
+
+## Fałszywi dostawcy
+
+| Sterownik | Dostawcy |
+|---|---|
+| `@cli`, `@uslugi` | W pamięci, podmienieni w procesie testu (`MemoryFakes`) |
+| `@ui` | `fake` z rejestru, ten sam w teście, w UI i w procesie kroku (`FileFakes`, `providers/fake_file.py`) |
+
+- Dostawca `fake` działa tylko z `providers.fake_responses` w `settings.yaml`. Domyślna konfiguracja tego klucza nie ma, co sprawdza test, więc samo `--image-provider fake` to błąd konfiguracji. Komunikaty o dostępnych dostawcach go nie podają.
+- Plik JSON ma odpowiedzi `text` i `vision` według nazwy klasy schematu oraz listę `images` z kolejnymi grafikami PNG. Brak odpowiedzi albo grafiki to błąd dostawcy.
+- Każde wywołanie dopisuje wiersz do pliku `<odpowiedzi>.calls`. Dzięki temu test liczy wywołania ze wszystkich procesów, a grafiki się nie powtarzają. Grafiki może naraz generować tylko jeden proces, ale w wielu wątkach.
 
 ## Przykład
 
@@ -38,7 +59,7 @@ Jeden zestaw kroków (`tests/scenariusze/steps/`) woła interfejs `Driver` (np. 
 
 ```gherkin
 # language: pl
-@FR-17 @FR-10 @cli @uslugi
+@FR-17 @FR-10 @cli @uslugi @ui
 Funkcja: Ponowne generowanie wybranych stron
   Nieudaną stronę można narysować od nowa bez płacenia za całą książkę.
 
@@ -61,8 +82,11 @@ Funkcja: Ponowne generowanie wybranych stron
 | `tests/scenariusze/test_scenariusze.py` | Uruchamia każdy plik `.feature` z `docs/scenariusze/`, więc nowego pliku nie trzeba nigdzie dopisywać |
 | `tests/scenariusze/steps/` | Kroki; nowy moduł trzeba dopisać do `pytest_plugins` w `tests/conftest.py` |
 | `tests/scenariusze/driver.py` | Interfejs `Driver` i stan książki, który widzą kroki |
-| `tests/scenariusze/cli_driver.py` | Sterownik CLI i fałszywe grafiki, z których każda jest inna |
+| `tests/scenariusze/cli_driver.py` | Sterownik CLI |
+| `tests/scenariusze/fakes.py` | Fałszywi dostawcy w pamięci i w pliku oraz grafiki, z których każda jest inna |
 | `tests/scenariusze/service_driver.py` | Sterownik usług (D11) i port `Progress`, który zapamiętuje komunikaty |
+| `tests/scenariusze/ui_driver.py` | Sterownik UI (Selenium) |
+| `tests/scenariusze/ui_server.py` | Uruchamianie i zamykanie `kdp-studio ui`; testy w `test_ui_server.py`, bez przeglądarki |
 | `tests/scenariusze/tags.py` | Wybór sterownika, tagi wymagań i `@planowane` |
 | `tests/scenariusze/test_tagi.py` | Testy tagów i reguł plików `.feature` (`# language: pl`, tag interfejsu i wymagania przy funkcji) |
 
@@ -84,5 +108,5 @@ Funkcja: Ponowne generowanie wybranych stron
 |---|---|---|
 | 1 ✅ | `pytest-bdd`, katalogi, interfejs `Driver`, sterownik CLI i pierwsze 3–5 scenariuszy | #99 |
 | 1a ✅ | Sterownik usług (`@uslugi`): cena i składanie książki przez `services/` (D11) | #105 |
-| 2 ⬜ | Sterownik Selenium (po UI-3, #88): uruchamianie UI w teście, fałszywi dostawcy w procesie CLI, zadanie CI | #100 |
-| dalej | Każdy etap FR-25 od UI-3 dopisuje tag `@ui` i kroki sterownika dla scenariuszy, które obejmuje | zgłoszenia etapów |
+| 2 ✅ | Sterownik Selenium (po UI-3, #88): uruchamianie UI w teście, dostawca `fake` z pliku, zadanie CI, pierwsze scenariusze `@ui` (składanie po ponownym generowaniu i cena) | #100 |
+| dalej | Każdy następny etap FR-25 dopisuje tag `@ui` i kroki sterownika dla scenariuszy, które obejmuje | zgłoszenia etapów |

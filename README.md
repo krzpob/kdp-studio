@@ -277,9 +277,10 @@ uv run pytest                           # wszystkie testy razem ze scenariuszami
 uv run pytest tests/scenariusze         # same scenariusze i testy ich tagów
 uv run pytest -m "FR-17 and not ui"     # scenariusze jednego wymagania
 uv run --extra ui pytest tests/test_ui_book_page.py tests/test_ui_books_page.py tests/test_ui_step_panel.py   # strony UI (FR-25); bez dodatku ui te testy się pomijają
+uv run --extra ui --group ui-test pytest -m ui   # scenariusze przez UI w Chrome bez okna
 ```
 
-Główne ścieżki użytkownika są zapisane po polsku w Gherkinie, w plikach [`docs/scenariusze/*.feature`](docs/scenariusze/README.md). `pytest-bdd` uruchamia je przez CLI, a scenariusze z tagiem `@uslugi` także bezpośrednio przez usługi (`services/`, D11). Dostawcy są fałszywi, więc testy nic nie kosztują. Scenariusz z tagiem `@planowane` opisuje wymaganie, którego jeszcze nie ma w programie, i jest w wyniku jako `XFAIL`. Jak dopisać scenariusz, kroki i sterownik, opisuje [`docs/scenariusze/README.md`](docs/scenariusze/README.md).
+Główne ścieżki użytkownika są zapisane po polsku w Gherkinie, w plikach [`docs/scenariusze/*.feature`](docs/scenariusze/README.md). `pytest-bdd` uruchamia je przez CLI, scenariusze z tagiem `@uslugi` także bezpośrednio przez usługi (`services/`, D11), a scenariusze z tagiem `@ui` przez prawdziwe `kdp-studio ui` w Chrome (Selenium). Te ostatnie biegną osobno i potrzebują zainstalowanego Chrome, a po błędzie zostawiają log UI i zrzut strony w `ui-artifacts/`. Dostawcy są fałszywi, więc testy nic nie kosztują. Scenariusz z tagiem `@planowane` opisuje wymaganie, którego jeszcze nie ma w programie, i jest w wyniku jako `XFAIL`. Jak dopisać scenariusz, kroki i sterownik, opisuje [`docs/scenariusze/README.md`](docs/scenariusze/README.md).
 
 ## Kontrola przed commitem (NFR-13)
 
@@ -288,4 +289,4 @@ uv run pre-commit install           # raz na klon repozytorium
 uv run pre-commit run --all-files   # ręcznie, na całym repozytorium
 ```
 
-Przed każdym commitem [pre-commit](https://pre-commit.com/) sprawdza, czy `uv.lock` zgadza się z `pyproject.toml`, i uruchamia `ruff check --fix`, `ruff format` i `mypy`, każde tylko wtedy, gdy commit zmienia pliki, których dotyczy. Gdy ruff coś poprawi, commit się zatrzymuje: obejrzyj poprawki, dodaj je przez `git add` i zrób commit jeszcze raz. `mypy` sprawdza też `ui/`, więc jego hook doinstalowuje dodatek `ui` (ręcznie: `uv run --extra ui mypy`). Wersje narzędzi pochodzą z `uv.lock`, tak jak w CI. Testów hooki nie uruchamiają, robi to CI.
+Przed każdym commitem [pre-commit](https://pre-commit.com/) sprawdza, czy `uv.lock` zgadza się z `pyproject.toml`, i uruchamia `ruff check --fix`, `ruff format` i `mypy`, każde tylko wtedy, gdy commit zmienia pliki, których dotyczy. Gdy ruff coś poprawi, commit się zatrzymuje: obejrzyj poprawki, dodaj je przez `git add` i zrób commit jeszcze raz. `mypy` sprawdza też `ui/` i sterownik Selenium, więc jego hook doinstalowuje dodatek `ui` i grupę `ui-test` (ręcznie: `uv run --extra ui --group ui-test mypy`). Wersje narzędzi pochodzą z `uv.lock`, tak jak w CI. Testów hooki nie uruchamiają, robi to CI.

@@ -40,6 +40,11 @@ PAGE_COUNTS: dict[PageStatus, str] = {
 }
 
 
+def book_key(name: str) -> str:
+    """Klucz pozycji listy (NFR-14): `st.page_link` nie ma własnego `key`."""
+    return f"open_{name}"
+
+
 @st.cache_resource
 def _to_open(book: str | None) -> list[str]:
     """Książka z `kdp-studio ui <książka>`, do zabrania raz na uruchomienie UI. Nie raz na
@@ -63,7 +68,7 @@ def books_page(args: UiArgs, book: st.Page) -> None:
     if not shown:
         st.info("Żadna książka nie ma wybranego statusu.")
     for summary in shown:
-        with st.container(border=True):
+        with st.container(border=True, key=book_key(summary.name)):
             _book(summary, book)
 
 

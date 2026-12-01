@@ -39,6 +39,7 @@ from kdp_studio.validation import plural
 BOOK_PARAM = "book"
 BOOK_KEY = "book_choice"
 TABS_KEY = "book_tabs"
+FINALIZE_TAB, PRICE_TAB = "Składanie", "Cena"
 PAGE_PX = 800  # z zapasem na widok pełnoekranowy miniatury
 COVER_PX = 2000
 LOG_EVENTS = 200
@@ -74,8 +75,8 @@ def book_page(args: UiArgs, books: st.Page) -> None:
         "Metadane i opis": _metadata,
         "A+ Content": _aplus,
         "Canva": _canva,
-        "Składanie": lambda state: finalize_tab(state, busy),
-        "Cena": price_tab,
+        FINALIZE_TAB: lambda state: finalize_tab(state, busy),
+        PRICE_TAB: price_tab,
         "Log": _log,
     }
     # `on_change="rerun"`: liczy się tylko otwarta karta, więc okładka i A+ nie spowalniają galerii.

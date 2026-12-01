@@ -27,6 +27,7 @@ from kdp_studio.validation import plural
 
 # Stałe klucze: po nich wskazują widżety testy i scenariusze przeglądarkowe (NFR-14).
 PANEL_KEY = "step_panel"
+OUTCOME_KEY = "step_outcome"
 STOP_KEY = "step_stop"
 CLOSE_KEY = "step_close"
 SIDED_KEY = "finalize_sided"
@@ -108,7 +109,8 @@ def _finished(run: StepRun) -> None:
     if run.cost_usd is not None:
         details.append(f"koszt {format_usd(run.cost_usd)}")
     text = plain(" · ".join(details))
-    st.markdown(f"**{STEP_NAMES[run.step]}** {badge(_label(outcome))} {text}")
+    with st.container(key=OUTCOME_KEY):
+        st.markdown(f"**{STEP_NAMES[run.step]}** {badge(_label(outcome))} {text}")
     _outcome(outcome)
     warnings = [message.text for message in run.messages if message.level == "warning"]
     if warnings:
