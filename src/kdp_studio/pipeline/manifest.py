@@ -10,6 +10,7 @@ książki.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -574,6 +575,15 @@ class ManifestWriter:
             for r in outcome.rejected
         ]
         page.files = PageFilesInfo(raw=_relative(outcome.raw_file, self.book_dir))
+        self.save()
+
+    def mark_regenerate(self, numbers: Iterable[int]) -> None:
+        """`images --redo`: to samo co ręczne `"action": "regenerate"` (FR-17).
+
+        Zapis jest przed pierwszą grafiką, więc przerwany przebieg dokończy kolejne `images`.
+        """
+        for number in numbers:
+            self.page(number).action = "regenerate"
         self.save()
 
     def mark_edited(self, number: int, raw_sha256: str) -> None:

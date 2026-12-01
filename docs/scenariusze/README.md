@@ -59,10 +59,11 @@ Jeden zestaw kroków (`tests/scenariusze/steps/`) woła interfejs `Driver` (np. 
 
 ```gherkin
 # language: pl
-@FR-17 @FR-10 @cli @uslugi @ui
+@FR-17 @FR-10 @cli
 Funkcja: Ponowne generowanie wybranych stron
   Nieudaną stronę można narysować od nowa bez płacenia za całą książkę.
 
+  @uslugi @ui
   Scenariusz: Generuję od nowa jedną stronę, reszta zostaje
     Zakładając, że mam gotową książkę z 24 grafikami
     Kiedy generuję ponownie stronę 7
@@ -95,7 +96,7 @@ Funkcja: Ponowne generowanie wybranych stron
 | Plik | Przypadek użycia | Wymagania |
 |---|---|---|
 | [`nowa-ksiazka.feature`](nowa-ksiazka.feature) | Od tematu do `interior.pdf` | FR-17, FR-22, FR-23 |
-| [`ponowne-generowanie.feature`](ponowne-generowanie.feature) | Jedna strona od nowa, reszta bez zmian. Do `images --redo` (#89) sterownik CLI ustawia `action: regenerate` w manifeście | FR-17, FR-10 |
+| [`ponowne-generowanie.feature`](ponowne-generowanie.feature) | Jedna strona od nowa (`images --redo`), reszta bez zmian. Nieznana strona: kod 1 bez wywołań API i bez zmian w książce (tylko `@cli`, bo w UI strony wybiera się z galerii) | FR-17, FR-10 |
 | [`limit-kosztu.feature`](limit-kosztu.feature) | Przekroczony limit: kod 3 i stan w manifeście | FR-10 |
 | [`chroniona-nazwa.feature`](chroniona-nazwa.feature) | Chroniona nazwa z `--strict`: kod 1 bez wywołań API. `@planowane` do FR-21 (#52) | FR-21 |
 | [`wlasne-sceny.feature`](wlasne-sceny.feature) | Książka z własnych scen: po jednej na stronę, w kolejności z pliku | FR-26, FR-17 |

@@ -34,7 +34,7 @@ uv run kdp-studio finalize output/dinozaury_przedszkole_kawaii_square
 ```
 
 - **Po `ideas`** (pomysły, prompty i manifest, bez grafik, więc tanio) możesz poprawić `scene` w `ideas.json`, usunąć pomysły albo zmienić ich kolejność. Pierwsze pomysły to strony, reszta to zapas. `kdp-studio ideas <katalog> --redo idea_07,idea_19` wymyśla nowe pomysły w miejsce wskazanych.
-- **Po `images`** przejrzyj `raw/`. W `manifest.json` możesz ustawić stronie `"action": "regenerate"` albo zmienić `idea_id` na pomysł z zapasu. Możesz też usunąć plik z `raw/` albo podmienić go na własną poprawioną wersję: program ją wykryje i zostawi. Kolejne `kdp-studio images` wykona tylko to, co się zmieniło.
+- **Po `images`** przejrzyj `raw/`. `kdp-studio images <katalog> --redo page_07,page_12` (albo `7,12`) rysuje wskazane strony od nowa, z tych samych pomysłów. Robi przy tym też inną brakującą pracę, jak zwykłe `images`. Nowa grafika zastępuje plik w `raw/`, także Twoją poprawioną wersję, więc jeśli chcesz ją zachować, najpierw ją skopiuj. Zamiast `--redo` możesz w `manifest.json` ustawić stronie `"action": "regenerate"` albo zmienić `idea_id` na pomysł z zapasu. Możesz też usunąć plik z `raw/` albo podmienić go na własną poprawioną wersję: program ją wykryje i zostawi. Kolejne `kdp-studio images` wykona tylko to, co się zmieniło.
 - **`finalize`** nie wywołuje API, więc możesz go powtarzać przy strojeniu obróbki w `config/ages.yaml`.
 
 Każdy krok bez zmian nic nie robi, a przerwany krok wznawiasz, uruchamiając go ponownie.
@@ -177,11 +177,14 @@ Teksty pól pisze model jednym wywołaniem, a program sprawdza zakazane w A+ sfo
 
 ```bash
 uv run kdp-studio aplus output/<książka> [--color-page] [--feature-images] [--qa] [--config-file ksiazki/kotki.yaml]
+uv run kdp-studio aplus output/<książka> --redo-feature 2,3   # nowe grafiki z modelu w kolumnach 2 i 3
 ```
 
 Z `--feature-images` (albo `aplus.features.source: generated`) każda kolumna dostaje grafikę z modelu obrazu z jedną korzyścią: grube kontury dla małych rąk, druk jednostronny, spokojna chwila bez ekranu. Motywy są w profilu wieku (`aplus_features` w `config/ages.yaml`, 3–4 na wiek, każdy wiek ma własne), a model dostaje prawdziwą stronę książki jako wzór. Program dopisuje do promptu stałe zasady: same dłonie bez twarzy, bez napisów, klejony paperback bez spirali i perforacji. Motyw o druku jednostronnym wypada w książce dwustronnej, a gdy kolumna mówi o druku, nakładka pomija ten fakt. Grafiki kosztują jak zwykłe obrazy (liczą się do `--max-cost`) i są zapamiętywane, więc ponowne uruchomienie nie płaci drugi raz. Gdy obraz się nie uda, kolumna dostaje stronę książki z ostrzeżeniem.
 
 Domyślnie każdą grafikę sprawdza model z wizją (`--qa/--no-qa`, `aplus.features.qa`). Widzi on obok siebie prawdziwą stronę i grafikę z modelu. Odrzuca napisy, twarze, inną stronę niż w książce, spiralę albo perforację i błędy wobec kryteriów motywu (`checks` w `ages.yaml`, np. czysty tył kartki i pisaki zamiast kredek w motywie o druku jednostronnym). Odrzucona grafika trafia do `aplus/rejected/` i powstaje od nowa, najwyżej `aplus.features.qa_max_retries` razy (domyślnie 2). Potem kolumna dostaje stronę książki. Grafiki zrobione wcześniej bez kontroli program sprawdza przy pierwszym uruchomieniu z `--qa`, bez rysowania ich od nowa, jeśli przejdą. Przy wgrywaniu tych grafik zaznacz w bibliotece grafik pole „AI-generated people”.
+
+Jeśli grafika kolumny Ci się nie podoba, `--redo-feature 2` (albo `2,3`) zrobi nową. Stara trafia do `aplus/rejected/`, a aktualne grafiki pozostałych kolumn i ich wyniki kontroli zostają, nawet gdy podasz inną jakość. Gdy książka ma już grafiki z modelu, `--feature-images` nie jest potrzebne. Pozostałe opcje, np. `--config-file` z tabelą porównawczą, podaj jak poprzednio, bo od nich zależy, które strony są w kolumnach. Jeśli przez to nowej grafiki potrzebują też inne kolumny, program o tym ostrzega.
 
 Tabela porównawcza bierze książki z sekcji `aplus.comparison` pliku parametrów, np. `comparison: [{asin: B0XXXXXXXX, book: ../output/swiateczne_kotki_…}]`.
 

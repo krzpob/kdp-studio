@@ -396,6 +396,8 @@ class AplusRun:
     quality: str
     feature_images: bool = False  # kolumny z grafikami z modelu (aplus.features.source)
     qa: bool = False  # kontrola grafik kolumn z modelu modelem z wizją (aplus.features.qa)
+    # `--redo-feature`: kolumny (od 1) z nową grafiką; aktualne grafiki pozostałych zostają.
+    redo_features: Sequence[int] = ()
     text_provider: TextProvider | None = None
     image_provider: ImageProvider | None = None
     vision: VisionProvider | None = None
@@ -483,13 +485,13 @@ class AplusRun:
     def _feature_quality(self) -> str:
         return self.config.settings.aplus.features.image_quality or self.quality
 
-    def _feature_sha(self, prompt: str, page: ManifestPage) -> str:
+    def _feature_sha(self, prompt: str, page: ManifestPage, quality: str) -> str:
         return _sha(
             [
                 prompt,
                 sha256_file(self.book_dir / f"{page.name}.png"),
                 self.config.settings.models.image,
-                self._feature_quality(),
+                quality,
             ]
         )
 
@@ -499,12 +501,17 @@ class AplusRun:
     def _cached_feature(
         self, column: int, theme: AplusFeatureTheme, page: ManifestPage
     ) -> AplusFeatureImage | None:
+        if column in self.redo_features:
+            return None
         previous = self.manifest.aplus.feature_images if self.manifest.aplus else []
-        sha = self._feature_sha(self._feature_prompt(theme, page), page)
+        prompt = self._feature_prompt(theme, page)
         for entry in previous:
+            # Z --redo-feature jakość dotyczy tylko nowych grafik: inna niż poprzednio nie
+            # może odnowić (płatnie) pozostałych kolumn.
+            quality = entry.quality if self.redo_features else self._feature_quality()
             if (
                 entry.column == column
-                and entry.inputs_sha256 == sha
+                and entry.inputs_sha256 == self._feature_sha(prompt, page, quality)
                 and (self.book_dir / entry.raw).is_file()
             ):
                 return entry
@@ -519,9 +526,13 @@ class AplusRun:
             if theme is not None
         ]
 
+    def _needs_check(self, cached: AplusFeatureImage) -> bool:
+        """Zapisana grafika bez kontroli; --redo-feature nie rusza pozostałych kolumn."""
+        return self.qa and cached.qa is None and not self.redo_features
+
     def _needs_work(self, column: int, theme: AplusFeatureTheme, page: ManifestPage) -> bool:
         cached = self._cached_feature(column, theme, page)
-        return cached is None or (self.qa and cached.qa is None)
+        return cached is None or self._needs_check(cached)
 
     def features_needed(self) -> bool:
         """Czy któraś kolumna potrzebuje grafiki z modelu albo kontroli (wywołanie API)."""
@@ -529,6 +540,44 @@ class AplusRun:
 
     def features_need_vision(self) -> bool:
         return self.qa and self.features_needed()
+
+    # --- Nowe grafiki wybranych kolumn (--redo-feature) ---
+
+    def redo_problems(self) -> list[str]:
+        """Dlaczego wskazane kolumny nie mogą dostać nowej grafiki z modelu."""
+        if not self.redo_features:
+            return []
+        if "features" not in self.plan.modules:
+            return ["aplus.modules nie ma modułu features"]
+        if not self.feature_images:
+            return ["kolumny pokazują strony książki; grafiki z modelu włącza --feature-images"]
+        columns = [k for k, _, _ in self._column_states()]
+        wrong = [str(k) for k in self.redo_features if k not in columns]
+        if not wrong:
+            return []
+        available = ", ".join(map(str, columns)) or "żadna"
+        return [f"bez grafiki z modelu: {', '.join(wrong)} (kolumny z modelu: {available})"]
+
+    def extra_features(self) -> list[int]:
+        """Kolumny spoza --redo-feature, które też potrzebują nowej grafiki."""
+        return [
+            k
+            for k, page, theme in self._column_states()
+            if k not in self.redo_features and self._needs_work(k, theme, page)
+        ]
+
+    def set_aside_features(self) -> list[Path]:
+        """Stare grafiki wskazanych kolumn do `aplus/rejected/`; zwraca ich nowe ścieżki.
+
+        Czyści też wynik kontroli w manifeście, który trzeba zapisać przed nowymi grafikami.
+        Po przerwanym kroku wpis starej grafiki pasuje do nowego pliku, więc bez tego
+        niesprawdzona grafika miałaby wynik poprzedniej.
+        """
+        for entry in self.manifest.aplus.feature_images if self.manifest.aplus else []:
+            if entry.column in self.redo_features:
+                entry.qa = None
+        raws = [(k, self._feature_raw(k)) for k in self.redo_features]
+        return [self._reject(k, raw) for k, raw in raws if raw.is_file()]
 
     def _check(self, theme: AplusFeatureTheme, page: ManifestPage, raw: Path) -> FeatureQAResult:
         """Kontrola grafiki kolumny modelem z wizją; koszt jak QA stron."""
@@ -550,13 +599,14 @@ class AplusRun:
             self.costs.add("qa", vision.model, usage)
         return result
 
-    def _reject(self, column: int, raw: Path) -> int:
-        """Odrzucona grafika do `aplus/rejected/features_N_tryK.png`; zwraca numer próby."""
+    def _reject(self, column: int, raw: Path) -> Path:
+        """Grafika do `aplus/rejected/features_N_tryK.png`; nie nadpisuje wcześniejszych."""
         folder = self.out / REJECTED_DIR
         folder.mkdir(parents=True, exist_ok=True)
         tries = 1 + sum(1 for _ in folder.glob(f"features_{column}_try*.png"))
-        raw.replace(folder / f"features_{column}_try{tries}.png")
-        return tries
+        while (target := folder / f"features_{column}_try{tries}.png").exists():
+            tries += 1  # użytkownik usunął część wcześniejszych prób
+        return raw.replace(target)
 
     def _feature_images(self, outcome: AplusOutcome) -> dict[int, Path]:
         """Grafiki kolumn z modelu (kolumna od 1 → plik). Z kontrolą (`qa`) odrzucona grafika
@@ -567,7 +617,7 @@ class AplusRun:
         for k, page, theme in self._column_states():
             fallback = f"kolumna {k} ({theme.label}): strona książki zamiast grafiki z modelu"
             cached = self._cached_feature(k, theme, page)
-            if cached is not None and self.qa and cached.qa is None:
+            if cached is not None and self._needs_check(cached):
                 try:
                     verdict = self._check(theme, page, self.book_dir / cached.raw)
                 except ProviderError as e:
@@ -662,7 +712,7 @@ class AplusRun:
                 page=page.name,
                 prompt=prompt,
                 raw=raw.relative_to(self.book_dir).as_posix(),
-                inputs_sha256=self._feature_sha(prompt, page),
+                inputs_sha256=self._feature_sha(prompt, page, quality),
                 model=provider.model,
                 quality=quality,
                 attempts=attempt,

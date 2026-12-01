@@ -1,8 +1,9 @@
 # language: pl
-@FR-17 @FR-10 @cli @uslugi @ui
+@FR-17 @FR-10 @cli
 Funkcja: Ponowne generowanie wybranych stron
   Nieudaną stronę można narysować od nowa bez płacenia za całą książkę.
 
+  @uslugi @ui
   Scenariusz: Generuję od nowa jedną stronę, reszta zostaje
     Zakładając, że mam gotową książkę z 24 grafikami
     Kiedy generuję ponownie stronę 7
@@ -12,3 +13,10 @@ Funkcja: Ponowne generowanie wybranych stron
     Oraz strona 7 ma nową grafikę
     Oraz pozostałe strony są bez zmian
     Oraz koszt książki wzrósł o koszt jednej grafiki
+
+  Scenariusz: Nieznana strona niczego nie generuje
+    Zakładając, że mam gotową książkę z 24 grafikami
+    Kiedy próbuję wygenerować ponownie stronę 99
+    Wtedy wynik to „błąd danych”
+    Oraz komunikat wymienia „99”
+    Oraz książka jest bez zmian, a próba nic nie kosztowała

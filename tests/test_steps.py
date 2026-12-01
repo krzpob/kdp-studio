@@ -182,6 +182,92 @@ def test_action_regenerate(images: FakeImageProvider) -> None:
     assert (BOOK / "page_02.png").exists()
 
 
+def test_redo_pages(images: FakeImageProvider) -> None:
+    """`images --redo`: nowe grafiki tych samych pomysłów, bez edycji manifestu."""
+    _book()
+    before = _manifest()["pages"]
+    images.requests.clear()
+    # Różne zapisy tej samej strony to jedna grafika.
+    assert main(["images", ARG, "--redo", "page_03, 1,03", "--concurrency", "1"]) == ExitCode.OK
+    assert [r.prompt for r in images.requests] == [before[0]["prompt"], before[2]["prompt"]]
+    pages = _manifest()["pages"]
+    assert [(p["status"], p["action"], p["attempts"]) for p in pages] == [
+        ("raw_ok", None, 2),
+        ("ok", None, 1),
+        ("raw_ok", None, 2),
+    ]
+    assert pages[1] == before[1]
+    assert not (BOOK / "page_01.png").exists()  # nieaktualna strona nie trafi do Canvy
+    images.requests.clear()
+    assert main(["images", ARG]) == ExitCode.OK  # --redo działa raz
+    assert images.requests == []
+
+
+@pytest.mark.parametrize(
+    ("redo", "message"),
+    [
+        (
+            "page_02,page_99,0,x",
+            "--redo: nie ma stron page_99, 0, x (książka ma strony od page_01 do page_03)",
+        ),
+        ("front_title,²", "--redo: nie ma stron front_title, ²"),
+        (" , ", "--redo: podaj strony, np. page_07,page_12"),
+    ],
+)
+def test_redo_unknown_page_changes_nothing(
+    images: FakeImageProvider,
+    capsys: pytest.CaptureFixture[str],
+    redo: str,
+    message: str,
+) -> None:
+    _book()
+    before = _manifest()
+    images.requests.clear()
+    assert main(["images", ARG, "--redo", redo]) == ExitCode.VALIDATION_ERROR
+    assert message in capsys.readouterr().err
+    assert images.requests == []
+    assert _manifest() == before
+
+
+def test_redo_over_the_limit_changes_nothing(images: FakeImageProvider) -> None:
+    _book()
+    before = _manifest()
+    images.requests.clear()
+    args = ["images", ARG, "--redo", "2", "--max-cost", str(before["cost_usd"])]
+    assert main(args) == ExitCode.BUDGET_EXCEEDED
+    assert images.requests == []
+    assert _manifest() == before
+    assert (BOOK / "page_02.png").is_file()
+
+
+def test_redo_replaces_the_users_own_raw_file(images: FakeImageProvider) -> None:
+    _book()
+    (BOOK / "raw" / "page_01.png").write_bytes(make_png(80, 120, frame=True))
+    assert main(["images", ARG]) == ExitCode.OK
+    assert _manifest()["pages"][0]["edited_by_user"] is True
+    images.requests.clear()
+    assert main(["images", ARG, "--redo", "1"]) == ExitCode.OK
+    assert len(images.requests) == 1
+    assert _manifest()["pages"][0]["edited_by_user"] is False
+
+
+def test_interrupted_redo_is_finished_by_the_next_run(
+    images: FakeImageProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _book()
+    broken = FakeImageProvider(fail=lambda req: ProviderError("brak środków"))
+    monkeypatch.setattr(cli, "create_image_provider", lambda name, model: broken)
+    args = ["images", ARG, "--redo", "1,3", "--concurrency", "1"]
+    assert main(args) == ExitCode.PROVIDER_ERROR
+    assert [p["action"] for p in _manifest()["pages"]] == ["regenerate", None, "regenerate"]
+
+    fixed = FakeImageProvider()
+    monkeypatch.setattr(cli, "create_image_provider", lambda name, model: fixed)
+    assert main(["images", ARG]) == ExitCode.OK
+    assert len(fixed.requests) == 2
+    assert _statuses() == ["raw_ok", "ok", "raw_ok"]
+
+
 def test_changed_idea_id_uses_the_reserve_idea(images: FakeImageProvider) -> None:
     _book()
     data = _manifest()

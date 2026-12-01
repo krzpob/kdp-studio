@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -12,7 +11,7 @@ import yaml
 
 from kdp_studio.cli import ExitCode, main
 from kdp_studio.pipeline.interior import INTERIOR_FILE
-from kdp_studio.pipeline.manifest import MANIFEST_FILE, ManifestWriter, sha256_bytes
+from kdp_studio.pipeline.manifest import ManifestWriter, sha256_bytes
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from tests.conftest import llm_ideas_response
 from tests.scenariusze.driver import BookState, PageState, Price, Result
@@ -64,15 +63,7 @@ class CliDriver:
         return self._run(*args, "--age", "przedszkole", "--style", "kawaii")
 
     def redo_pages(self, pages: list[int]) -> Result:
-        # Do czasu `images --redo` (#89) użytkownik zaznacza strony w manifeście (FR-17).
-        book = self._book_dir()
-        path = book / MANIFEST_FILE
-        data = json.loads(path.read_text(encoding="utf-8"))
-        for page in data["pages"]:
-            if page["page"] in pages:
-                page["action"] = "regenerate"
-        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        return self._run("images", str(book))
+        return self._run("images", str(self._book_dir()), "--redo", ",".join(map(str, pages)))
 
     def finish_book(self) -> Result:
         return self._run("finalize", str(self._book_dir()))

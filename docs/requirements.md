@@ -30,14 +30,14 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-14 | ✅ | #30, #46 | Poza MVP. Specyfikacja: #16. Czcionka Fredoka (OFL), układ zapasowy z grafiką pierwszej strony. Polecenie `belongs-to` i krok `generate --belongs-to-page` między `images` a `finalize` (zmiana z 17.11). |
 | FR-15 | ✅ | #31, #32, #39, #40, #41, #47, #97 | Poza MVP. Specyfikacja: #17. Trzy etapy zrobione: geometria, szablon, układ, CMYK i PDF; kolorowy przód z modelu; tył z grzbietem z modelu z kontrolą styku, wybór stron i QA modelem z wizją, opis na tyle. `generate --cover` jako ostatni krok generowania. Opcjonalny pas na grzbiecie zamiast wygładzenia styku, `--spine-band` (#67). Kryterium wyjścia etapu 1b (plik przyjęty przez KDP) czeka na próbę. |
 | FR-16 | ✅ | #65 | Poza MVP. Specyfikacja: #18. Polecenie `price` (gotowa książka albo `--format`/`--pages`), sekcja `pricing` w manifeście i linia z ceną po kroku 3. Dane cenowe w `config/markets.yaml` (FR-19). |
-| FR-17 | ✅ | #23, #24 | |
+| FR-17 | ✅ | #23, #24, #114 | Nowe grafiki wybranych stron bez edycji manifestu: `images --redo` (#89). |
 | FR-18 | ⬜ | | Poza MVP. Specyfikacja: #25. |
 | FR-19 | ✅ | #56 | Poza MVP. Specyfikacja: #42. Rynek docelowy Amazona (`--market`), dane rynków w `config/markets.yaml`. Rynki poza US i UK piszą napisy czcionką Baloo 2 (Fredoka nie ma polskich liter); JP czeka na czcionkę z japońskimi znakami. |
 | FR-20 | ✅ | #61 | Poza MVP. Specyfikacja: #44. Plik parametrów książki `--config-file`, flagi mają pierwszeństwo. |
 | FR-21 | ⬜ | | Specyfikacja: #51. Chronione nazwy w temacie jako inspiracja, kontrola tekstów w kodzie (`config/protected_names.yaml`) i kryterium QA. Uzupełnia FR-03, FR-03a, FR-07 i NFR-12. |
 | FR-22 | ✅ | #59 | Poza MVP (etap 2 roadmapy). Specyfikacja: #53. `interior.pdf` składany przez program w `finalize`, druk jednostronny jako opcja (domyślnie włączony). |
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
-| FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. |
+| FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. Nowe grafiki wybranych kolumn, `aplus --redo-feature` (#89): ✅ #114. |
 | FR-25 | 🟡 | #109, #110, #112 | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki z przeglądarki z planem kosztu przed płatną akcją. Zrobione etapy UI-2 (#87), UI-1 (#86) i UI-3 (#88): `kdp-studio ui` z listą i podglądem książek, składaniem książki w osobnym procesie i ceną, bez wywołań API. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
 | FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52). |
 | FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Kontrola chronionych nazw w opisach czeka na FR-21 (#52). |
@@ -315,6 +315,14 @@ Użytkownik przegląda `raw/` i zmienia `manifest.json`. Następne `kdp-studio i
 - usunięty plik z `raw/`: strona zostaje wygenerowana ponownie.
 
 Po wykonaniu program czyści `action`.
+
+`kdp-studio images <katalog> --redo page_07,page_12` (#89) robi to samo co `"action": "regenerate"` przy tych stronach, bez edycji manifestu, i od razu je generuje:
+- Stronę można podać nazwą albo numerem (`page_07`, `07`, `7`). Powtórzenia liczą się raz.
+- Nieznana strona albo pusta lista kończy się kodem 1, a wyczerpany limit kosztu kodem 3. W obu przypadkach program nie wywołuje API i nic nie zmienia w książce.
+- `action` trafia do manifestu przed pierwszą grafiką, więc po przerwaniu zwykłe `kdp-studio images <katalog>` dokończy resztę.
+- Ten sam przebieg robi też inną brakującą pracę, jak zwykłe `images`.
+- Nowa grafika zastępuje plik w `raw/`, także wersję użytkownika (`edited_by_user`), bo wskazał on tę stronę wprost. Poprzedni plik nie trafia do `rejected/`.
+- To jednorazowe polecenie, więc `--redo` nie ma w pliku parametrów (FR-20) ani w `input` w manifeście.
 
 Własna poprawiona wersja pliku w `raw/` (np. z Photoshopa) jest dozwolona. Program wykrywa ją po `raw_sha256`, oznacza stronę jako `edited_by_user` i nie generuje jej ponownie.
 
@@ -1431,6 +1439,13 @@ Kolumna ze stroną książki pokazuje zawartość, ale nie mówi rodzicowi, dlac
   - Motywy z pisakami pokazują otwartą książkę tak, jak wygląda w druku jednostronnym (FR-22, `interior_layout()`): obrazek na prawej stronie, pusta strona po lewej. Pierwsza wersja („obok odwrócona luźna kartka z czystym tyłem”) nie wychodziła: na prawdziwej książce z ciężarówkami model w 7 próbach rysował otwartą książkę z obrazkiem po lewej i pustą stroną po prawej, czyli odwrotnie niż w książce. Kontrola przy tym odrzucała próby za markery z zatyczkami, bo scena prosiła o otwarte, więc kryteria mówią teraz tylko o pisakach i stronach, nie o zatyczkach. Pod prawą stroną leży podkładka (osobna biała kartka), której brzeg lekko wystaje za zewnętrzną krawędź strony, tak jak radzi strona z instrukcją (FR-23). Ten sam układ ma motyw `dorosli`.
   - Prompt i kontrola podają format książki z `manifest.layout.trim_in` (`aplus_qa.page_format()`, np. kwadratowe strony 8,5 × 8,5 cala, więc otwarta książka jest dwa razy szersza niż wysoka). Bez tego model rysował pionową kolorowankę 3:4 także dla książek w formacie `square`.
 - **Gdy obrazu nie ma** (błąd niekrytyczny dostawcy, limit kosztu, za mało pasujących motywów), kolumna dostaje stronę książki jak dziś, z ostrzeżeniem. Błąd krytyczny kończy krok kodem 4.
+- **Nowa grafika wybranych kolumn** (`--redo-feature 2` albo `2,3`, kolumny od 1, #89):
+  - Stara grafika trafia do `aplus/rejected/features_N_tryK.png` pod wolnym numerem, więc nie nadpisuje wcześniejszych. Jeśli nowa się nie uda, kolumna dostaje stronę książki (wyżej: „Gdy obrazu nie ma”).
+  - Aktualne grafiki pozostałych kolumn zostają bez zmian i bez nowej kontroli. Ich hash program liczy z jakością, z którą powstały. Inaczej nowa jakość odnowiłaby (płatnie) wszystkie kolumny. Przy zwykłym `aplus` jakość nadal jest częścią hasha.
+  - Kolumna spoza listy dostaje nową grafikę tylko wtedy, gdy jej nie ma albo zmieniła się jej strona, motyw lub model. Program ostrzega o tym przed pierwszą grafiką. Strony kolumn zależą też od modułów, więc opcje (np. `--config-file` z tabelą porównawczą) podaje się jak poprzednio.
+  - Gdy książka ma już grafiki z modelu, `--feature-images` nie jest potrzebne, chyba że flaga albo plik parametrów je wyłącza. Gdy kolumny pokazują strony książki, samo `--redo-feature` to kod 1, żeby nie kupić grafik wszystkich kolumn.
+  - Zły numer, kolumna bez grafiki z modelu i pusta lista to kod 1, a wyczerpany limit to kod 3: bez wywołań API i bez zmian w plikach.
+  - Przed nową grafiką program usuwa z manifestu wynik kontroli starej. Po przerwanym kroku wpis starej grafiki pasuje do nowego pliku, więc bez tego niesprawdzona grafika miałaby wynik poprzedniej. Następne `aplus --feature-images` z włączoną kontrolą sprawdzi ją bez rysowania od nowa.
 - **Teksty i alt text:** model tekstów dostaje `benefit` każdego motywu, a do alt textu opis z `scene`.
 - **Włączanie:** `aplus.features.source: pages | generated` (domyślnie `pages`), flaga `--feature-images/--no-feature-images`, sekcja `aplus` w `--config-file` (FR-20).
 
@@ -1470,7 +1485,7 @@ Do tego zasady wspólne z opisem: bez cen, rabatów, „free”, „bonus”, �
 
 **Polecenie**
 - `kdp-studio aplus <katalog-książki>`, osobny krok po okładce. Wymaga stron `ok` (FR-17) i okładki ze statusem `ok` (FR-15), bo mockupy składa z `cover/front.png` i `cover/cover.png`. Bez nich kod 1 z informacją, czego brakuje. `generate` go nie uruchamia.
-- Opcje: `--color-page/--no-color-page` (pokolorowana strona z modelu, domyślnie `aplus.color_page: false`), `--feature-images/--no-feature-images` (kolumny z grafikami z modelu, domyślnie `aplus.features.source: pages`), `--qa/--no-qa` (kontrola tych grafik, domyślnie `aplus.features.qa: true`), `--max-cost`, `--log-level`, `--config-file` (FR-20, sekcja `aplus`).
+- Opcje: `--color-page/--no-color-page` (pokolorowana strona z modelu, domyślnie `aplus.color_page: false`), `--feature-images/--no-feature-images` (kolumny z grafikami z modelu, domyślnie `aplus.features.source: pages`), `--redo-feature 2,3` (nowe grafiki z modelu w tych kolumnach), `--qa/--no-qa` (kontrola tych grafik, domyślnie `aplus.features.qa: true`), `--max-cost`, `--log-level`, `--config-file` (FR-20, sekcja `aplus`; bez `--redo-feature`).
 - Wywołania API: jedno wywołanie LLM na teksty (z jednym ponowieniem po kontroli) i opcjonalnie jedno płatne pokolorowanie strony. Grafiki składa program, bez API.
 - Ponowne uruchomienie robi tylko to, co się zmieniło: grafiki, gdy zmieniła się okładka, strony albo ustawienia (hash wejść jak w FR-17), teksty, gdy zmieniły się metadane albo fakty. Teksty poprawione ręcznie w `aplus/texts.yaml` program zostawia, jak ręcznie poprawione strony.
 
@@ -1834,10 +1849,11 @@ kdp-studio ideas --theme "Przygody liska" --age przedszkole --style kawaii --sce
 kdp-studio ideas --theme "Zimowe przygody" --age przedszkole --style kawaii \
   --character @bohaterowie/feliks.md --character "plump badger with round glasses"
 kdp-studio images ./output/dinozaury_przedszkole_kawaii_square \
-  [--qa] [--image-quality low|medium|high] [--concurrency 4] [--max-cost 5.00]
+  [--redo page_07,page_12] [--qa] [--image-quality low|medium|high] [--concurrency 4] [--max-cost 5.00]
 kdp-studio finalize ./output/dinozaury_przedszkole_kawaii_square
 # A+ Content (FR-24, poza MVP): po okładce, grafiki bez API, teksty jednym wywołaniem LLM
-kdp-studio aplus ./output/dinozaury_przedszkole_kawaii_square [--color-page] [--feature-images] [--max-cost 1.00]
+kdp-studio aplus ./output/dinozaury_przedszkole_kawaii_square [--color-page] [--feature-images] \
+  [--redo-feature 2,3] [--max-cost 1.00]
 # Każdy krok przyjmuje też --log-level info|debug (NFR-09)
 # Plik parametrów książki (FR-20, poza MVP): flagi nadpisują wartości z pliku
 kdp-studio generate --config-file ksiazki/dinozaury.yaml --pages 40

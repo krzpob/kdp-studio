@@ -693,6 +693,152 @@ def test_feature_qa_checks_images_made_without_it(
     assert _manifest()["aplus"]["feature_images"][0]["qa"]["pass"] is True
 
 
+# --- Nowe grafiki wybranych kolumn (aplus --redo-feature) -----------------------------------
+
+
+def _raws(book: Path) -> dict[int, bytes]:
+    return {k: (book / f"aplus/raw/features_{k}.png").read_bytes() for k in (1, 2, 3)}
+
+
+def _old_images(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
+    """Pierwsze `aplus`: grafiki o innym rozmiarze niż nowe, żeby było je widać w plikach."""
+    old = FakeImageProvider(size=(64, 64))
+    monkeypatch.setattr(cli, "create_image_provider", lambda name, model: old)
+    assert main(["aplus", ARG, "--feature-images", *args]) == ExitCode.OK
+
+
+def test_redo_feature_changes_only_the_chosen_column(
+    book: Path,
+    text: FakeTextProvider,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Pierwsze grafiki: wysoka jakość, bez kontroli. Ponowienie ma domyślną jakość i kontrolę.
+    _old_images(monkeypatch, "--no-qa", "--image-quality", "high")
+    before, old = _manifest()["aplus"], _raws(book)
+    fake = _fake_images(monkeypatch)
+    vision = _feature_vision(monkeypatch, lambda text, n: False)
+    texts = _aplus_calls(text)
+    capsys.readouterr()
+    # Książka ma już grafiki z modelu, więc --feature-images nie jest potrzebne.
+    assert main(["aplus", ARG, "--redo-feature", "2"]) == ExitCode.OK
+    assert len(fake.requests) == 1 and len(vision.calls) == 1
+    assert _aplus_calls(text) == texts  # teksty zostają
+    after, new = _manifest()["aplus"], _raws(book)
+    assert new[2] != old[2] and (new[1], new[3]) == (old[1], old[3])
+    assert (book / "aplus/rejected/features_2_try1.png").read_bytes() == old[2]
+    entries = after["feature_images"]
+    assert [e["column"] for e in entries] == [1, 2, 3]
+    assert (entries[0], entries[2]) == (before["feature_images"][0], before["feature_images"][2])
+    assert entries[1]["qa"] == {"pass": True, "issues": []}
+    assert after["images_sha256"] != before["images_sha256"]  # moduły z nową grafiką
+    out = capsys.readouterr()
+    assert "Poprzednia grafika:" in out.out and "features_2_try1.png" in out.out
+    assert "nowe grafiki dostaną też" not in out.err
+
+
+def test_redo_feature_keeps_earlier_rejected_files(
+    book: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _old_images(monkeypatch, "--no-qa")
+    for _ in range(2):
+        _fake_images(monkeypatch)
+        assert main(["aplus", ARG, "--redo-feature", "1,3,1", "--no-qa"]) == ExitCode.OK
+    rejected = book / "aplus/rejected"
+    names = [f"features_{k}_try{n}.png" for k in (1, 3) for n in (1, 2)]
+    assert sorted(p.name for p in rejected.iterdir()) == names
+    # Po usunięciu pierwszej próby numer drugiej jest zajęty: nic jej nie nadpisze.
+    (rejected / "features_1_try1.png").unlink()
+    kept = (rejected / "features_1_try2.png").read_bytes()
+    assert main(["aplus", ARG, "--redo-feature", "1", "--no-qa"]) == ExitCode.OK
+    assert (rejected / "features_1_try2.png").read_bytes() == kept
+    assert (rejected / "features_1_try3.png").is_file()
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["2,4,0"], "--redo-feature: bez grafiki z modelu: 0, 4 (kolumny z modelu: 1, 2, 3)"),
+        (["2,b,²"], "--redo-feature: to nie są numery kolumn: b, ²"),
+        ([","], "--redo-feature: podaj numery kolumn, np. 2 albo 2,3"),
+        (["2", "--no-feature-images"], "grafiki z modelu włącza --feature-images"),
+    ],
+)
+def test_redo_feature_errors_change_nothing(
+    book: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    args: list[str],
+    message: str,
+) -> None:
+    _old_images(monkeypatch, "--no-qa")
+    before, old = _manifest(), _raws(book)
+    fake = _fake_images(monkeypatch)
+    assert main(["aplus", ARG, "--redo-feature", *args]) == ExitCode.VALIDATION_ERROR
+    assert message in capsys.readouterr().err
+    assert fake.requests == []
+    assert (_manifest(), _raws(book)) == (before, old)
+    assert not (book / "aplus/rejected").exists()
+
+
+def test_redo_feature_does_not_turn_pages_into_model_images(
+    book: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Książka z kolumnami ze stron: sama flaga nie może kupić grafik wszystkich kolumn."""
+    fake = _fake_images(monkeypatch)
+    assert main(["aplus", ARG]) == ExitCode.OK
+    assert main(["aplus", ARG, "--redo-feature", "2"]) == ExitCode.VALIDATION_ERROR
+    assert "kolumny pokazują strony książki" in capsys.readouterr().err
+    assert fake.requests == []
+
+
+def test_redo_feature_over_the_limit_changes_nothing(
+    book: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _old_images(monkeypatch, "--no-qa")
+    before, old = _manifest(), _raws(book)
+    args = ["aplus", ARG, "--redo-feature", "2", "--no-qa"]
+    assert main([*args, "--max-cost", str(before["cost_usd"])]) == ExitCode.BUDGET_EXCEEDED
+    assert (_manifest(), _raws(book)) == (before, old)
+
+
+def test_redo_feature_warns_about_other_columns(
+    book: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _old_images(monkeypatch, "--no-qa")
+    (book / "aplus/raw/features_3.png").unlink()
+    fake = _fake_images(monkeypatch)
+    assert main(["aplus", ARG, "--redo-feature", "1", "--no-qa"]) == ExitCode.OK
+    assert "nowe grafiki dostaną też kolumny 3:" in capsys.readouterr().err
+    assert len(fake.requests) == 2
+
+
+def test_interrupted_redo_does_not_keep_the_old_verdict(
+    book: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Kontrola przerwana po zapisaniu nowej grafiki: wpis starej pasuje do nowego pliku,
+    ale nie może dać mu jej wyniku."""
+    _feature_vision(monkeypatch, lambda text, n: False)
+    _old_images(monkeypatch, "--qa")
+    fake = _fake_images(monkeypatch)
+
+    def broken(image_png: bytes, instructions: str) -> dict[str, Any]:
+        raise ProviderError("brak środków")
+
+    monkeypatch.setattr(
+        cli, "create_vision_provider", lambda name, model: FakeVisionProvider(broken)
+    )
+    assert main(["aplus", ARG, "--redo-feature", "2"]) == ExitCode.PROVIDER_ERROR
+    assert f"kdp-studio aplus {ARG} --feature-images" in capsys.readouterr().err
+    assert [e["qa"] is None for e in _manifest()["aplus"]["feature_images"]] == [False, True, False]
+
+    vision = _feature_vision(monkeypatch, lambda text, n: False)
+    assert main(["aplus", ARG, "--feature-images", "--qa"]) == ExitCode.OK
+    assert len(vision.calls) == 1  # nowa grafika sprawdzona
+    assert len(fake.requests) == 1  # bez płacenia za nią drugi raz
+    assert all(e["qa"]["pass"] for e in _manifest()["aplus"]["feature_images"])
+
+
 def test_marker_themes_match_the_single_sided_spread(repo_config: AppConfig) -> None:
     """Obrazek w druku jednostronnym leży na prawej stronie, pusta strona po lewej: tak samo
     musi go pokazać grafika z motywu, który przejmuje fakt o druku jednostronnym."""
