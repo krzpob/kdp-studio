@@ -23,7 +23,7 @@ from kdp_studio.services.errors import (
     ProviderFailedError,
 )
 from kdp_studio.services.finalize import FinalizeRequest, finalize_book
-from kdp_studio.services.price import PriceRequest, check_price, parse_price
+from kdp_studio.services.price import PriceRequest, check_price, parse_price, price_book
 from kdp_studio.services.state import book_list, book_names, book_state, recent_events
 from tests.scenariusze.service_driver import RecordedProgress
 from tests.test_cli import BASE, BOOK_DIR, fake_text_provider  # noqa: F401  (autouse)
@@ -213,6 +213,132 @@ def test_price_of_finished_book(book: Path, progress: RecordedProgress) -> None:
     )
     with pytest.raises(DataError, match=r"^--format, Liczba grafik: dla gotowej książki"):
         check_price(config, named, progress)
+
+
+def _forget_price(book: Path) -> None:
+    writer = ManifestWriter.load(book)
+    writer.manifest.pricing = None
+    writer.save()
+
+
+def _events(book: Path, event: str) -> list[dict[str, object]]:
+    return [line for line in _log(book) if line["event"] == event]
+
+
+def test_price_book_saves_the_same_section_as_finalize(
+    book: Path, progress: RecordedProgress
+) -> None:
+    config = load_config()
+    saved = book_state(book).manifest.pricing
+    assert saved is not None
+    _forget_price(book)
+
+    # Cena z żądania służy tylko do sprawdzenia, więc nie zmienia tego, co się zapisuje.
+    request = PriceRequest(book=book, markets=["PL", "US"], price=Decimal(60))
+    assert len(price_book(config, request, progress).markets) == 2
+
+    pricing = book_state(book).manifest.pricing
+    assert pricing is not None
+    assert pricing.model_copy(update={"created_at": saved.created_at}) == saved
+    assert progress.infos == [f"Cenę na rynku US zapisano w {book / 'manifest.json'}."]
+    assert _events(book, "pricing_saved")[-1]["min_price"] == "5.68"
+    assert not (book / LOCK_FILE).exists()
+
+    finalize_book(config, FinalizeRequest(book=book), progress)
+    assert book_state(book).manifest.pricing == pricing  # aktualna, też z datą `created_at`
+
+
+def test_check_price_saves_nothing(book: Path, progress: RecordedProgress) -> None:
+    _forget_price(book)
+    before = (book / "manifest.json").read_bytes(), (book / LOG_FILE).read_bytes()
+    check_price(load_config(), PriceRequest(book=book), progress)
+    assert ((book / "manifest.json").read_bytes(), (book / LOG_FILE).read_bytes()) == before
+
+
+def test_price_book_replaces_only_an_outdated_price(book: Path, progress: RecordedProgress) -> None:
+    config = load_config()
+    before = (book / "manifest.json").read_bytes(), (book / LOG_FILE).read_bytes()
+    with BookLock(book):  # nic do zapisania, więc zajęta książka nie przeszkadza
+        price_book(config, PriceRequest(book=book), progress)
+    assert ((book / "manifest.json").read_bytes(), (book / LOG_FILE).read_bytes()) == before
+    assert progress.infos == progress.warnings == []
+
+    writer = ManifestWriter.load(book)
+    assert writer.manifest.pricing is not None
+    writer.manifest.pricing.printing_cost = Decimal("1.00")  # jak ze starych tabel KDP
+    writer.save()
+    price_book(config, PriceRequest(book=book), progress)
+    pricing = book_state(book).manifest.pricing
+    assert pricing is not None and pricing.printing_cost == Decimal("2.84")
+
+
+def test_price_book_saves_only_the_market_of_the_book(
+    book: Path, progress: RecordedProgress
+) -> None:
+    _forget_price(book)
+    result = price_book(load_config(), PriceRequest(book=book, markets=["PL", "DE"]), progress)
+    assert [item.quote.market for item in result.markets] == ["PL", "DE"]
+    assert book_state(book).manifest.pricing is None
+    assert progress.infos == [
+        "Ceny nie zapisano: manifest ma miejsce tylko na cenę na rynku książki (US), "
+        "a wybrano PL, DE."
+    ]
+
+
+def test_price_book_of_busy_book_only_warns(book: Path, progress: RecordedProgress) -> None:
+    _forget_price(book)
+    before = (book / "manifest.json").read_bytes()
+    with BookLock(book):
+        result = price_book(load_config(), PriceRequest(book=book), progress)
+        assert (book / LOCK_FILE).exists()
+    assert result.markets[0].quote.min_price == Decimal("5.68")
+    assert (book / "manifest.json").read_bytes() == before
+    assert [w.startswith("ceny nie zapisano: katalog ") for w in progress.warnings] == [True]
+    assert progress.infos == []
+
+
+def test_price_book_keeps_changes_made_just_before_the_lock(
+    book: Path, progress: RecordedProgress, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _forget_price(book)
+    acquire = BookLock.acquire
+
+    def other_step_first(lock: BookLock) -> None:
+        writer = ManifestWriter.load(book)
+        writer.manifest.cost_usd = 4.5
+        writer.manifest.input.single_sided = False
+        writer.save()
+        acquire(lock)
+
+    monkeypatch.setattr(BookLock, "acquire", other_step_first)
+    price_book(load_config(), PriceRequest(book=book), progress)
+
+    manifest = book_state(book).manifest
+    assert manifest.cost_usd == 4.5 and manifest.pricing is not None
+    assert manifest.pricing.pages_in_book == PAGES + 2  # już dwustronna
+
+
+def test_price_book_that_cannot_be_saved_only_warns(
+    book: Path, progress: RecordedProgress, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def read_only(writer: ManifestWriter) -> None:
+        raise PermissionError("brak prawa zapisu")
+
+    _forget_price(book)
+    monkeypatch.setattr(ManifestWriter, "save", read_only)
+    result = price_book(load_config(), PriceRequest(book=book), progress)
+    assert result.markets and progress.infos == []
+    assert progress.warnings == ["ceny nie zapisano: brak prawa zapisu"]
+    assert not (book / LOCK_FILE).exists()
+
+
+def test_planned_price_creates_no_files(
+    repo_config: AppConfig, progress: RecordedProgress, tmp_path: Path
+) -> None:
+    before = sorted(tmp_path.rglob("*"))
+    price_book(repo_config, PriceRequest(), progress)
+    assert sorted(tmp_path.rglob("*")) == before
+    assert progress.infos == []
 
 
 # --- Stan książki ----------------------------------------------------------------------------

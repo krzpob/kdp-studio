@@ -144,7 +144,7 @@ def _details(manifest: Manifest) -> dict[str, str]:
         "Opis": badge(NOT_MADE)
         if description is None
         else plain(f"{description.chars} / {KDP_DESCRIPTION_MAX_CHARS} znaków"),
-        "Cena": badge(("gray", "nie policzona"))
+        "Cena": badge(("gray", "nie policzona (price albo finalize)"))
         if pricing is None
         else plain(
             f"od {pricing.min_price} {pricing.currency}, przy {pricing.threshold_price} "

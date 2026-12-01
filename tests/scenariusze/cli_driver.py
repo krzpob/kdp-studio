@@ -75,6 +75,11 @@ class CliDriver:
             raise RuntimeError(f"brak ceny w wyniku `price`:\n{result.output}")
         return Price(Decimal(match["cost"]), Decimal(match["minimum"]), match["currency"])
 
+    def forget_price(self) -> None:
+        writer = ManifestWriter.load(self._book_dir())
+        writer.manifest.pricing = None
+        writer.save()
+
     def book_state(self) -> BookState | None:
         book = self._find_book()
         if book is None:
@@ -97,6 +102,7 @@ class CliDriver:
             interior_pages=(
                 len(read_bilevel_pages(interior.read_bytes())) if interior.is_file() else None
             ),
+            saved_min_price=None if manifest.pricing is None else manifest.pricing.min_price,
         )
 
     def api_calls(self) -> int:

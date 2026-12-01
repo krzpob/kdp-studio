@@ -15,7 +15,7 @@ from kdp_studio.config import load_config
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, finalize_book
-from kdp_studio.services.price import PriceRequest, check_price
+from kdp_studio.services.price import PriceRequest, price_book
 from kdp_studio.services.state import book_state
 from tests.scenariusze.cli_driver import CliDriver, file_sha256
 from tests.scenariusze.driver import BookState, PageState, Price, Result
@@ -66,7 +66,7 @@ class ServiceDriver(CliDriver):
 
     def book_price(self, market: str) -> Price:
         request = PriceRequest(book=self._book_dir(), markets=[market])
-        quote = check_price(load_config(), request, RecordedProgress()).markets[0].quote
+        quote = price_book(load_config(), request, RecordedProgress()).markets[0].quote
         return Price(quote.cost_display, quote.min_price, quote.currency)
 
     def book_state(self) -> BookState | None:
@@ -74,6 +74,7 @@ class ServiceDriver(CliDriver):
         if book is None:
             return None
         state = book_state(book)
+        pricing = state.manifest.pricing
         return BookState(
             status=state.manifest.status,
             error=state.manifest.error,
@@ -92,4 +93,5 @@ class ServiceDriver(CliDriver):
                 if state.interior is None
                 else len(read_bilevel_pages(state.interior.read_bytes()))
             ),
+            saved_min_price=None if pricing is None else pricing.min_price,
         )

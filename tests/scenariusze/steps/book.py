@@ -60,6 +60,13 @@ def finished_book(driver: Driver, pages: int) -> Before:
     return Before(_book(driver), driver.api_calls())
 
 
+@given("książka nie ma zapisanej ceny")
+def book_without_price(driver: Driver) -> None:
+    driver.forget_price()
+    if _book(driver).saved_min_price is not None:
+        raise RuntimeError("książka nadal ma zapisaną cenę")
+
+
 def own_scenes(count: int) -> list[str]:
     return [f"lisek niesie koszyk numer {i}" for i in range(1, count + 1)]
 
@@ -246,6 +253,12 @@ def printing_cost_is(price: Price, amount: str, currency: str) -> None:
 @then(parsers.parse("cena minimalna to {amount} {currency:w}"))
 def min_price_is(price: Price, amount: str, currency: str) -> None:
     assert (price.min_price, price.currency) == (Decimal(amount), currency)
+
+
+@then(parsers.parse("książka ma zapisaną cenę minimalną {amount} {currency:w}"))
+def saved_min_price_is(driver: Driver, price: Price, amount: str, currency: str) -> None:
+    saved = _book(driver).saved_min_price
+    assert (saved, price.currency) == (Decimal(amount), currency)
 
 
 @then("sprawdzenie nic nie kosztowało")

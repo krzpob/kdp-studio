@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -10,8 +11,9 @@ from pathlib import Path
 
 from kdp_studio.config import AppConfig
 from kdp_studio.models import PAGES_MAX, PAGES_MIN, pages_in_book, pages_per_image
+from kdp_studio.observability import log_event
 from kdp_studio.pipeline.book import spec_from_manifest
-from kdp_studio.pipeline.manifest import ManifestWriter, PricingInfo
+from kdp_studio.pipeline.manifest import Manifest, ManifestWriter, PricingInfo
 from kdp_studio.pipeline.pricing import (
     PRICE_NAME,
     MarketQuote,
@@ -27,10 +29,12 @@ from kdp_studio.pipeline.pricing import (
     stale,
     trim_class,
 )
-from kdp_studio.services.common import Request, open_book
-from kdp_studio.services.errors import DataError
+from kdp_studio.services.common import Request, book_session, check_log_level, open_book
+from kdp_studio.services.errors import BookBusyError, DataError
 from kdp_studio.services.progress import Progress, warn
 from kdp_studio.validation import check_page_count
+
+_log = logging.getLogger(__name__)
 
 # Klucze, które opisują książkę sprzed generowania; gotowa ma je w manifeście.
 _NEW_BOOK_KEYS = ("format", "pages", "single_sided", "instructions")
@@ -98,6 +102,9 @@ class _Book:
     def pages(self) -> int:
         return pages_in_book(self.images, self.front, self.single_sided)
 
+    def trim(self, config: AppConfig) -> TrimClass:
+        return trim_class(config.formats[self.format].trim_in, config.markets.large_trim)
+
 
 def parse_price(text: str, name: str = PRICE_NAME) -> Decimal:
     """Cena wpisana przez użytkownika, także z przecinkiem; `name` to nazwa pola."""
@@ -117,12 +124,11 @@ def check_price(config: AppConfig, request: PriceRequest, progress: Progress) ->
     else:
         book = _finished_book(config, request, request.book)
     keys = _market_keys(config, request.markets, book.market)
-    trim = trim_class(config.formats[book.format].trim_in, config.markets.large_trim)
     if request.price is not None:
         errors: list[str] = []
         for key in keys:
             pricing = config.markets.pricing(key)
-            cost = printing_cost(pricing, trim, book.pages)
+            cost = printing_cost(pricing, book.trim(config), book.pages)
             errors += price_errors(pricing, cost, request.price, key, request.price_name)
         if errors:
             raise DataError(errors)
@@ -131,8 +137,88 @@ def check_price(config: AppConfig, request: PriceRequest, progress: Progress) ->
         images=book.images,
         single_sided=book.single_sided,
         book_cost_usd=book.cost_usd,
-        markets=[_market_price(config, key, book, trim, request) for key in keys],
+        markets=[_market_price(config, key, book, request) for key in keys],
     )
+
+
+def price_book(config: AppConfig, request: PriceRequest, progress: Progress) -> PriceResult:
+    """Polecenie `price`: ceny z `check_price()`, a dla gotowej książki też zapis w manifeście.
+
+    Manifest trzyma cenę jednego rynku, rynku książki, więc bez niego na liście rynków nic się
+    nie zapisuje. Zapis wymaga blokady książki: gdy się nie uda, zostaje wynik z ostrzeżeniem.
+    """
+    result = check_price(config, request, progress)
+    if request.book is not None:
+        markets = [item.quote.market for item in result.markets]
+        _save_price(config, request.book, markets, progress)
+    return result
+
+
+def record_pricing(config: AppConfig, writer: ManifestWriter) -> PricingInfo | None:
+    """Jedyne miejsce, które zapisuje sekcję `pricing` manifestu (FR-16): cena na rynku książki.
+
+    Wołają to `price` i krok 3, zawsze pod blokadą książki. Aktualna sekcja zostaje bez zapisu;
+    None, gdy konfiguracja nie ma rynku książki.
+    """
+    info = _pricing_info(config, writer.manifest)
+    if info is not None and info is not writer.manifest.pricing:
+        writer.manifest.pricing = info
+        writer.save()
+        log_event(
+            _log,
+            logging.INFO,
+            "pricing_saved",
+            market=info.market,
+            pages=info.pages_in_book,
+            min_price=str(info.min_price),
+        )
+    return info
+
+
+def _save_price(
+    config: AppConfig, target: Path, markets: Sequence[str], progress: Progress
+) -> None:
+    manifest = open_book(target).manifest
+    if manifest.input.market not in markets:
+        progress.info(
+            "Ceny nie zapisano: manifest ma miejsce tylko na cenę na rynku książki "
+            f"({manifest.input.market}), a wybrano {', '.join(markets)}."
+        )
+        return
+    if _pricing_info(config, manifest) is manifest.pricing:
+        return  # aktualna, więc nie trzeba czekać na zwolnienie książki
+    try:
+        with book_session(target, check_log_level(config, None)):
+            writer = open_book(target)  # inny krok mógł zmienić książkę przed blokadą
+            record_pricing(config, writer)
+    except BookBusyError as e:
+        warn(progress, [f"ceny nie zapisano: {error}" for error in e.errors])
+    except OSError as e:
+        warn(progress, [f"ceny nie zapisano: {e}"])
+    else:
+        progress.info(f"Cenę na rynku {manifest.input.market} zapisano w {writer.path}.")
+
+
+def _pricing_info(config: AppConfig, manifest: Manifest) -> PricingInfo | None:
+    """Sekcja `pricing` z obecnych danych; gdy zapisana jest taka sama, to właśnie ona."""
+    book = _manifest_book(manifest)
+    if book.market not in config.markets.markets:
+        return None
+    result = _market_price(config, book.market, book, PriceRequest()).quote
+    info = PricingInfo(
+        market=book.market,
+        currency=result.currency,
+        pages_in_book=result.pages_in_book,
+        printing_cost=result.cost_display,
+        min_price=result.min_price,
+        threshold_price=result.threshold_price,
+        royalty_at_threshold=result.threshold_royalty,
+        checked=config.markets.checked,
+    )
+    saved = manifest.pricing
+    if saved is not None and info.model_copy(update={"created_at": saved.created_at}) == saved:
+        return saved
+    return info
 
 
 def _finished_book(config: AppConfig, request: PriceRequest, target: Path) -> _Book:
@@ -140,7 +226,10 @@ def _finished_book(config: AppConfig, request: PriceRequest, target: Path) -> _B
     given = [resolved.source(key) for key in _NEW_BOOK_KEYS if resolved.given(key)]
     if given:
         raise DataError([f"{', '.join(given)}: dla gotowej książki liczba stron jest w manifeście"])
-    manifest = open_book(target).manifest
+    return _manifest_book(open_book(target).manifest)
+
+
+def _manifest_book(manifest: Manifest) -> _Book:
     spec = spec_from_manifest(manifest)
     return _Book(
         format=spec.format,
@@ -201,10 +290,9 @@ def _warn_stale(config: AppConfig, progress: Progress) -> None:
         )
 
 
-def _market_price(
-    config: AppConfig, key: str, book: _Book, trim: TrimClass, request: PriceRequest
-) -> MarketPrice:
+def _market_price(config: AppConfig, key: str, book: _Book, request: PriceRequest) -> MarketPrice:
     pricing = config.markets.pricing(key)
+    trim = book.trim(config)
     price = request.price
     result = quote(key, pricing, trim, book.pages, price, request.price_name)
     costs = pricing.printing_cost
@@ -224,33 +312,4 @@ def _market_price(
         next_image_cost=money(pages_per_image(book.single_sided) * per_page, result.currency),
         payback=payback,
         vat=pricing.vat,
-    )
-
-
-def record_pricing(config: AppConfig, writer: ManifestWriter, progress: Progress) -> None:
-    """Po kroku 3: sekcja `pricing` manifestu i jedna linia dla rynku książki (FR-16)."""
-    manifest = writer.manifest
-    spec = spec_from_manifest(manifest)
-    if spec.market not in config.markets.markets:
-        return
-    pricing = config.markets.pricing(spec.market)
-    trim = trim_class(config.formats[spec.format].trim_in, config.markets.large_trim)
-    result = quote(spec.market, pricing, trim, spec.pages_in_book)
-    manifest.pricing = PricingInfo(
-        market=spec.market,
-        currency=result.currency,
-        pages_in_book=result.pages_in_book,
-        printing_cost=result.cost_display,
-        min_price=result.min_price,
-        threshold_price=result.threshold_price,
-        royalty_at_threshold=result.threshold_royalty,
-        checked=config.markets.checked,
-    )
-    writer.save()
-    cur = result.currency
-    progress.info(
-        f"Cena ({config.markets.markets[spec.market].domain}): koszt druku "
-        f"{result.cost_display} {cur}, cena minimalna {result.min_price} {cur}, tantiema przy "
-        f"{result.threshold_price} {cur}: {result.threshold_royalty} {cur} (szacunek z tabel "
-        f"KDP, więcej: kdp-studio price {writer.path.parent})."
     )

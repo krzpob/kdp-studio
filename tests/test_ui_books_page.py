@@ -141,7 +141,11 @@ def test_parts_not_made_yet(template: Path, monkeypatch: pytest.MonkeyPatch) -> 
     with BookLock(book):
         text = texts(_open(monkeypatch))
     assert text.count("[brak]") == 3  # okładka, A+ i opis
-    assert "[nie policzona]" in text and "limit niezapisany" in text and "jednostronny" in text
+    assert (
+        "[nie policzona (price albo finalize)]" in text
+        and "limit niezapisany" in text
+        and "jednostronny" in text
+    )
     assert "[trwa krok]" in text
 
 

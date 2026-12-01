@@ -227,7 +227,9 @@ uv run kdp-studio price --format square --pages 50 --market US,UK,DE,PL
 uv run kdp-studio price output/<książka> --price 9.99
 ```
 
-Dla każdego rynku program wypisuje koszt druku, cenę minimalną i tabelę tantiem dla kilku cen (`candidate_prices` rynku, ostatnia cena przed progiem 60%, cena progowa i `--price`). Ostrzega przed cenami tuż pod progiem i podaje, ile grafik zmieści się jeszcze bez wzrostu kosztu druku. Dla gotowej książki na rynku w USD dodaje, po ilu egzemplarzach zwróci się koszt generowania. Ceny są netto; na rynkach z VAT klient zapłaci więcej. `--price` poniżej ceny minimalnej albo powyżej maksymalnej to błąd. `finalize` (także na końcu `generate`) wypisuje jedną linię z ceną dla rynku książki i zapisuje sekcję `pricing` w `manifest.json`.
+Dla każdego rynku program wypisuje koszt druku, cenę minimalną i tabelę tantiem dla kilku cen (`candidate_prices` rynku, ostatnia cena przed progiem 60%, cena progowa i `--price`). Ostrzega przed cenami tuż pod progiem i podaje, ile grafik zmieści się jeszcze bez wzrostu kosztu druku. Dla gotowej książki na rynku w USD dodaje, po ilu egzemplarzach zwróci się koszt generowania. Ceny są netto; na rynkach z VAT klient zapłaci więcej. `--price` poniżej ceny minimalnej albo powyżej maksymalnej to błąd. `finalize` (także na końcu `generate`) wypisuje jedną linię z ceną dla rynku książki.
+
+Cena, którą pokazuje lista książek w przeglądarce, jest w `manifest.json` (sekcja `pricing`). Zapisują ją `finalize` i `price output/<książka>`, zawsze dla rynku książki. `price` z samymi innymi rynkami w `--market` nic nie zapisze, a `--price` służy tylko do sprawdzenia. Gdy na książce pracuje inne polecenie, `price` pokaże ceny i ostrzeże, że ich nie zapisał; uruchom je wtedy ponownie po jego zakończeniu.
 
 To szacunek: wiążący jest [kalkulator KDP](https://kdp.amazon.com/en_US/royalty-calculator). Gdy dane cenowe są starsze niż `stale_after_days` (180 dni), program prosi o ich aktualizację.
 
