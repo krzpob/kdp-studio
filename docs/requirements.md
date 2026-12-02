@@ -41,7 +41,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-25 | 🟡 | #109, #110, #112 | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki z przeglądarki z planem kosztu przed płatną akcją. Zrobione etapy UI-2 (#87), UI-1 (#86) i UI-3 (#88): `kdp-studio ui` z listą i podglądem książek, składaniem książki w osobnym procesie i ceną, bez wywołań API. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
 | FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52). |
 | FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Kontrola chronionych nazw w opisach czeka na FR-21 (#52). |
-| FR-28 | ⬜ | | Poza MVP. Opublikowana książka: `kdp-studio published` zapisuje ASIN, ISBN, rynek i datę publikacji i blokuje zmiany, których KDP po publikacji nie przyjmie albo które rozjadą się z opublikowanymi plikami. Do omówienia przed zgłoszeniem. |
+| FR-28 | ⬜ | | Poza MVP. Zgłoszenie: #119. Opublikowana książka: `kdp-studio published` zapisuje ASIN (obowiązkowy), ISBN (opcjonalny) i datę publikacji; tytuł i podtytuł zablokowane twardo, okładka i liczba stron miękko (`--force`). ASIN do tabeli porównawczej A+ i UI. |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -1663,21 +1663,27 @@ ciekawski, trochę niezdarny
 
 **Implementacja:** `Character` w `models.py`; imiona, odnośniki i ich zamiana w `characters.py`; `load_character()`, `parse_characters()` i `parse_character_flags()` w `book_input.py`; `check_characters()` w `validation.py`; `characters_line()` w `pipeline/prompts.py`; `characters_prompt()` w `pipeline/ideas.py`. Prompty książek bez bohaterów się nie zmieniły, więc gotowe strony nie są rysowane od nowa. Testy: `tests/test_characters.py` (także każdy prompt obrazu całej książki z okładką i A+) i scenariusz `bohaterowie.feature`.
 
-### ⬜ FR-28: Opublikowana książka `published` (poza MVP, propozycja)
+### ⬜ FR-28: Opublikowana książka `published` (poza MVP)
 
-Pomysł z 02.12.2026, do omówienia przed zgłoszeniem. Po publikacji w KDP część danych książki jest zablokowana (pomoc KDP, „Update Your Book Details”): tytuł i podtytuł (po 72 godzinach), autor, ISBN, język, rozmiar (trim) i rynek; zmiana wymaga nowego wydania. Program nie wie dziś, że książka jest opublikowana, więc `ideas --redo`, `cover` czy `finalize --double-sided` mogą rozjechać pliki z tym, co jest w sprzedaży.
+Zgłoszenie: #119. Pomysł i decyzje z 02.12.2026. Po publikacji w KDP część danych książki jest zablokowana (pomoc KDP, „Update Your Book Details”): tytuł i podtytuł (zmiana po 72 godzinach wymaga nowego wydania), autor, ISBN, język i rozmiar (trim). Okładkę, wnętrze, opis, słowa kluczowe i cenę można zmienić. Program nie wie dziś, że książka jest w sprzedaży, więc może rozjechać pliki z tym, co widzi kupujący: najgroźniej okładkę, na którą program sam wpisuje tytuł i podtytuł z `ideas.json`, a tytuł na okładce musi się zgadzać z tytułem produktu w KDP.
 
-**Polecenie.** `kdp-studio published <katalog> --asin B0… [--isbn 979-…] [--date RRRR-MM-DD]` zapisuje w manifeście sekcję `published`: ASIN, ISBN (opcjonalny, KDP daje darmowy albo autor ma własny), rynek książki, datę publikacji i sumy SHA-256 plików, które poszły do KDP (`interior.pdf`, `cover.pdf`), oraz tytuł i podtytuł. `--remove` zdejmuje oznaczenie. ASIN i ISBN program sprawdza tylko co do postaci (10 znaków ASIN, suma kontrolna ISBN-13), nie łączy się z Amazonem.
+**Polecenie.** `kdp-studio published <katalog> --asin <ASIN> [--isbn <ISBN>] [--date RRRR-MM-DD]`:
+- **ASIN obowiązkowy**: 10 znaków, wielkie litery i cyfry (`B0…` albo ISBN-10 książki). Program sprawdza tylko postać, nie łączy się z Amazonem.
+- **ISBN opcjonalny**: ISBN-13 albo ISBN-10, z łącznikami lub bez, sprawdzany sumą kontrolną i zapisywany jako ISBN-13 bez łączników.
+- **Data publikacji**: domyślnie dzisiejsza.
+- **Jeden wpis na książkę.** KDP ma jeden opis książki, w języku rynku głównego, a dystrybucja na inne rynki pokazuje ten sam produkt. Wpis dotyczy więc rynku książki (`input.market`), bez listy rynków.
+- Manifest dostaje sekcję `published`: `asin`, `isbn`, `market`, `date`, opublikowane `title` i `subtitle` oraz sumy SHA-256 plików wysłanych do KDP (`interior.pdf`, `cover.pdf`; brak pliku = `null`) i czas zapisu. Ponowne `published` poprawia wpis (np. dopisuje ISBN); `--remove` zdejmuje oznaczenie.
 
-**Blokady** (kod 1 z wyjaśnieniem, bez wywołania API):
-- tytuł i podtytuł: `ideas --redo` nie może zmienić metadanych (dziś i tak ich nie zmienia; blokada pilnuje przyszłych poleceń), a ręczna zmiana w `ideas.json` daje ostrzeżenie przy każdym kroku;
-- okładka: `cover` odmawia; okładkę w KDP można wprawdzie podmienić, ale tytuł na niej musi zgadzać się z opublikowanym, a grzbiet z liczbą stron, więc nowa okładka to świadoma decyzja (`--force`);
-- liczba stron i rozmiar: `finalize --single-sided/--double-sided` odmawia, bo zmienia liczbę stron, a więc grzbiet; `images --redo` i `ideas --redo` są dozwolone (KDP przyjmuje nowe wnętrze), ale ostrzegają, że trzeba wgrać nowy `interior.pdf`;
-- słowa kluczowe, opis, cena i A+ zostają do zmiany: `keywords`, `price`, `aplus` działają normalnie.
+**Blokady** (kod 1 z wyjaśnieniem, przed wywołaniem API):
+- **Tytuł i podtytuł, twardo.** Każdy krok porównuje tytuł i podtytuł z `ideas.json` z opublikowanymi; ręczna zmiana daje ostrzeżenie, a `cover` przy różnicy odmawia także z `--force`.
+- **Okładka, miękko.** `cover` odmawia bez `--force`, bo okładka w KDP jest już wgrana. Z `--force` działa, ale tylko z opublikowanym tytułem i podtytułem i tą samą liczbą stron (grzbiet), i przypomina o wgraniu nowego `cover.pdf`.
+- **Liczba stron, miękko.** `finalize --single-sided/--double-sided` odmawia bez `--force`: zmienia liczbę stron, a więc grzbiet, czyli też okładkę; KDP traktuje zmianę liczby stron o ponad 10% jako dużą zmianę z ponowną weryfikacją.
+- **Wnętrze, ostrzeżenie.** `images --redo`, `ideas --redo` i `finalize` działają, ale gdy `interior.pdf` różni się od wysłanego, program przypomina, że trzeba go wgrać do KDP.
+- **Bez blokady**: `keywords`, `price`, `aplus` i opis.
 
-**Pożytek poza blokadami.** ASIN w manifeście pozwala złożyć link do strony produktu (`https://<domena rynku>/dp/<ASIN>`), dodać książkę do tabeli porównawczej A+ (FR-24 `comparison`) i do listy w UI (FR-25) ze znacznikiem „w sprzedaży”.
-
-**Pytania przed zgłoszeniem:** czy blokować okładkę twardo, czy tylko ostrzegać (KDP pozwala ją wymienić); czy ISBN ma być wymagany; czy `published` ma obejmować kilka rynków jednej książki (ten sam tytuł na US i UK to jedna publikacja w KDP z dystrybucją na wiele rynków).
+**ASIN gdzie indziej:**
+- **A+ (FR-24):** w `aplus.comparison.books` wystarczy katalog opublikowanej książki, ASIN program bierze z jej manifestu; w UI (FR-25) tabela porównawcza to wybór z listy opublikowanych książek zamiast wpisywania ASIN-ów.
+- **UI (FR-25):** znacznik „w sprzedaży” na liście i link do strony produktu (`https://<domena rynku>/dp/<ASIN>`).
 
 ## 7. Profile (konfiguracja YAML)
 
