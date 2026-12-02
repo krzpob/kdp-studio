@@ -23,14 +23,14 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-07 | ✅ | #14, #49 | Kryterium `theme_unclear` i ponowienie tego samego pomysłu przed rezerwą (`qa_max_ideas`). |
 | FR-08 | ✅ | #13, #23 | |
 | FR-09 | ↪ FR-17 | #23 | |
-| FR-10 | ✅ | #29, #50 | Cennik `api_pricing` w `settings.yaml`. Limit na całą książkę, razem z poprawkami (zmiana z 17.11.2026; wcześniej na jedno uruchomienie komendy). Plan z szacowanym kosztem przed płatnym krokiem, `--plan` i `--json` (#90). |
+| FR-10 | ✅ | #29, #50, #120 | Cennik `api_pricing` w `settings.yaml`. Limit na całą książkę, razem z poprawkami (zmiana z 17.11.2026; wcześniej na jedno uruchomienie komendy). Plan z szacowanym kosztem przed płatnym krokiem, `--plan` i `--json` (#90). |
 | FR-11 | ↪ FR-17 | #23 | |
 | FR-12 | ✅ | #7 | |
 | FR-13 | ✅ | #13 | |
 | FR-14 | ✅ | #30, #46 | Poza MVP. Specyfikacja: #16. Czcionka Fredoka (OFL), układ zapasowy z grafiką pierwszej strony. Polecenie `belongs-to` i krok `generate --belongs-to-page` między `images` a `finalize` (zmiana z 17.11). |
 | FR-15 | ✅ | #31, #32, #39, #40, #41, #47, #97 | Poza MVP. Specyfikacja: #17. Trzy etapy zrobione: geometria, szablon, układ, CMYK i PDF; kolorowy przód z modelu; tył z grzbietem z modelu z kontrolą styku, wybór stron i QA modelem z wizją, opis na tyle. `generate --cover` jako ostatni krok generowania. Opcjonalny pas na grzbiecie zamiast wygładzenia styku, `--spine-band` (#67). Kryterium wyjścia etapu 1b (plik przyjęty przez KDP) czeka na próbę. |
 | FR-16 | ✅ | #65, #115 | Poza MVP. Specyfikacja: #18. Polecenie `price` (gotowa książka albo `--format`/`--pages`), sekcja `pricing` w manifeście (zapisują ją `price` i krok 3 tą samą funkcją) i linia z ceną po kroku 3. Dane cenowe w `config/markets.yaml` (FR-19). |
-| FR-17 | ✅ | #23, #24, #114 | Nowe grafiki wybranych stron bez edycji manifestu: `images --redo` (#89). Plan kroku 2 z kosztem bez wywołań API: `images --plan` (#90). |
+| FR-17 | ✅ | #23, #24, #114, #120 | Nowe grafiki wybranych stron bez edycji manifestu: `images --redo` (#89). Plan kroku 2 z kosztem bez wywołań API: `images --plan` (#90). |
 | FR-18 | ⬜ | | Poza MVP. Specyfikacja: #25. |
 | FR-19 | ✅ | #56 | Poza MVP. Specyfikacja: #42. Rynek docelowy Amazona (`--market`), dane rynków w `config/markets.yaml`. Rynki poza US i UK piszą napisy czcionką Baloo 2 (Fredoka nie ma polskich liter); JP czeka na czcionkę z japońskimi znakami. |
 | FR-20 | ✅ | #61 | Poza MVP. Specyfikacja: #44. Plik parametrów książki `--config-file`, flagi mają pierwszeństwo. |
