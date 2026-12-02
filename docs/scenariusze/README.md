@@ -98,7 +98,7 @@ Funkcja: Ponowne generowanie wybranych stron
 | [`nowa-ksiazka.feature`](nowa-ksiazka.feature) | Od tematu do `interior.pdf` | FR-17, FR-22, FR-23 |
 | [`ponowne-generowanie.feature`](ponowne-generowanie.feature) | Jedna strona od nowa (`images --redo`), reszta bez zmian. Nieznana strona: kod 1 bez wywołań API i bez zmian w książce (tylko `@cli`, bo w UI strony wybiera się z galerii) | FR-17, FR-10 |
 | [`limit-kosztu.feature`](limit-kosztu.feature) | Przekroczony limit: kod 3 i stan w manifeście | FR-10 |
-| [`chroniona-nazwa.feature`](chroniona-nazwa.feature) | Chroniona nazwa z `--strict`: kod 1 bez wywołań API. `@planowane` do FR-21 (#52) | FR-21 |
+| [`chroniona-nazwa.feature`](chroniona-nazwa.feature) | Chroniona nazwa z `--strict`: kod 1 bez wywołań API | FR-21 |
 | [`wlasne-sceny.feature`](wlasne-sceny.feature) | Książka z własnych scen: po jednej na stronę, w kolejności z pliku | FR-26, FR-17 |
 | [`bohaterowie.feature`](bohaterowie.feature) | Książka z bohaterem: w opisie każdej grafiki jest jego wygląd, a w żadnym nie ma imienia | FR-27, FR-04 |
 | [`cena.feature`](cena.feature) | Koszt druku i cena minimalna gotowej książki oraz zapis sprawdzonej ceny w książce, która jej nie miała (tylko CLI i usługi, bo karta „Cena” nic nie zapisuje) | FR-16 |

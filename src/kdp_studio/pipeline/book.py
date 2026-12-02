@@ -119,6 +119,7 @@ def spec_from_manifest(manifest: Manifest) -> BookSpec:
         single_sided=data.single_sided,
         scenes=tuple(data.scenes or ()),
         characters=tuple(data.characters or ()),
+        logo_constraints=data.logo_constraints,
     )
 
 

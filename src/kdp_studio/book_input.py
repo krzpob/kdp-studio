@@ -37,7 +37,7 @@ BOOK_KEYS = ("theme", "age", "style", "format", "pages", "market", "scenes", "ch
 FLAG_NAMES = {"characters": "--character"}
 CHARACTER_YAML = (".yaml", ".yml", ".json")  # inne pliki bohatera to tekst z nagłówkami
 # Pola `input` w manifeście, których nie ma w pliku parametrów.
-MANIFEST_ONLY_KEYS = ("front_matter_pages", "config_file", "overrides")
+MANIFEST_ONLY_KEYS = ("front_matter_pages", "config_file", "overrides", "logo_constraints")
 
 
 class _Input(BaseModel):

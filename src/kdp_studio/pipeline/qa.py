@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from kdp_studio.characters import canonical, cast_ids, without_names
 from kdp_studio.config import AppConfig
 from kdp_studio.models import BookIdeas, BookSpec, PageIdea
+from kdp_studio.pipeline.protected import avoid_traits
 from kdp_studio.providers.base import Usage, VisionProvider
 
 Criterion = Literal[
@@ -29,6 +30,7 @@ Criterion = Literal[
     "scene_mismatch",
     "theme_unclear",
     "character_mismatch",
+    "protected_character",
     "other",
 ]
 
@@ -80,7 +82,10 @@ book: line weight {line}; subjects {subjects}; background {background}; color-in
 {fill_areas}.
 - scene_mismatch: {scene_rule}
 - theme_unclear: {theme_rule}
-{character_rule}- other: any other defect that would make a buyer return the book \
+{character_rule}- protected_character: the drawing resembles a well-known character, mascot, \
+toy or logo from films, series, games, books, toys or brands{avoid}. Say in the detail what it \
+resembles.
+- other: any other defect that would make a buyer return the book \
 (cut-off subject, deformed anatomy that looks broken, mostly empty page).
 
 Calibration:
@@ -175,7 +180,9 @@ def _format(
         character_rule = CHARACTER_RULE.format(missing="" if cast is None else CHARACTER_MISSING)
         heading = "Characters that may appear" if cast is None else "Characters on this page"
         characters = f"{heading}:\n" + "\n".join(looks) + "\n"
+    avoid = avoid_traits(spec, config)  # FR-21, tylko w trybie wyjątku z domeny publicznej
     return QA_INSTRUCTIONS.format(
+        avoid=f"; for this book also any of: {', '.join(avoid)}" if avoid else "",
         audience=age.name,
         line=age.line,
         subjects=age.subjects,

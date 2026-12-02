@@ -8,7 +8,7 @@ from kdp_studio.config import AppConfig
 from kdp_studio.models import BookIdeas, BookSpec
 from kdp_studio.pipeline.prompts import FIXED_CONSTRAINTS, PromptBuilder
 
-# Spec FR-04: stałe ograniczenia w każdym prompcie.
+# Spec FR-04: stałe ograniczenia w każdym prompcie; od FR-21 z logo i znakami marek na końcu.
 SPEC_CONSTRAINTS = [
     "black and white line art",
     "coloring book page",
@@ -23,6 +23,8 @@ SPEC_CONSTRAINTS = [
     "no multiple panels",
     "no collage",
     "no frame",
+    "no logos",
+    "no brand marks",
 ]
 
 

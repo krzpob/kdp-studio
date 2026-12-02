@@ -34,13 +34,13 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-18 | ⬜ | | Poza MVP. Specyfikacja: #25. |
 | FR-19 | ✅ | #56 | Poza MVP. Specyfikacja: #42. Rynek docelowy Amazona (`--market`), dane rynków w `config/markets.yaml`. Rynki poza US i UK piszą napisy czcionką Baloo 2 (Fredoka nie ma polskich liter); JP czeka na czcionkę z japońskimi znakami. |
 | FR-20 | ✅ | #61 | Poza MVP. Specyfikacja: #44. Plik parametrów książki `--config-file`, flagi mają pierwszeństwo. |
-| FR-21 | ⬜ | | Specyfikacja: #51. Chronione nazwy w temacie jako inspiracja, kontrola tekstów w kodzie (`config/protected_names.yaml`) i kryterium QA. Uzupełnia FR-03, FR-03a, FR-07 i NFR-12. |
+| FR-21 | ✅ | | Specyfikacja: #51, zgłoszenie: #52. Chronione nazwy w temacie jako inspiracja, kontrola tekstów w kodzie (`config/protected_names.yaml`, `pipeline/protected.py`) i kryterium QA `protected_character`. Wyjątek `public_domain` tylko z wpisu użytkownika. Uzupełnia FR-03, FR-03a, FR-07 i NFR-12. |
 | FR-22 | ✅ | #59 | Poza MVP (etap 2 roadmapy). Specyfikacja: #53. `interior.pdf` składany przez program w `finalize`, druk jednostronny jako opcja (domyślnie włączony). |
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
 | FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. Nowe grafiki wybranych kolumn, `aplus --redo-feature` (#89): ✅ #114. |
 | FR-25 | 🟡 | #109, #110, #112, #121 | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki z przeglądarki z planem kosztu przed płatną akcją. Zrobione etapy UI-2 (#87), UI-1 (#86), UI-3 (#88) i UI-4 (#91): `kdp-studio ui` z listą i podglądem książek, składaniem książki w osobnym procesie, ceną i ponownym generowaniem zaznaczonych stron i kolumn A+ po potwierdzeniu planu z kosztem. Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
-| FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Kontrola chronionych nazw w scenach czeka na FR-21 (#52). |
-| FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Kontrola chronionych nazw w opisach czeka na FR-21 (#52). |
+| FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Chronione nazwy w scenach sprawdza FR-21. |
+| FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Chronione nazwy w opisach sprawdza FR-21. |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -60,7 +60,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | NFR-11 | ✅ | CI na Linux, macOS i Windows (Python 3.12 i 3.14). |
 | NFR-12 | ✅ | |
 | NFR-13 | ✅ | `ruff`, `mypy --strict`, CI i pre-commit (`.pre-commit-config.yaml`: `uv lock --check`, `ruff check --fix`, `ruff format`, `mypy`; wersje z `uv.lock`). |
-| NFR-14 | 🟡 | Etap 1 (#99): `pytest-bdd`, interfejs `Driver`, sterownik CLI i 5 scenariuszy w zwykłym `uv run pytest` (scenariusz FR-21 ma tag `@planowane`). Sterownik usług (`@uslugi`, D11, #105) woła `services/` bez CLI. Sterownik Selenium (`@ui`, #100, PR #113) klika w prawdziwe `kdp-studio ui` z dostawcą `fake` z pliku, w osobnym zadaniu CI na Linuksie; ma scenariusze składania i ceny. Zostają scenariusze kolejnych etapów UI. [`scenariusze/README.md`](scenariusze/README.md). |
+| NFR-14 | 🟡 | Etap 1 (#99): `pytest-bdd`, interfejs `Driver`, sterownik CLI i 5 scenariuszy w zwykłym `uv run pytest` (scenariusz FR-21 miał tag `@planowane` do wdrożenia FR-21). Sterownik usług (`@uslugi`, D11, #105) woła `services/` bez CLI. Sterownik Selenium (`@ui`, #100, PR #113) klika w prawdziwe `kdp-studio ui` z dostawcą `fake` z pliku, w osobnym zadaniu CI na Linuksie; ma scenariusze składania i ceny. Zostają scenariusze kolejnych etapów UI. [`scenariusze/README.md`](scenariusze/README.md). |
 
 ---
 
@@ -1130,7 +1130,7 @@ characters:                 # FR-27
 - **Polecenia:** `--config-file` w `ideas`, `generate`, `images`, `belongs-to`, `front-matter` i `cover`; `ideas --redo` go nie przyjmuje. `front-matter` zachowuje swoje pierwszeństwo z FR-23: flaga albo plik, potem wartość z manifestu, potem `settings.yaml`. Niezgodność kluczy `theme`, `age`, `style`, `format`, `pages` i `market` (od FR-26 także `scenes`, od FR-27 `characters`) z manifestem to kod 1 z listą różnic; `front_matter_pages` nie jest kluczem pliku (wynika z `instructions`).
 - **Manifest:** `input` zapisuje skuteczne wartości wszystkich kluczy; `output_dir` i `cover.template` jako ścieżki bezwzględne, żeby `manifest.json` użyty jako plik parametrów wskazywał te same miejsca. Plik z sekcją `input` jest czytany bez `front_matter_pages`, `config_file` i `overrides`. `overrides` to klucze podane flagami, gdy był plik.
 
-### ⬜ FR-21: Chronione postacie, marki i produkty
+### ✅ FR-21: Chronione postacie, marki i produkty
 
 Cel: temat może zawierać chronioną nazwę („Lego”, „Barbie”, „Grinch na święta”, „Kubuś Puchatek”). Wtedy program traktuje ją jako inspirację dla ogólnego tematu i pilnuje, żeby nazwa nie trafiła ani do metadanych, ani do opisów scen i promptów obrazu.
 
@@ -1222,6 +1222,19 @@ names:
 - Moduł `pipeline/protected.py`: `ProtectedNames` z konfiguracji, `find(text) -> list[Hit]` i wspólna funkcja składania znaków z `slugify`.
 - Pola `protected_terms` i `generic_theme` w `_LLMIdeas` (opcjonalne przy wczytywaniu, żeby stare `ideas.json` działały). Werdykt kodu dla pomysłu przechodzi przez `IdeaReviewer._apply()`.
 - Testy: odmiany polskie, „legowisko” bez trafienia, samo „Kubuś” bez trafienia, ponowienie z informacją zwrotną, nazwa w ręcznie poprawionym `ideas.json` (kod 1), `--strict` (kod 1 bez wywołań API), kryterium QA w `FakeVisionProvider`, wyjątek `public_domain` (dozwolony styl i rynek: imiona tylko w tytułach stron; styl spoza listy albo inny rynek: temat ogólny z powodem w konsoli; nowy styl domyślnie zablokowany).
+
+**Implementacja (02.12.2026)**
+- **Konfiguracja:** `config/protected_names.yaml` (68 wpisów: zabawki, filmy i bajki, seriale, gry, superbohaterowie, ligi, marki) jest wymagany jak pozostałe pliki; `ProtectedNamesConfig`, `ProtectedName` i `PublicDomain` w `config.py`. Ta sama forma w dwóch wpisach albo dwa razy w jednym to kod 1; pisownie, które składają się tak samo („Winnie-the-Pooh”, „Winnie the Pooh”), mogą stać w jednym wpisie, a imię z `public_domain.characters` może być też formą. `public_domain` wymaga `markets`, `styles` (istniejących), `source`, `checked` i `look` dla każdej postaci. Zwykłych słów i imion („Frozen”, „Stitch”, „Kubuś”) lista nie zawiera, bo odrzucałyby zwykłe sceny; są frazy („Lilo & Stitch”).
+- **Dopasowanie:** `pipeline/output.py` `name_key()` dzieli z `slugify()` składanie znaków; `pipeline/protected.py` `ProtectedNames.find()` porównuje całe słowa i frazy. Imiona postaci z `public_domain.characters` są formami wpisu, także bez włączonego wyjątku.
+- **Temat:** `theme_decision()` przed wywołaniem API. `--strict` to kod 1 tylko w trybie ogólnym (dozwolony wyjątek nie jest błędem). Powód odrzucenia wyjątku (rynek albo styl) to ostrzeżenie walidacji. Ostrzeżenie z tematem ogólnym konsola podaje po wywołaniu pomysłów, gdy zna `generic_theme` od modelu (bez niego: `generic` z listy).
+- **Prompt modelu tekstowego:** reguła w `IDEA_RULES` i `SCENES_RULES` dla każdego tematu, a nazwy z listy z ich `generic` (albo w trybie wyjątku: wygląd postaci z `look`) w `profile_prompt()`, więc dostają je też weryfikacja, dogenerowanie, wyrównanie i `--redo`. Prompty książek bez chronionej nazwy w temacie zmieniła tylko jedna dopisana fraza reguły. `protected_terms` i `generic_theme` są w `_LLMIdeas` i `_LLMUserScenes` (`default_factory`, więc stare odpowiedzi w testach działają, a w schemacie pola są wymagane).
+- **Metadane:** tytuł, podtytuł, części opisu, słowa kluczowe i `theme_anchors`; ponowienie dostaje w prompcie listę pól z nazwami.
+- **Pomysły:** generator przenosi pomysły z nazwą na koniec zapasu już przy wywołaniu (za mało czystych pomysłów na strony = ponowienie), a weryfikacja odrzuca je w `IdeaReviewer._apply()` (także po poprawce `revise`); wyrównanie różnorodności nie przyjmuje poprawki z nazwą. `images` pomija pomysły z nazwą w zapasie QA (komunikat w konsoli), więc `--no-review-ideas` nie daje im strony.
+- **`images`:** sprawdza metadane, pomysły przypisane do stron i ich gotowe prompty (kod 1 z listą pól), także w `--plan` i w UI (wspólne `_checked_ideas()` usługi). Blok stylu (profile i wygląd bohaterów) sprawdza już walidacja przed krokiem 1.
+- **Teksty FR-14 i FR-15:** `cli._check_glyphs()` sprawdza też napis strony FR-14 oraz tytuł, podtytuł i opis okładki (nazwy z listy), przed wywołaniem API.
+- **Grafiki:** `no logos, no brand marks` dostają tylko książki z `input.logo_constraints: true` w manifeście (nowe od FR-21). Starsze zostają przy dawnych ograniczeniach, bo zmieniony hash promptu kazałby `images` generować od nowa wszystkie ich gotowe strony. QA stron, stron wstępnych (FR-14, FR-23) i okładki ma kryterium `protected_character`; cechy `avoid` z wyjątku trafiają tylko do QA stron i stron wstępnych.
+- **Przypomnienia:** `manifest.ideas.protected_terms`; `finalize` (więc i podsumowanie `generate`) oraz `canva.md` przypominają o sprawdzeniu tytułu, słów kluczowych i okładki. `images` bez QA zaleca `--qa`.
+- **Testy:** `tests/test_protected.py`; scenariusz `chroniona-nazwa.feature` bez `@planowane`.
 ### ✅ FR-22: Wnętrze książki jako PDF i druk jednostronny (poza MVP)
 
 Cel: program składa gotowy plik wnętrza `interior.pdf` do wgrania w KDP, zamiast ręcznego składania w Canvie (D9). Strony wstępne opisuje FR-23.
@@ -1611,7 +1624,7 @@ Zgłoszenie: #74. Wymaganie powstało z pomysłu w sekcji 14a. Użytkownik sam o
 - `ideas` nadal odmawia, gdy w katalogu książki jest już `ideas.json`. Nowy plik scen oznacza więc nową książkę (inny `--output-dir` albo usunięty katalog).
 - `input.scenes` w manifeście zapisuje całą listę, nie ścieżkę, więc `manifest.json` wystarcza za plik parametrów. Kroki z katalogiem książki porównują `scenes` z pliku książki z manifestem. Różnica to kod 1 z numerami zmienionych scen.
 
-**Poza zakresem:** kontrola chronionych nazw w scenach powstanie z FR-21 (#52). Do tego czasu nazwy w scenach użytkownika może tylko wskazać weryfikacja, jako ostrzeżenie.
+**Chronione nazwy:** od FR-21 nazwa z `config/protected_names.yaml` w `title`, `scene` albo `elements` sceny użytkownika to kod 1 z numerem sceny, przed wywołaniem API.
 
 **Implementacja:** `UserScene`, `BookSpec.scenes`, `PageIdea.source` i `FlaggedIdea` w `models.py`; `load_scenes()` i `parse_scenes()` w `book_input.py`; `build_scenes_prompts()` i schemat `_LLMUserScenes` w `pipeline/ideas.py`; ostrzeżenie o zamianie sceny w `cli._replaced_scenes()`. Prompty książek bez `--scenes` się nie zmieniły. Testy: `tests/test_scenes.py` i scenariusz `wlasne-sceny.feature`.
 
@@ -1666,7 +1679,7 @@ ciekawski, trochę niezdarny
 
 **Ograniczenia**
 - Opis tekstowy daje ten sam strój i znaki szczególne, ale twarz i proporcje różnią się między stronami. Pomysł na to jest w sekcji 14a (karta postaci).
-- Opis nie może odwoływać się do postaci chronionych ani do prawdziwych osób. Dziś pilnuje tego tylko reguła w promptach. Kontrola chronionych nazw w kodzie powstanie z FR-21 (#52), a prawdziwych osób kod nie wykryje.
+- Opis nie może odwoływać się do postaci chronionych ani do prawdziwych osób. Nazwę z `config/protected_names.yaml` w wyglądzie, imieniu albo charakterze kod odrzuca przed wywołaniem API (FR-21); prawdziwych osób kod nie wykryje.
 - Jeśli powstanie `--humanize` (sekcja 14a), użyje tej samej linii `Characters:`.
 
 **Implementacja:** `Character` w `models.py`; imiona, odnośniki i ich zamiana w `characters.py`; `load_character()`, `parse_characters()` i `parse_character_flags()` w `book_input.py`; `check_characters()` w `validation.py`; `characters_line()` w `pipeline/prompts.py`; `characters_prompt()` w `pipeline/ideas.py`. Prompty książek bez bohaterów się nie zmieniły, więc gotowe strony nie są rysowane od nowa. Testy: `tests/test_characters.py` (także każdy prompt obrazu całej książki z okładką i A+) i scenariusz `bohaterowie.feature`.

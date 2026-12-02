@@ -32,6 +32,15 @@ from kdp_studio.pipeline.listing import (
     plain_text,
     sanitize_inline,
 )
+from kdp_studio.pipeline.protected import (
+    BookNames,
+    ProtectedNames,
+    book_names,
+    make_theme_check,
+    metadata_fields,
+    protected_prompt,
+    spec_decision,
+)
 from kdp_studio.providers.base import ProviderError, TextProvider, Usage
 
 DEFAULT_MAX_ATTEMPTS = 2
@@ -67,6 +76,17 @@ ANCHORS_HELP = (
 CAST_HELP = (
     "Ids of the book's recurring characters that the scene shows, exactly as given; empty when "
     "it shows none or the book has none."
+)
+# FR-21. `default_factory` z tego samego powodu co `cast`: stare odpowiedzi w testach ich nie mają.
+PROTECTED_TERMS_HELP = (
+    "Names of protected characters, franchises, brands, toys or products that the theme itself "
+    "names, as written in the theme (plus the original name when the theme translates it); "
+    "empty when the theme names none."
+)
+GENERIC_THEME_HELP = (
+    "When protected_terms is not empty: the generic theme that the book is planned from, in "
+    "English, only the general category (kind of toy, animal, holiday, mood, type of play); "
+    "empty otherwise."
 )
 
 
@@ -114,6 +134,8 @@ class _LLMPage(BaseModel):
 
 
 class _LLMIdeas(BaseModel):
+    protected_terms: list[str] = Field(default_factory=list, description=PROTECTED_TERMS_HELP)
+    generic_theme: str = Field(default_factory=str, description=GENERIC_THEME_HELP)
     book: _LLMBook
     theme_anchors: list[str] = Field(description=ANCHORS_HELP)
     pages: list[_LLMPage]
@@ -139,6 +161,8 @@ class _LLMTranslatedScene(BaseModel):
 
 
 class _LLMUserScenes(BaseModel):
+    protected_terms: list[str] = Field(default_factory=list, description=PROTECTED_TERMS_HELP)
+    generic_theme: str = Field(default_factory=str, description=GENERIC_THEME_HELP)
     book: _LLMBook
     theme_anchors: list[str] = Field(description=ANCHORS_HELP)
     scenes: list[_LLMTranslatedScene]
@@ -152,7 +176,9 @@ You plan coloring books for Amazon KDP. You return book metadata and a list of p
 
 Hard constraints (never break them):
 - No copyrighted or trademarked characters, franchises, brands, logos, mascots or product names. \
-Use only original, generic subjects.
+Use only original, generic subjects. When the theme itself names one, use it only as inspiration \
+for a generic theme: keep only the general category and nothing that points to the original \
+work or product.
 - Every page is a distinctly different scene: a different subject, action or setting. \
 Rewording another page does not count as a new idea.
 - {theme_rule}
@@ -287,7 +313,7 @@ style, line weight, colors, shading or the words "coloring page"; those are adde
 - Match the target audience and the page format.
 
 The metadata describes the author's scenes, not the reserve scenes, and contains no copyrighted \
-or trademarked names.
+or trademarked names, even when the theme or a scene names one.
 
 """
 
@@ -486,20 +512,24 @@ def profile_prompt(spec: BookSpec, config: AppConfig) -> str:
     age = config.ages[spec.age]
     style = config.styles[spec.style]
     fmt = config.formats[spec.format]
-    return PROFILE_PROMPT.format(
-        theme=spec.theme,
-        age_name=age.name,
-        age_line=age.line,
-        age_subjects=age.subjects,
-        age_background=age.background,
-        age_fill=age.fill_areas,
-        age_fragment=age.prompt_fragment,
-        cast=cast_rule(age.multi_subject_share),
-        style_name=style.name,
-        style_fragment=style.prompt_fragment,
-        format_name=fmt.name,
-        composition=fmt.composition_hint,
-    ) + characters_prompt(spec, config)
+    return (
+        PROFILE_PROMPT.format(
+            theme=spec.theme,
+            age_name=age.name,
+            age_line=age.line,
+            age_subjects=age.subjects,
+            age_background=age.background,
+            age_fill=age.fill_areas,
+            age_fragment=age.prompt_fragment,
+            cast=cast_rule(age.multi_subject_share),
+            style_name=style.name,
+            style_fragment=style.prompt_fragment,
+            format_name=fmt.name,
+            composition=fmt.composition_hint,
+        )
+        + characters_prompt(spec, config)
+        + protected_prompt(spec, config)
+    )
 
 
 # --- Normalizacja -------------------------------------------------------------------
@@ -777,11 +807,62 @@ def _translated(spec: BookSpec, scenes: Sequence[_LLMTranslatedScene]) -> list[P
 
 
 class _BadResponse(Exception):
-    """Odpowiedź modelu, po której wywołanie trzeba ponowić; `usage` i tak się liczy."""
+    """Odpowiedź modelu, po której wywołanie trzeba ponowić; `usage` i tak się liczy.
+    `feedback` (po angielsku) trafia do promptu ponowienia (FR-21)."""
 
-    def __init__(self, problem: str, usage: Usage) -> None:
+    def __init__(self, problem: str, usage: Usage, feedback: str = "") -> None:
         super().__init__(problem)
         self.usage = usage
+        self.feedback = feedback
+
+
+PROTECTED_FEEDBACK = """
+Your previous answer was rejected because it used protected names: {problems}. Never write \
+these names anywhere in the metadata, theme_anchors or scenes; write for the generic theme.
+"""
+
+
+def _metadata_hits(
+    names: ProtectedNames, book: BookMetadata, anchors: Sequence[str], usage: Usage
+) -> None:
+    """Chroniona nazwa w metadanych albo motywach tematu (FR-21): ponowienie z informacją
+    zwrotną, a po ostatniej próbie `ProviderError`."""
+    if problems := names.problems(metadata_fields(book, anchors)):
+        listed = "; ".join(problems)
+        raise _BadResponse(
+            f"chroniona nazwa w metadanych ({listed})",
+            usage,
+            PROTECTED_FEEDBACK.format(problems=listed),
+        )
+
+
+def protected_last(
+    ideas: Sequence[PageIdea], names: BookNames, pages: int
+) -> tuple[list[PageIdea], list[str]]:
+    """Pomysły z chronioną nazwą na koniec zapasu, poza strony książki (FR-21).
+
+    Zwraca pomysły z nowymi id `idea_01…` i ostrzeżenia; za mało czystych pomysłów na strony
+    to ValueError. Weryfikacja (FR-03a) odrzuca takie pomysły, a bez niej (`--no-review-ideas`)
+    zostają na końcu zapasu; zapas QA i tak je pomija (`images`)."""
+    clean: list[PageIdea] = []
+    flagged: list[PageIdea] = []
+    warnings: list[str] = []
+    for idea in ideas:
+        if problems := names.idea_problems(idea):
+            flagged.append(idea)
+            warnings.append(
+                f"pomysł „{idea.title}”: chroniona nazwa ({'; '.join(problems)}), nie dostanie "
+                "strony"
+            )
+        else:
+            clean.append(idea)
+    if not flagged:
+        return list(ideas), []
+    if len(clean) < pages:
+        raise ValueError(f"{len(clean)} pomysłów bez chronionych nazw zamiast co najmniej {pages}")
+    ordered = [*clean, *flagged]
+    renumbered = [idea.model_copy(update={"id": _page_id(i)}) for i, idea in enumerate(ordered, 1)]
+    return renumbered, warnings
 
 
 # --- Generator ----------------------------------------------------------------------
@@ -808,12 +889,13 @@ class IdeaGenerator:
         """
         build = self._from_user_scenes if spec.scenes else self._invented
         usage = Usage()
-        problem = ""
+        problem = feedback = ""
         for attempt in range(1, self.max_attempts + 1):
             try:
-                ideas, warnings, call_usage = build(spec, attempt == self.max_attempts)
+                ideas, warnings, call_usage = build(spec, attempt == self.max_attempts, feedback)
             except _BadResponse as e:
                 problem = str(e)
+                feedback = e.feedback
                 usage += e.usage
                 continue
             return IdeasResult(
@@ -823,40 +905,70 @@ class IdeaGenerator:
             f"nie udało się wygenerować pomysłów w {self.max_attempts} próbach: {problem}"
         )
 
-    def _invented(self, spec: BookSpec, last: bool) -> tuple[BookIdeas, list[str], Usage]:
+    def _invented(
+        self, spec: BookSpec, last: bool, feedback: str = ""
+    ) -> tuple[BookIdeas, list[str], Usage]:
         system, user = build_prompts(spec, self.config)
         expected = spec.pages + reserve_count(spec.pages, self.config.settings.reserve_ratio)
-        response, usage = self.provider.complete_json(system, user, _LLMIdeas)
+        response, usage = self.provider.complete_json(system, user + feedback, _LLMIdeas)
         pages = _unique_pages(response.pages)
         if len(pages) < spec.pages:
             raise _BadResponse(
                 f"{len(pages)} unikalnych pomysłów zamiast co najmniej {spec.pages}", usage
             )
+        anchors = _clean_list([a.casefold() for a in response.theme_anchors])
+        check = make_theme_check(
+            spec_decision(spec, self.config), response.protected_terms, response.generic_theme
+        )
+        names = book_names(self.config, spec, check)
         book, warnings = self._checked_metadata(spec, response.book, last, usage)
+        _metadata_hits(names.names, book, anchors, usage)
         if len(pages) < expected:
             warnings.append(
                 f"model zwrócił {len(pages)} unikalnych pomysłów zamiast {expected}; "
                 f"zapas na odrzucone strony to {len(pages) - spec.pages}"
             )
-        ideas = BookIdeas(
-            book=book,
-            theme_anchors=_clean_list([a.casefold() for a in response.theme_anchors]),
-            pages=[
-                _idea(i, page, page.title, spec.characters)
-                for i, page in enumerate(pages[:expected], start=1)
-            ],
-        )
-        return ideas, warnings, usage
+        try:
+            ideas_list, moved = protected_last(
+                [
+                    _idea(i, page, page.title, spec.characters)
+                    for i, page in enumerate(pages[:expected], start=1)
+                ],
+                names,
+                spec.pages,
+            )
+        except ValueError as e:
+            raise _BadResponse(str(e), usage) from e
+        ideas = BookIdeas(book=book, theme_anchors=anchors, pages=ideas_list, theme_check=check)
+        return ideas, warnings + moved, usage
 
-    def _from_user_scenes(self, spec: BookSpec, last: bool) -> tuple[BookIdeas, list[str], Usage]:
+    def _from_user_scenes(
+        self, spec: BookSpec, last: bool, feedback: str = ""
+    ) -> tuple[BookIdeas, list[str], Usage]:
         system, user = build_scenes_prompts(spec, self.config)
         wanted = reserve_count(spec.pages, self.config.settings.reserve_ratio)
-        response, usage = self.provider.complete_json(system, user, _LLMUserScenes)
+        response, usage = self.provider.complete_json(system, user + feedback, _LLMUserScenes)
         try:
             scenes = _translated(spec, response.scenes)
         except ValueError as e:
             raise _BadResponse(str(e), usage) from e
+        anchors = _clean_list([a.casefold() for a in response.theme_anchors])
+        check = make_theme_check(
+            spec_decision(spec, self.config), response.protected_terms, response.generic_theme
+        )
+        names = book_names(self.config, spec, check)
         book, warnings = self._checked_metadata(spec, response.book, last, usage)
+        _metadata_hits(names.names, book, anchors, usage)
+        # Sceny użytkownika sprawdzono przed wywołaniem; tu tylko to, co dodało tłumaczenie.
+        if problems := [
+            f"scena {i}: {p}" for i, idea in enumerate(scenes, 1) for p in names.idea_problems(idea)
+        ]:
+            listed = "; ".join(problems)
+            raise _BadResponse(
+                f"chroniona nazwa w tłumaczeniu scen ({listed})",
+                usage,
+                PROTECTED_FEEDBACK.format(problems=listed),
+            )
         # Scen użytkownika nie odsiewamy nawet po powtórzeniu; zapas nie może ich powtarzać.
         known = {_fingerprint(text) for idea in scenes for text in (idea.title, idea.scene)}
         reserve = [
@@ -869,16 +981,17 @@ class IdeaGenerator:
                 f"model dopisał {len(reserve)} scen zapasowych zamiast {wanted}; "
                 "tyle jest na strony odrzucone przez QA"
             )
-        ideas = BookIdeas(
-            book=book,
-            theme_anchors=_clean_list([a.casefold() for a in response.theme_anchors]),
-            pages=scenes
+        all_ideas, moved = protected_last(
+            scenes
             + [
                 _idea(i, page, page.title, spec.characters)
                 for i, page in enumerate(reserve, len(scenes) + 1)
             ],
+            names,
+            spec.pages,
         )
-        return ideas, warnings, usage
+        ideas = BookIdeas(book=book, theme_anchors=anchors, pages=all_ideas, theme_check=check)
+        return ideas, warnings + moved, usage
 
     def _checked_metadata(
         self, spec: BookSpec, raw: _LLMBook, last: bool, usage: Usage

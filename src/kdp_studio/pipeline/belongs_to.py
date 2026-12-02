@@ -42,7 +42,7 @@ from kdp_studio.pipeline.postprocess import (
     save_page_png,
     verify_page,
 )
-from kdp_studio.pipeline.prompts import FRAME_CONSTRAINTS, PromptBuilder
+from kdp_studio.pipeline.prompts import PromptBuilder
 from kdp_studio.pipeline.qa import QAChecker, QAIssue, QAResult
 from kdp_studio.pipeline.worker import RejectedAttempt
 from kdp_studio.providers.base import ImageProvider, ImageRequest, ProviderError, Usage
@@ -102,7 +102,7 @@ def belongs_to_prompt(spec: BookSpec, config: AppConfig, ideas: BookIdeas) -> tu
         f"Scene: {composition}{decorated}. The frame matches a coloring book about {theme}. "
         "Leave the plaque blank: the owner's name will be added later.\n"
     )
-    return scene + PromptBuilder(spec, config).style_block_with(FRAME_CONSTRAINTS), elements
+    return scene + PromptBuilder(spec, config).frame_style_block, elements
 
 
 # --- Pole na tekst i napis ---------------------------------------------------------------------

@@ -18,6 +18,8 @@ from kdp_studio.models import (
     pages_in_book,
     pages_per_image,
 )
+from kdp_studio.pipeline.prompts import PromptBuilder
+from kdp_studio.pipeline.protected import ProtectedNames, theme_decision
 
 KDP_MIN_BOOK_PAGES = 24  # minimum KDP dla paperbacka
 LOOK_AIM_CHARS = 300  # FR-27: wygląd bohatera jest w każdym prompcie obrazu
@@ -140,6 +142,50 @@ def check_characters(
     return errors, warnings
 
 
+def check_protected(
+    *,
+    theme: str,
+    market: str,
+    style: str,
+    config: AppConfig,
+    strict: bool,
+    characters: Sequence[Character] = (),
+    scenes: Sequence[UserScene] = (),
+) -> tuple[list[str], list[str]]:
+    """FR-21 przed pierwszym wywołaniem API: chroniona nazwa w temacie (ostrzeżenie, z
+    `--strict` błąd), w opisie bohatera albo we własnej scenie (błąd)."""
+    errors: list[str] = []
+    decision = theme_decision(theme, market, style, config)
+    warnings = list(decision.reasons)
+    if decision.mode == "generic" and strict:
+        found = ", ".join(dict.fromkeys(str(hit) for hit in decision.hits))
+        errors.append(
+            f"--theme: temat zawiera chronioną nazwę: {found} (--strict). Usuń ją z tematu albo "
+            f"uruchom bez --strict, a książka powstanie dla tematu ogólnego "
+            f"({decision.generic_hint})"
+        )
+    names = ProtectedNames.from_config(config)
+    titles = names.without([entry.name for entry in decision.public_domain])
+    for number, character in enumerate(characters, start=1):
+        fields = [("look", character.look)]
+        fields += [("name", character.name)] if character.name else []
+        fields += [("personality", character.personality)] if character.personality else []
+        errors += [
+            f"--character: bohater {number}: chroniona nazwa w {problem}. Bohater musi być "
+            "oryginalny"
+            for problem in names.problems(fields)
+        ]
+    for number, scene in enumerate(scenes, start=1):
+        problems = titles.problems([("title", scene.title)]) + names.problems(
+            [("scene", scene.scene), *(("elements", e) for e in scene.elements)]
+        )
+        errors += [
+            f"--scenes: scena {number}: chroniona nazwa w {problem}. Opisz ją bez nazwy"
+            for problem in problems
+        ]
+    return errors, warnings
+
+
 def validate_book_spec(
     *,
     theme: str | None,
@@ -220,6 +266,19 @@ def validate_book_spec(
     character_errors, character_warnings = check_characters(characters, scenes)
     errors += character_errors
     warnings += character_warnings
+    if theme is not None and theme.strip() and style_ok and market in config.markets.markets:
+        assert style is not None
+        protected_errors, protected_warnings = check_protected(
+            theme=theme,
+            market=market,
+            style=style,
+            config=config,
+            strict=strict,
+            characters=characters,
+            scenes=scenes,
+        )
+        errors += protected_errors
+        warnings += protected_warnings
 
     if errors:
         raise InputValidationError(errors)
@@ -237,4 +296,15 @@ def validate_book_spec(
         scenes=tuple(scenes),
         characters=tuple(characters),
     )
+    # FR-21: fragmenty profili i wygląd bohaterów pisze użytkownik, a trafiają do każdego
+    # promptu obrazu.
+    style_block = PromptBuilder(spec, config).style_block
+    if problems := ProtectedNames.from_config(config).problems([("prompt", style_block)]):
+        raise InputValidationError(
+            [
+                f"blok stylu promptu obrazu (profile wieku, stylu i formatu) zawiera chronioną "
+                f"nazwę: {problem.removeprefix('prompt: ')}"
+                for problem in problems
+            ]
+        )
     return ValidationResult(spec=spec, warnings=warnings)

@@ -61,6 +61,10 @@ class BookSpec(BaseModel):
     # FR-26: własne sceny, po jednej na stronę; puste: sceny wymyśla model.
     scenes: tuple[UserScene, ...] = ()
     characters: tuple[Character, ...] = ()  # FR-27
+    # FR-21: `no logos, no brand marks` w stałych ograniczeniach promptu. Książki sprzed FR-21
+    # (manifest bez tego pola) zostają przy starych promptach, żeby `images` nie generowało
+    # od nowa wszystkich gotowych stron przez zmieniony hash promptu.
+    logo_constraints: bool = True
 
     @property
     def pages_in_book(self) -> int:
@@ -188,6 +192,36 @@ class DiversityReport(BaseModel):
     revised: int = 0  # pomysły poprawione przez LLM dla różnorodności
 
 
+class ProtectedTerm(BaseModel):
+    """Chroniona nazwa w temacie (FR-21): z listy `protected_names.yaml` albo od modelu."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: NonEmptyStr
+    source: Literal["list", "model"]
+
+
+class ThemeCheck(BaseModel):
+    """Sprawdzenie tematu (FR-21), zapisane w `ideas.json`, gdy temat zawierał chronioną nazwę.
+
+    `generic`: książka powstała dla tematu ogólnego. `public_domain`: wyjątek z listy dla
+    rynku i stylu książki; wtedy `source` i `checked` pochodzą z wpisu."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    protected_terms: list[ProtectedTerm] = []
+    generic_theme: str | None = None
+    mode: Literal["generic", "public_domain"] = "generic"
+    market: str | None = None
+    style: str | None = None
+    source: str | None = None
+    checked: str | None = None
+
+    @property
+    def names(self) -> list[str]:
+        return [term.name for term in self.protected_terms]
+
+
 class BookIdeas(BaseModel):
     """Zawartość `ideas.json`: pierwsze `pages` pomysłów to strony, reszta to zapas."""
 
@@ -200,6 +234,7 @@ class BookIdeas(BaseModel):
     # „Kotki w kuchni”); nie podlegają limitom różnorodności.
     theme_anchors: list[str] = []
     diversity: DiversityReport | None = None  # FR-03b
+    theme_check: ThemeCheck | None = None  # FR-21; None: temat bez chronionej nazwy
 
 
 class PagePrompt(BaseModel):
