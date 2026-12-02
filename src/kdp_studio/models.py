@@ -188,6 +188,16 @@ class DiversityReport(BaseModel):
     revised: int = 0  # pomysły poprawione przez LLM dla różnorodności
 
 
+class KeywordHistory(BaseModel):
+    """Słowa kluczowe zastąpione przez `kdp-studio keywords` (FR-03), od najstarszych."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    keywords: list[str]
+    keyword_plan: list[KeywordPlan] = Field(default_factory=list)
+    replaced_at: str
+
+
 class BookIdeas(BaseModel):
     """Zawartość `ideas.json`: pierwsze `pages` pomysłów to strony, reszta to zapas."""
 
@@ -200,6 +210,7 @@ class BookIdeas(BaseModel):
     # „Kotki w kuchni”); nie podlegają limitom różnorodności.
     theme_anchors: list[str] = []
     diversity: DiversityReport | None = None  # FR-03b
+    keyword_history: list[KeywordHistory] = []  # `kdp-studio keywords`
 
 
 class PagePrompt(BaseModel):

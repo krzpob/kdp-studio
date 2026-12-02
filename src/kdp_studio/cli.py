@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import IntEnum
 from functools import partial
 from importlib.util import find_spec
@@ -52,6 +53,7 @@ from kdp_studio.models import (
     BookIdeas,
     BookSpec,
     Character,
+    KeywordHistory,
     UserScene,
 )
 from kdp_studio.observability import (
@@ -88,6 +90,7 @@ from kdp_studio.pipeline.book import (
     fallback_art,
     find_page,
     front_raw_path,
+    in_page_order,
     load_ideas,
     never_generated,
     plan_front,
@@ -138,6 +141,7 @@ from kdp_studio.pipeline.front_matter import (
 )
 from kdp_studio.pipeline.idea_review import IdeaReviewer
 from kdp_studio.pipeline.ideas import IdeaGenerator, keyword_support
+from kdp_studio.pipeline.keywords import KeywordWriter
 from kdp_studio.pipeline.manifest import (
     MANIFEST_FILE,
     CoverBackInfo,
@@ -269,6 +273,7 @@ STEP_LABELS = {
     "front-matter": "strony wstępne",
     "cover": "okładka",
     "aplus": "A+ Content",
+    "keywords": "słowa kluczowe",
 }
 COST_LABELS = {"ideas": "pomysły", "images": "grafiki", "qa": "QA", "aplus": "teksty A+"}
 
@@ -3343,6 +3348,66 @@ def _print_price(result: PriceResult, item: MarketPrice) -> None:
         )
     if item.vat:
         typer.echo("Ceny netto: Amazon dolicza do nich VAT, więc klient zapłaci więcej.")
+
+
+def _step_keywords(
+    config: AppConfig, target: Path, provider: TextProvider, costs: CostTracker
+) -> None:
+    """`kdp-studio keywords`: nowe słowa kluczowe; tytuł, podtytuł i opis zostają bez zmian."""
+    writer = open_book(target)
+    spec = spec_from_manifest(writer.manifest)
+    try:
+        ideas = load_ideas(target)
+    except BookError as e:
+        raise _fail(e.errors) from e
+    typer.echo(f"Piszę nowe słowa kluczowe ({provider.name}, {provider.model})…")
+    try:
+        result = KeywordWriter(provider, config).write(spec, in_page_order(writer.manifest, ideas))
+    except ProviderError as e:
+        raise _fail([str(e)], ExitCode.PROVIDER_ERROR) from e
+    _warn(result.warnings)
+    old = KeywordHistory(
+        keywords=ideas.book.keywords,
+        keyword_plan=ideas.book.keyword_plan,
+        replaced_at=datetime.now(UTC).isoformat(timespec="seconds"),
+    )
+    updated = ideas.model_copy(
+        update={"book": result.book, "keyword_history": [*ideas.keyword_history, old]}
+    )
+    write_json_atomic(target / IDEAS_FILE, updated)
+    cost = costs.add("ideas", provider.model, result.usage)
+    writer.add_ideas_cost(result.usage, cost)
+    log_event(
+        _log,
+        logging.INFO,
+        "keywords_saved",
+        keywords=result.book.keywords,
+        input_tokens=result.usage.input_tokens,
+        output_tokens=result.usage.output_tokens,
+        cost_usd=cost,
+    )
+    typer.echo("Słowa kluczowe do KDP (po jednym w każdym polu):")
+    for number, keyword in enumerate(result.book.keywords, start=1):
+        typer.echo(f"  {number}. {keyword}")
+    typer.echo(
+        f"Zapisano: {target / IDEAS_FILE} (poprzednie w keyword_history), koszt "
+        f"{format_usd(cost)}. Tytuł, podtytuł i opis bez zmian."
+    )
+
+
+@app.command()
+def keywords(
+    book: Annotated[Path, typer.Argument(help="Katalog książki.")],
+    max_cost: MaxCostOpt = None,
+    log_level: LogLevelOpt = None,
+) -> None:
+    """Nowe słowa kluczowe, także dla opublikowanej książki: tytuł i podtytuł zostają (FR-03)."""
+    config = read_config()
+    level = check_log_level(config, log_level)
+    provider = _text_provider(config)
+    costs = _cost_tracker(config, max_cost, [provider.model], _book_cost(book))
+    with book_session(book, level), run_step(PROGRESS, StepTimer(), "keywords", costs):
+        _step_keywords(config, book, provider, costs)
 
 
 @app.command()
