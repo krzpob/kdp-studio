@@ -23,15 +23,25 @@ LOG_FILE = "kdp-studio.log"  # logi strukturalne (NFR-09)
 _TRANSLITERATE = str.maketrans({"ł": "l", "Ł": "L", "ß": "ss", "ø": "o", "Ø": "O"})
 
 
-def slugify(text: str, fallback: str = "kolorowanka") -> str:
-    """'Zwierzęta Leśne!' -> 'zwierzeta_lesne'."""
+def _words(text: str) -> list[str]:
+    """Słowa bez wielkości liter i znaków diakrytycznych: 'Kubuś-Puchatek!' -> kubus, puchatek.
+    Wspólne składanie znaków nazw katalogów (FR-08) i chronionych nazw (FR-21)."""
     ascii_text = (
         unicodedata.normalize("NFKD", text.translate(_TRANSLITERATE))
         .encode("ascii", "ignore")
         .decode("ascii")
     )
-    slug = re.sub(r"[^a-z0-9]+", "_", ascii_text.lower()).strip("_")
-    return slug or fallback
+    return re.findall(r"[a-z0-9]+", ascii_text.lower())
+
+
+def slugify(text: str, fallback: str = "kolorowanka") -> str:
+    """'Zwierzęta Leśne!' -> 'zwierzeta_lesne'."""
+    return "_".join(_words(text)) or fallback
+
+
+def name_key(text: str) -> str:
+    """Tekst do dopasowania całych słów (FR-21): 'Kubusia Puchatka' -> 'kubusia puchatka'."""
+    return " ".join(_words(text))
 
 
 def book_dir(output_dir: Path, spec: BookSpec) -> Path:

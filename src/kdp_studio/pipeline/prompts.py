@@ -21,13 +21,24 @@ from kdp_studio.models import (
     PagePrompt,
 )
 
-FIXED_CONSTRAINTS = (
+# Lista ze specyfikacji (FR-04) sprzed FR-21: tylko dla książek, których manifest nie ma
+# `logo_constraints`, żeby zmieniony hash promptu nie generował od nowa ich gotowych stron.
+_PRE_FR21_CONSTRAINTS = (
     "black and white line art, coloring book page, single illustration, one scene, "
     "pure white background, closed outlines, no shading, no grayscale, no text, no grid, "
     "no multiple panels, no collage, no frame"
 )
+# FR-21: bez nazw do unikania (`not Grinch` przyciągałoby model do postaci).
+LOGO_CONSTRAINTS = "no logos, no brand marks"
+FIXED_CONSTRAINTS = f"{_PRE_FR21_CONSTRAINTS}, {LOGO_CONSTRAINTS}"
 # FR-14: strona „This book belongs to…” to ramka wokół pustej tabliczki, więc bez „no frame”.
-FRAME_CONSTRAINTS = FIXED_CONSTRAINTS.removesuffix(", no frame")
+FRAME_CONSTRAINTS = FIXED_CONSTRAINTS.replace(", no frame", "")
+
+
+def fixed_constraints(spec: BookSpec, frame: bool = False) -> str:
+    """Stałe ograniczenia promptu książki: z FR-21 albo, dla starej książki, sprzed FR-21."""
+    constraints = FIXED_CONSTRAINTS if spec.logo_constraints else _PRE_FR21_CONSTRAINTS
+    return constraints.replace(", no frame", "") if frame else constraints
 
 
 @dataclass(frozen=True)
@@ -38,7 +49,12 @@ class PromptBuilder:
     @property
     def style_block(self) -> str:
         """Część promptu wspólna dla wszystkich stron książki."""
-        return self.style_block_with(FIXED_CONSTRAINTS)
+        return self.style_block_with(fixed_constraints(self.spec))
+
+    @property
+    def frame_style_block(self) -> str:
+        """Blok stylu strony FR-14 (ramka wokół tabliczki), bez „no frame”."""
+        return self.style_block_with(fixed_constraints(self.spec, frame=True))
 
     def style_block_with(self, constraints: str) -> str:
         """Blok stylu z podanymi stałymi ograniczeniami (FR-14 bez „no frame”)."""

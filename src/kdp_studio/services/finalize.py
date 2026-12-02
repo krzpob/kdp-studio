@@ -41,6 +41,7 @@ from kdp_studio.pipeline.manifest import (
     InteriorInfo,
     ManifestPage,
     ManifestWriter,
+    protected_reminder,
     sha256_file,
     sha256_text,
 )
@@ -158,6 +159,8 @@ def finalize_step(
     write_bytes_atomic(canva, render_canva_md(manifest, ideas.book.title).encode("utf-8"))
     progress.info(f"Instrukcja składania w Canvie: {canva}")
     progress.info(f"Pamiętaj: {AI_DISCLOSURE}")
+    if manifest.ideas.protected_terms:
+        warn(progress, [protected_reminder(manifest.ideas.protected_terms)])
     missing = [p.name for p in manifest.pages if p.status != "ok"]
     if missing:
         warn(

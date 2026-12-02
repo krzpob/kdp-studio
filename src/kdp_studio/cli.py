@@ -168,6 +168,7 @@ from kdp_studio.pipeline.plan import (
     total_calls,
 )
 from kdp_studio.pipeline.prompts import PromptBuilder
+from kdp_studio.pipeline.protected import ProtectedNames
 from kdp_studio.pipeline.qa import QAChecker, QAResult
 from kdp_studio.pipeline.worker import (
     page_jobs,
@@ -765,8 +766,21 @@ def _glyph_problems(config: AppConfig, market: str, which: str, extra: str = "")
 
 
 def _check_glyphs(config: AppConfig, market: str, which: str, extra: str = "") -> None:
-    """Kontrola znaków czcionki przed pierwszym wywołaniem API (FR-19); brak to kod 1."""
+    """Kontrola znaków czcionki przed pierwszym wywołaniem API (FR-19); brak to kod 1.
+
+    Te same teksty (napis strony FR-14, tytuł, podtytuł i opis okładki) nie mogą zawierać
+    chronionej nazwy (FR-21), np. po ręcznej poprawce `ideas.json`."""
     problems = _glyph_problems(config, market, which, extra)
+    texts = [extra]
+    if which == "belongs_to":
+        texts.append(config.belongs_to_text(market))
+    names = ProtectedNames.from_config(config)
+    problems += [
+        f"tekst {'strony „This book belongs to…”' if which == 'belongs_to' else 'okładki'} "
+        f"zawiera chronioną nazwę: {', '.join(map(str, hits))}; popraw metadane w {IDEAS_FILE}"
+        for text in texts
+        if (hits := names.find(text))
+    ]
     if problems:
         raise _fail(problems)
 
@@ -978,6 +992,7 @@ def _step_ideas(
         f"Pomysły: {len(ideas.pages)}, tokeny: {usage.input_tokens} wejście / "
         f"{usage.output_tokens} wyjście, {plural(ideas_result.attempts, 'próba', 'próby', 'prób')}."
     )
+    _report_theme_check(ideas)
 
     ideas_usage = usage
     if do_review:
@@ -1048,6 +1063,7 @@ def _step_ideas(
             reviewed=do_review,
             usage=ideas_usage,
             cost_usd=cost,
+            protected_terms=[] if ideas.theme_check is None else ideas.theme_check.names,
         ),
     )
     typer.echo(f"Manifest: {manifest.path} (status: {manifest.manifest.status})")
@@ -1092,8 +1108,28 @@ def _manifest_input(
         instructions=front.instructions,
         config_file=None if file is None else file.info().model_dump(),
         overrides=resolved.overrides,
+        logo_constraints=spec.logo_constraints,
     )
     return ManifestInput.model_validate(data)
+
+
+def _report_theme_check(ideas: BookIdeas) -> None:
+    """Chroniona nazwa w temacie (FR-21): ostrzeżenie z tematem ogólnym albo tryb wyjątku."""
+    check = ideas.theme_check
+    if check is None:
+        return
+    names = ", ".join(check.names)
+    if check.mode == "public_domain":
+        typer.echo(
+            f"Temat zawiera postać z domeny publicznej: {names} (rynek {check.market}, styl "
+            f"{check.style}; źródło {check.source}, sprawdzone {check.checked}). Imiona mogą "
+            "być tylko w tytułach stron."
+        )
+        return
+    generic = f": „{check.generic_theme}”" if check.generic_theme else ""
+    _warn(
+        [f"Temat zawiera chronioną nazwę: {names}. Książka powstanie dla tematu ogólnego{generic}"]
+    )
 
 
 def _warn_keyword_support(ideas: BookIdeas, pages: int, target: Path) -> None:
@@ -2460,7 +2496,7 @@ def _cover_texts(target: Path, back_text: bool) -> str:
         book = load_ideas(target).book
     except BookError as e:
         raise _fail(e.errors) from e
-    return book.title + book.subtitle + (book.description if back_text else "")
+    return "\n".join([book.title, book.subtitle, book.description if back_text else ""])
 
 
 def _cover_run(

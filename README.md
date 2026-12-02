@@ -83,7 +83,7 @@ Flagę możesz powtórzyć, najwyżej dla 3 bohaterów. Jeśli wystarczy sam wyg
 
 Imię i charakter dostaje tylko model, który wymyśla sceny. Model obrazu mógłby napisać imię na stronie, dlatego program zamienia je w promptach na początek opisu wyglądu, np. „the small ginger kitten”. Nazwy użyte zamiast imion pokazuje przed pierwszym wywołaniem API. Najlepiej sprawdza się imię z jednego słowa.
 
-Bohaterowie mają być na co najmniej 70% stron (`diversity.character_share` w `settings.yaml`). Program to liczy, a gdy ich brakuje, próbuje poprawić pomysły. `--qa` odrzuca strony, na których brakuje bohatera albo jego stroju lub znaków szczególnych. Twarz i proporcje mogą się jednak różnić między stronami. Nie opisuj znanych postaci ani prawdziwych osób: program jeszcze nie sprawdza chronionych nazw w opisach (FR-21).
+Bohaterowie mają być na co najmniej 70% stron (`diversity.character_share` w `settings.yaml`). Program to liczy, a gdy ich brakuje, próbuje poprawić pomysły. `--qa` odrzuca strony, na których brakuje bohatera albo jego stroju lub znaków szczególnych. Twarz i proporcje mogą się jednak różnić między stronami. Nie opisuj znanych postaci ani prawdziwych osób: nazwę z listy chronionych nazw (FR-21) w opisie bohatera program odrzuca przed pierwszym wywołaniem API, ale prawdziwych osób nie rozpozna.
 
 ### Strona „This book belongs to…” (FR-14)
 
@@ -207,6 +207,16 @@ uv run kdp-studio generate --theme "Dinozaury" --age przedszkole --style kawaii 
 ```
 
 Napisy programu (strona FR-14, tytuł okładki) na rynkach US i UK używają czcionki Fredoka, a na pozostałych Baloo 2, która ma też polskie ą, ć, ę, ń, ś, ź, ż (`font` w `config/markets.yaml`). Przed pierwszym płatnym wywołaniem program sprawdza, czy czcionka ma wszystkie litery rynku i tytułu. Żadna z dołączonych czcionek nie ma znaków japońskich, więc na rynku JP strona „This book belongs to…” i okładka nie powstaną, dopóki w `assets/fonts/` nie będzie czcionki z tymi znakami.
+
+### Chronione postacie i marki (FR-21)
+
+Temat może zawierać chronioną nazwę („Lego”, „Barbie”, „Grinch na święta”, „Kubuś Puchatek”). Program traktuje ją wtedy tylko jako inspirację: książka powstaje dla tematu ogólnego (np. budowanie z klocków), a konsola o tym ostrzega. `--strict` zamienia to ostrzeżenie w błąd przed pierwszym płatnym wywołaniem.
+
+Nazwy z `config/protected_names.yaml` oraz te, które model sam wskazał w temacie, nie mogą trafić do tytułu, podtytułu, opisu, słów kluczowych, scen ani promptów obrazu. Pilnuje tego kod: metadane z nazwą wracają raz do modelu z informacją, co poprawić, pomysł z nazwą weryfikacja odrzuca i zastępuje, a `images` nie zacznie rysować, jeśli nazwa jest w ręcznie poprawionym `ideas.json`. Nazwa w opisie bohatera (`--character`) albo we własnej scenie (`--scenes`) to błąd przed wywołaniem API. Dopasowanie jest bez wielkości liter i polskich znaków, tylko na całe słowa: „Lego” nie łapie „legowiska”, a samo „Kubuś” nie jest nazwą chronioną.
+
+Prompty obrazu nowych książek kończą się `no logos, no brand marks`, a `--qa` odrzuca strony, które przypominają znaną postać, maskotkę, zabawkę albo logo (`protected_character`). Bez `--qa` tego nikt nie sprawdza, więc przy chronionej nazwie w temacie program je zaleca.
+
+Lista nie jest pełna: brak nazwy na liście nie znaczy, że jest wolna. Program zmniejsza ryzyko, ale nie zastępuje porady prawnej; przed publikacją sprawdź tytuł, słowa kluczowe i okładkę (przypomina o tym podsumowanie i `canva.md`). Listę rozwijasz sam. Wpis może dostać sekcję `public_domain` dla postaci z domeny publicznej, tylko dla wybranych rynków i stylów, ze źródłem i datą sprawdzenia (wzór przy Kubusiu Puchatku w pliku). Imiona mogą wtedy stać tylko w tytułach stron, nigdy w metadanych ani w scenach.
 
 ### Koszt i limit (FR-10)
 

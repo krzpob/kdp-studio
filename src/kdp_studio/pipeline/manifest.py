@@ -38,6 +38,15 @@ AI_DISCLOSURE = (
     "książce wygenerował model AI."
 )
 
+
+def protected_reminder(terms: list[str]) -> str:
+    """FR-21: przypomnienie, gdy temat zawierał chronioną nazwę (podsumowanie i canva.md)."""
+    return (
+        f"Temat zawierał chronioną nazwę ({', '.join(terms)}). Przed publikacją sprawdź tytuł, "
+        "słowa kluczowe i okładkę: program zmniejsza ryzyko, ale nie zastępuje porady prawnej."
+    )
+
+
 # FR-17: ideas_ready (po kroku 1) → raw_ready (po kroku 2) → completed (po kroku 3);
 # partial: brakuje stron, failed: błąd krytyczny. "running" tylko w manifestach sprzed FR-17.
 BookStatus = Literal[
@@ -92,6 +101,8 @@ class ManifestInput(BookInput):
     review_ideas: bool
     qa: bool = False
     config_file: ConfigFileInfo | None = None  # FR-20: użyty plik parametrów
+    # FR-21: prompty obrazu z `no logos, no brand marks`; stara książka bez tego pola nie.
+    logo_constraints: bool = False
     overrides: list[str] = Field(default_factory=list)  # FR-20: klucze nadpisane flagami
 
 
@@ -130,6 +141,8 @@ class ManifestIdeas(_Model):
     reviewed: bool
     usage: Usage
     cost_usd: float = 0.0  # FR-10: pomysły, weryfikacja i --redo, wszystkie uruchomienia
+    # FR-21: chronione nazwy w temacie (przypomnienie w podsumowaniu i w canva.md).
+    protected_terms: list[str] = Field(default_factory=list)
 
 
 class PageFilesInfo(_Model):

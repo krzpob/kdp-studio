@@ -1,0 +1,237 @@
+# FR-21: nazwy, których nie może zawierać żaden tekst książki ani prompt.
+#
+# Temat z taką nazwą („Lego”, „Grinch na święta”) to tylko inspiracja: książka powstaje dla
+# tematu ogólnego, a program sprawdza metadane, pomysły, prompty obrazu, teksty strony FR-14
+# i okładki oraz opisy bohaterów. Lista nie jest pełna: brak nazwy nie znaczy, że jest wolna,
+# a ostateczną decyzję przed publikacją podejmuje użytkownik.
+#
+# Dopasowanie: całe słowa, bez wielkości liter i polskich znaków (to samo składanie co nazwy
+# katalogów), więc „Lego” nie łapie „legowiska”. Pola:
+#   name     – nazwa w komunikatach
+#   forms    – odmiany, tłumaczenia i inne pisownie; każda forma to osobne całe słowo albo fraza
+#   generic  – ogólna kategoria po angielsku, podpowiedź dla modelu (temat ogólny)
+#   public_domain – wyjątek dla postaci z domeny publicznej, dopisuje go użytkownik po sprawdzeniu
+#              stanu prawnego (wzór przy Winnie-the-Pooh). Lista startowa nie włącza go nigdzie.
+#
+# Nie dopisuj zwykłych słów ani imion („Frozen”, „Elsa”, „Mario”, „Stitch”, „Kubuś”): fałszywe
+# trafienia odrzucałyby zwykłe sceny. Wtedy lepiej fraza („Super Mario”, „Lilo & Stitch”).
+names:
+  # --- Zabawki i lalki ---
+  - name: LEGO
+    forms: [Legos, Lego Duplo, Duplo]
+    generic: building bricks
+  - name: Barbie
+    forms: [Barbi]
+    generic: fashion dolls and dress-up
+  - name: Playmobil
+    generic: toy figures and playsets
+  - name: Hot Wheels
+    generic: toy race cars
+  - name: My Little Pony
+    forms: [Mój Mały Kucyk, Mojego Małego Kucyka]
+    generic: cute ponies
+  - name: Hello Kitty
+    generic: cute kittens
+  - name: Squishmallows
+    forms: [Squishmallow]
+    generic: soft plush toys
+  - name: Care Bears
+    forms: [Troskliwe Misie, Troskliwych Misiów]
+    generic: cuddly teddy bears
+  - name: Polly Pocket
+    generic: tiny dolls and playsets
+  - name: L.O.L. Surprise
+    forms: [LOL Surprise]
+    generic: surprise toy dolls
+  - name: Bratz
+    generic: fashion dolls
+  - name: Monster High
+    generic: friendly monster kids
+  - name: Labubu
+    generic: cute plush monsters
+  - name: Hatchimals
+    generic: hatching toy creatures
+
+  # --- Filmy i bajki ---
+  - name: Disney
+    forms: [Disneya, Disneyem, Disneyu, Disney Princess, Disney Princesses]
+    generic: fairy tale characters
+  - name: Mickey Mouse
+    forms: [Minnie Mouse, Myszka Miki, Myszki Miki, Myszka Minnie, Myszki Minnie]
+    generic: cartoon mice
+  - name: Grinch
+    forms: [Grincha, Grinchem, Grinchu, Grinchowi]
+    generic: mischievous holiday creatures
+  - name: Winnie-the-Pooh
+    forms:
+      - Winnie the Pooh
+      - Pooh
+      - Kubuś Puchatek
+      - Kubusia Puchatka
+      - Kubusiem Puchatkiem
+      - Kubusiowi Puchatkowi
+      - Puchatek
+      - Puchatka
+    generic: teddy bears and woodland animals
+    # public_domain:                       # dopisuje użytkownik po sprawdzeniu stanu prawnego
+    #   markets: [US]                      # książka z 1926 r.; w UK tekst od 2027, ilustracje dłużej
+    #   styles: [cozy, chibi]              # bez cartoon: za blisko wersji filmowej
+    #   characters: [Pooh, Piglet, Eeyore, Kanga, Roo]
+    #   look:
+    #     Pooh: small round teddy bear with short limbs, wearing no clothes
+    #     Piglet: very small piglet in a striped knitted jumper
+    #     Eeyore: old grey donkey with a pinned-on tail
+    #     Kanga: kind mother kangaroo
+    #     Roo: little baby kangaroo
+    #   avoid: [red shirt, animated film character design]
+    #   source: https://web.law.duke.edu/cspd/publicdomainday/2022/bcvpd/
+    #   checked: 2026-11-17
+  - name: Lilo & Stitch
+    forms: [Lilo and Stitch, Lilo i Stitch]
+    generic: friendly little aliens
+  - name: Toy Story
+    forms: [Buzz Lightyear, Buzz Astral]
+    generic: toys that come alive
+  - name: Lightning McQueen
+    forms: [Zygzak McQueen, Zygzaka McQueena]
+    generic: friendly race cars
+  - name: Finding Nemo
+    forms: [Gdzie jest Nemo]
+    generic: coral reef fish
+  - name: Moana
+    forms: [Vaiana]
+    generic: island adventures
+  - name: Encanto
+    generic: magical family house
+  - name: Shrek
+    forms: [Shreka, Shrekiem]
+    generic: friendly ogres and fairy tales
+  - name: Minions
+    forms: [Minionki, Minionków, Minionkami]
+    generic: funny little helpers
+  - name: Star Wars
+    forms: [Gwiezdne Wojny, Gwiezdnych Wojen, Darth Vader, Yoda, Jedi]
+    generic: space adventures
+  - name: Harry Potter
+    forms: [Harrego Pottera, Harry'ego Pottera, Hogwarts, Hogwartu, Hogwarcie]
+    generic: wizard school and magic
+  - name: Paddington
+    forms: [Miś Paddington, Misia Paddingtona]
+    generic: teddy bears
+  - name: Peter Rabbit
+    forms: [Piotruś Królik, Piotrusia Królika]
+    generic: garden rabbits
+
+  # --- Seriale dla dzieci ---
+  - name: Paw Patrol
+    forms: [Psi Patrol, Psiego Patrolu, Psim Patrolem]
+    generic: rescue puppies
+  - name: Peppa Pig
+    forms: [Peppa, Świnka Peppa, Świnki Peppy, Świnką Peppą]
+    generic: cute piglets and family fun
+  - name: Bluey
+    generic: playful puppy family
+  - name: Masha and the Bear
+    forms: [Masza i Niedźwiedź, Maszy i Niedźwiedzia]
+    generic: a little girl and a friendly bear
+  - name: SpongeBob
+    forms: [SpongeBob SquarePants, SpongeBob Kanciastoporty]
+    generic: undersea friends
+  - name: Smurfs
+    forms: [Smurf, Smerfy, Smerf, Smerfów, Smerfami]
+    generic: tiny forest folk
+  - name: Scooby-Doo
+    forms: [Scoobydoo]
+    generic: brave dogs solving mysteries
+  - name: Thomas the Tank Engine
+    forms: [Thomas and Friends, Tomek i przyjaciele, Lokomotywa Tomek]
+    generic: friendly trains
+  - name: Teenage Mutant Ninja Turtles
+    forms: [Ninja Turtles, Wojownicze Żółwie Ninja]
+    generic: cheerful turtles
+  - name: Teletubbies
+    forms: [Teletubisie, Teletubisiów]
+    generic: colorful toddler friends
+  - name: Cocomelon
+    generic: nursery rhyme fun
+  - name: Sesame Street
+    forms: [Ulica Sezamkowa, Elmo, Cookie Monster, Ciasteczkowy Potwór]
+    generic: friendly puppet monsters
+  - name: Gabby's Dollhouse
+    forms: [Koci Domek Gabi]
+    generic: dollhouse cats
+  - name: Moomins
+    forms: [Moomin, Muminki, Muminek, Muminków]
+    generic: gentle troll-like creatures in a valley
+  - name: Bolek i Lolek
+    forms: [Bolka i Lolka]
+    generic: two brothers on adventures
+  - name: Snoopy
+    forms: [Charlie Brown, Fistaszki]
+    generic: cartoon dogs
+  - name: Garfield
+    forms: [Garfielda]
+    generic: lazy cats
+
+  # --- Gry ---
+  - name: Pokémon
+    forms: [Pokemon, Pokemony, Pokemonów, Pikachu]
+    generic: cute pocket monsters
+  - name: Minecraft
+    forms: [Minecrafta]
+    generic: blocky pixel worlds
+  - name: Super Mario
+    forms: [Mario Bros]
+    generic: jumping adventure heroes
+  - name: Sonic the Hedgehog
+    forms: [Jeż Sonic]
+    generic: speedy hedgehogs
+  - name: Fortnite
+    generic: adventure games
+  - name: Roblox
+    generic: blocky game worlds
+  - name: Angry Birds
+    generic: funny birds
+  - name: Pac-Man
+    forms: [Pacman]
+    generic: retro arcade games
+  - name: Nintendo
+    generic: video games
+
+  # --- Superbohaterowie ---
+  - name: Marvel
+    forms: [Avengers]
+    generic: superheroes
+  - name: Spider-Man
+    forms: [Spider Man, Spiderman]
+    generic: superheroes
+  - name: Batman
+    forms: [Batmana, Batmanem]
+    generic: superheroes
+  - name: Superman
+    forms: [Supermana, Supermanem]
+    generic: superheroes
+
+  # --- Ligi i marki sportowe ---
+  - name: NFL
+    generic: American football
+  - name: NBA
+    generic: basketball
+  - name: NHL
+    generic: ice hockey
+  - name: MLB
+    generic: baseball
+  - name: FIFA
+    forms: [UEFA]
+    generic: soccer
+  - name: Premier League
+    forms: [Champions League, Liga Mistrzów]
+    generic: soccer
+
+  # --- Inne znane marki ---
+  - name: Coca-Cola
+    forms: [Coca Cola]
+    generic: soda bottles
+  - name: McDonald's
+    forms: [McDonalds]
+    generic: burgers and fries

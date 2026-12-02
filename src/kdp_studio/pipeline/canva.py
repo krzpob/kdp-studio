@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from kdp_studio.pipeline.belongs_to import FRONT_NAME
 from kdp_studio.pipeline.interior import INTERIOR_FILE, interior_layout
-from kdp_studio.pipeline.manifest import AI_DISCLOSURE, Manifest
+from kdp_studio.pipeline.manifest import AI_DISCLOSURE, Manifest, protected_reminder
 from kdp_studio.validation import plural
 
 CANVA_FILE = "canva.md"
@@ -98,6 +98,8 @@ def render_canva_md(manifest: Manifest, title: str) -> str:
             "są gotowe. Do tego czasu możesz złożyć wnętrze w Canvie.",
             "",
         ]
+    if manifest.ideas.protected_terms:  # FR-21
+        lines += [f"> **Uwaga:** {protected_reminder(manifest.ideas.protected_terms)}", ""]
     if missing:
         lines += [
             f"> **Uwaga:** brakuje {plural(len(missing), 'strony', 'stron', 'stron')}: "

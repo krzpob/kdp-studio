@@ -1072,12 +1072,91 @@ class MarketsConfig(_Strict):
         )
 
 
+NonEmpty = Annotated[str, Field(min_length=1, pattern=r"\S")]
+
+
+class PublicDomain(_Strict):
+    """Wyjątek FR-21: postać z domeny publicznej, tylko dla wybranych rynków i stylów.
+
+    Dopisuje go użytkownik po sprawdzeniu stanu prawnego. `styles` to lista dozwolonych:
+    nowy styl jest zablokowany, dopóki ktoś go świadomie nie doda."""
+
+    markets: Annotated[list[NonEmpty], Field(min_length=1)]
+    styles: Annotated[list[NonEmpty], Field(min_length=1)]
+    characters: list[NonEmpty] = Field(default_factory=list)
+    # Wygląd z oryginału po angielsku: trafia do scen zamiast imienia (model obrazu zna te
+    # postacie głównie z wersji filmowej).
+    look: dict[str, NonEmpty] = Field(default_factory=dict)
+    # Cechy wersji chronionej: tylko do QA (`protected_character`), nigdy do promptu obrazu.
+    avoid: list[NonEmpty] = Field(default_factory=list)
+    source: NonEmpty
+    checked: date
+
+    @model_validator(mode="after")
+    def _looks(self) -> Self:
+        missing = [c for c in self.characters if c not in self.look]
+        if missing:
+            raise ValueError(f"postacie bez opisu wyglądu (look): {', '.join(missing)}")
+        unknown = [c for c in self.look if c not in self.characters]
+        if unknown:
+            raise ValueError(f"look dla postaci spoza characters: {', '.join(unknown)}")
+        return self
+
+
+class ProtectedName(_Strict):
+    """Chroniona nazwa (FR-21): znak towarowy, postać albo produkt z odmianami."""
+
+    name: NonEmpty
+    forms: list[NonEmpty] = Field(default_factory=list)
+    generic: NonEmpty  # ogólna kategoria po angielsku, podpowiedź dla modelu tekstowego
+    public_domain: PublicDomain | None = None
+
+    @property
+    def all_forms(self) -> list[str]:
+        """Nazwa, odmiany i imiona postaci z wyjątku: wszystko, co wskazuje na utwór."""
+        characters = self.public_domain.characters if self.public_domain else []
+        return list(dict.fromkeys([self.name, *self.forms, *characters]))
+
+
+class ProtectedNamesConfig(_Strict):
+    """`config/protected_names.yaml` (FR-21)."""
+
+    names: list[ProtectedName] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_forms(self) -> Self:
+        # Import tutaj: składanie znaków mieszka przy `slugify` (pipeline/output.py).
+        from kdp_studio.pipeline.output import name_key
+
+        # Ta sama forma w dwóch wpisach albo dwa razy w jednym to błąd. Pisownie, które
+        # składają się tak samo („Winnie-the-Pooh”, „Winnie the Pooh”), są w jednym wpisie
+        # dozwolone, bo czytelnik listy szuka obu.
+        # Imię postaci z wyjątku może być też formą („Pooh”).
+        owner: dict[str, str] = {}
+        for entry in self.names:
+            seen: set[str] = set()
+            characters = entry.public_domain.characters if entry.public_domain else []
+            for form in [entry.name, *entry.forms, *characters]:
+                key = name_key(form)
+                if not key:
+                    raise ValueError(f"{entry.name}: forma „{form}” nie ma liter ani cyfr")
+                if form in characters and owner.get(key) == entry.name:
+                    continue
+                if form.casefold() in seen or owner.get(key, entry.name) != entry.name:
+                    where = owner.get(key, entry.name)
+                    raise ValueError(f"zdublowana forma „{form}” ({entry.name}; już w {where})")
+                seen.add(form.casefold())
+                owner[key] = entry.name
+        return self
+
+
 class AppConfig(_Strict):
     ages: dict[str, AgeProfile]
     styles: dict[str, StyleProfile]
     formats: dict[str, FormatProfile]
     settings: Settings
     markets: MarketsConfig
+    protected_names: ProtectedNamesConfig = ProtectedNamesConfig()
 
     @model_validator(mode="after")
     def _references_exist(self) -> Self:
@@ -1104,6 +1183,22 @@ class AppConfig(_Strict):
                 f"default_market '{self.settings.default_market}' nie ma w markets.yaml "
                 f"(dostępne: {', '.join(self.markets.markets)})"
             )
+        for entry in self.protected_names.names:  # FR-21
+            exception = entry.public_domain
+            if exception is None:
+                continue
+            styles = [s for s in exception.styles if s not in self.styles]
+            if styles:
+                raise ValueError(
+                    f"protected_names: {entry.name}: public_domain.styles: nieznane style "
+                    f"{', '.join(styles)} (dostępne: {', '.join(self.styles)})"
+                )
+            markets = [m for m in exception.markets if m not in self.markets.markets]
+            if markets:
+                raise ValueError(
+                    f"protected_names: {entry.name}: public_domain.markets: nieznane rynki "
+                    f"{', '.join(markets)} (dostępne: {', '.join(self.markets.markets)})"
+                )
         return self
 
     def belongs_to_text(self, market: str) -> str:
@@ -1155,11 +1250,11 @@ def _read_yaml(path: Path) -> Any:
 
 
 def load_config(config_dir: Path | None = None) -> AppConfig:
-    """Wczytuje ages/styles/formats/settings/markets.yaml i waliduje ich schemat."""
+    """Wczytuje ages/styles/formats/settings/markets/protected_names.yaml i waliduje ich schemat."""
     directory = resolve_config_dir(config_dir)
     raw = {
         name: _read_yaml(directory / f"{name}.yaml")
-        for name in ("ages", "styles", "formats", "settings", "markets")
+        for name in ("ages", "styles", "formats", "settings", "markets", "protected_names")
     }
     try:
         return AppConfig.model_validate(raw)

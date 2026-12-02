@@ -48,6 +48,7 @@ from kdp_studio.pipeline.ideas import (
     reserve_count,
     tag,
 )
+from kdp_studio.pipeline.protected import BookNames, book_names
 from kdp_studio.providers.base import ProviderError, TextProvider, Usage
 
 DEFAULT_MAX_TOPUPS = 2
@@ -277,8 +278,12 @@ class IdeaReviewer:
         revised: list[tuple[PageIdea, RevisedIdea]],
         seen: set[str],
         characters: Sequence[Character],
+        names: BookNames | None = None,
     ) -> None:
-        """Werdykty jednej rundy: przyjęte i poprawione do `accepted`, reszta do `rejected`."""
+        """Werdykty jednej rundy: przyjęte i poprawione do `accepted`, reszta do `rejected`.
+
+        Pomysł (także po poprawce) z chronioną nazwą odrzuca kod, bez względu na werdykt
+        modelu (FR-21)."""
         for idea in pending:
             verdict = verdicts.get(idea.id)  # brak werdyktu: pomysł zostaje
             final = idea
@@ -305,6 +310,15 @@ class IdeaReviewer:
                     setting=tag(verdict.revised_setting) or idea.setting,
                     cast=scene_cast(characters, verdict.revised_cast),
                 )
+            hits = [] if names is None else names.idea_problems(final)
+            if hits:
+                found = ", ".join(dict.fromkeys(h.split(": ", 1)[1] for h in hits))
+                rejected.append(
+                    RejectedIdea(
+                        title=idea.title, scene=idea.scene, reason=f"chroniona nazwa: {found}"
+                    )
+                )
+                continue
             if _key(final.scene) in seen:
                 rejected.append(RejectedIdea(title=idea.title, scene=idea.scene, reason="duplikat"))
                 continue
@@ -324,7 +338,11 @@ class IdeaReviewer:
                 )
 
     def _balance(
-        self, spec: BookSpec, pages: list[PageIdea], limits: DiversityLimits
+        self,
+        spec: BookSpec,
+        pages: list[PageIdea],
+        limits: DiversityLimits,
+        names: BookNames | None = None,
     ) -> tuple[list[PageIdea], list[tuple[PageIdea, RevisedIdea]], Usage]:
         """Jedno wywołanie LLM poprawiające pomysły, które psują rozkład (FR-03b).
 
@@ -366,6 +384,8 @@ class IdeaReviewer:
                 setting=tag(proposal.setting),
                 cast=scene_cast(spec.characters, proposal.cast),
             )
+            if names is not None and names.idea_problems(new):  # FR-21
+                continue
             trial = [*pages[:i], new, *pages[i + 1 :]]
             score = total_excess(measure(trial, limits))
             if score >= current:
@@ -398,6 +418,7 @@ class IdeaReviewer:
         pending = list(ideas.pages)
         next_number = len(pending) + 1
         added = rounds = 0
+        names = book_names(self.config, spec, ideas.theme_check)
 
         while True:
             rounds += 1
@@ -408,7 +429,9 @@ class IdeaReviewer:
                 accepted += own
                 seen |= {_key(idea.scene) for idea in own}
                 pending = [idea for idea in pending if idea.source != "user"]
-            self._apply(pending, verdicts, accepted, rejected, revised, seen, spec.characters)
+            self._apply(
+                pending, verdicts, accepted, rejected, revised, seen, spec.characters, names
+            )
 
             missing = expected - len(accepted)
             if missing <= 0 or rounds > self.max_topups:
@@ -437,7 +460,7 @@ class IdeaReviewer:
         balanced: list[tuple[PageIdea, RevisedIdea]] = []
         if not own:
             book, reserve, moved = swap_with_reserve(book, reserve, limits)
-            book, balanced, call_usage = self._balance(spec, book, limits)
+            book, balanced, call_usage = self._balance(spec, book, limits, names)
             usage += call_usage
             revised += balanced
         accepted = book + reserve
@@ -505,6 +528,7 @@ class IdeaReviewer:
         limits = DiversityLimits.from_config(spec, self.config, ideas.theme_anchors)
         book_rest = [i for i in ideas.pages[: spec.pages] if i.id not in targets]
         hints = redo_hints(book_rest, limits, spec.pages, spec.pages - len(book_rest))
+        names = book_names(self.config, spec, ideas.theme_check)
 
         while len(fresh) < len(targets) and rounds <= self.max_topups:
             rounds += 1
@@ -528,7 +552,7 @@ class IdeaReviewer:
             if review:
                 verdicts, call_usage = self._judge(spec, pending, others + fresh)
                 usage += call_usage
-            self._apply(pending, verdicts, fresh, rejected, revised, seen, spec.characters)
+            self._apply(pending, verdicts, fresh, rejected, revised, seen, spec.characters, names)
 
         if len(fresh) < len(targets):
             raise ProviderError(

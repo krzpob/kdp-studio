@@ -225,7 +225,7 @@ def analyze_front(vision: VisionProvider, front: Image.Image, bands: int) -> Fro
 
 # --- QA okładki ------------------------------------------------------------------------------
 
-CoverCriterion = Literal["text", "front_mismatch", "style_mismatch", "other"]
+CoverCriterion = Literal["text", "front_mismatch", "style_mismatch", "protected_character", "other"]
 
 
 class CoverQAIssue(BaseModel):
@@ -265,6 +265,8 @@ program printed on purpose: {allowed}. Garbled pseudo-letters in the illustratio
 - front_mismatch: the front cover illustration does not show this scene: {scene}
 - style_mismatch: the back cover and spine look like a different picture than the front (other \
 style, palette or lighting), or there is a visible hard seam or color jump at the spine.
+- protected_character: anything on the cover resembles a well-known character, mascot, toy or \
+logo from films, series, games, books, toys or brands. Say in the detail what it resembles.
 - other: any other defect a buyer would notice (broken or deformed subject, cut-off subject \
 on the front, illustration covering the title).
 
