@@ -1,7 +1,8 @@
 """Kroki scenariuszy o książce (NFR-14). Wołają tylko `Driver`, nigdy CLI ani UI wprost.
 
 Fixture'y kroków: `before` to stan z kroku „Zakładając”, sprzed akcji z „Kiedy”, `result` to
-wynik ostatniej akcji, `redone_page` to strona generowana ponownie, `price` to sprawdzona cena.
+wynik ostatniej akcji, `redone_page` to strona generowana ponownie, `price` to sprawdzona cena,
+`plan` to plan kroku przed płatnym przebiegiem.
 
 Nieudane przygotowanie albo akcja pośrednia to RuntimeError, nie assert: `@planowane` przepuszcza
 tylko AssertionError, więc nie ukryje takiego błędu.
@@ -17,7 +18,7 @@ from pytest_bdd import given, parsers, then, when
 
 from kdp_studio.cli import ExitCode
 from tests.conftest import FAKE_IMAGE_COST
-from tests.scenariusze.driver import BookState, Driver, Price, Result
+from tests.scenariusze.driver import BookState, Driver, Plan, Price, Result
 
 # Słowa, którymi UI pokazuje kody wyjścia z §9.3 (docs/ui.md, „Wynik”).
 OUTCOMES = {
@@ -136,6 +137,14 @@ def try_to_redo_page(driver: Driver, page: int) -> Result:
     return driver.redo_pages([page])
 
 
+@when(
+    parsers.re(r"sprawdzam plan ponownego generowania stron (?P<pages>\d+(?: i \d+)*)"),
+    target_fixture="plan",
+)
+def plan_redo(driver: Driver, pages: str) -> Plan:
+    return driver.plan_redo_pages([int(page) for page in pages.split(" i ")])
+
+
 @when("składam książkę", target_fixture="result")
 def finish_book(driver: Driver) -> Result:
     return driver.finish_book()
@@ -213,6 +222,17 @@ def other_pages_unchanged(driver: Driver, before: Before, redone_page: int) -> N
 def nothing_changed(driver: Driver, before: Before) -> None:
     assert driver.api_calls() == before.api_calls
     assert _book(driver) == before.book
+
+
+@then(parsers.re(r"plan wymienia strony (?P<pages>\d+(?: i \d+)*)"))
+def plan_lists_pages(plan: Plan, pages: str) -> None:
+    assert plan.pages == [int(page) for page in pages.split(" i ")]
+
+
+@then("plan szacuje koszt na dwie grafiki")
+def plan_costs_two_images(plan: Plan) -> None:
+    assert plan.unit_cost_usd > 0
+    assert plan.cost_usd == pytest.approx(2 * plan.unit_cost_usd)
 
 
 @then("koszt książki wzrósł o koszt jednej grafiki")

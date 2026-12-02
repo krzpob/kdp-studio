@@ -142,6 +142,21 @@ api_pricing:
     gpt-image-2.6-sunburst: {input_per_1m: 5.00, output_per_1m: 30.00}
     gpt-image-2.5-flare: {input_per_1m: 5.00, output_per_1m: 30.00}
 
+# Plan kosztu przed płatnym krokiem (--plan w images, belongs-to, front-matter, cover i aplus):
+# tokeny jednego wywołania, z cenami z api_pricing. Wartości z manifestów prawdziwych książek
+# (2.12.2026, gpt-image-2.6-flare): grafika medium to 1449 tokenów wyjścia (1:1; inne proporcje
+# mniej), prompt strony ok. 200–260 tokenów, z grafiką referencyjną (okładka, A+) do ok. 1670,
+# ocena modelem z wizją ok. 3,8 tys. wejścia i do 360 wyjścia. Low i high przeliczone proporcjami
+# z cennika gpt-image-1 (×0,26 i ×3,94), auto jak high; jakość spoza listy liczy się jak
+# najdroższa z listy. Teksty A+ (jedno wywołanie modelu tekstowego) zaokrąglone w górę.
+cost_estimate:
+  image:
+    input_tokens: 300
+    reference_input_tokens: 1700
+    output_tokens: {low: 380, medium: 1450, high: 5710, auto: 5710}
+  vision: {input_tokens: 3800, output_tokens: 360}
+  text: {input_tokens: 8000, output_tokens: 4000}
+
 # Limit kosztu całej książki w USD (FR-10), razem z poprawkami w kolejnych uruchomieniach
 # (images, belongs-to, cover, ideas --redo liczą od cost_usd z manifestu); --max-cost nadpisuje.
 # Po przekroczeniu program kończy strony w toku, nie zaczyna nowych i kończy się kodem 3; książka,

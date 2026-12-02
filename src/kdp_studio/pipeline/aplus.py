@@ -17,6 +17,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from PIL import Image
@@ -383,6 +384,21 @@ class AplusOutcome:
     provider_error: ProviderError | None = None
 
 
+FeatureReason = Literal["new", "redo", "check"]
+
+
+@dataclass(frozen=True)
+class FeatureWork:
+    """Kolumna z grafiką z modelu do zrobienia (`new`, `redo`: --redo-feature) albo zapisana
+    grafika do kontroli (`check`)."""
+
+    column: int  # od 1
+    label: str  # motyw kolumny
+    page: str  # strona książki, z której powstaje grafika
+    reason: FeatureReason
+    quality: str
+
+
 @dataclass
 class AplusRun:
     book_dir: Path
@@ -540,6 +556,31 @@ class AplusRun:
 
     def features_need_vision(self) -> bool:
         return self.qa and self.features_needed()
+
+    def feature_work(self) -> list[FeatureWork]:
+        """Kolumny, które dostaną grafikę z modelu albo kontrolę zapisanej grafiki (plan, #90)."""
+        work = []
+        for k, page, theme in self._column_states():
+            cached = self._cached_feature(k, theme, page)
+            if cached is None:
+                reason: FeatureReason = "redo" if k in self.redo_features else "new"
+            elif self._needs_check(cached):
+                reason = "check"
+            else:
+                continue
+            work.append(FeatureWork(k, theme.label, page.name, reason, self._feature_quality()))
+        return work
+
+    def feature_tries(self) -> int:
+        """Najwięcej grafik jednej kolumny: z kontrolą ponowienia po odrzuceniu."""
+        return 1 + (self.config.settings.aplus.features.qa_max_retries if self.qa else 0)
+
+    def color_page_name(self) -> str | None:
+        """Strona do pokolorowania, gdy trzeba ją zrobić (nie ma aktualnej)."""
+        column = self.color_column()
+        if column is None or not self.color_needed():
+            return None
+        return self.plan.features[column].name
 
     # --- Nowe grafiki wybranych kolumn (--redo-feature) ---
 

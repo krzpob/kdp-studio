@@ -41,6 +41,15 @@ class BookState:
 
 
 @dataclass(frozen=True)
+class Plan:
+    """Plan kroku przed płatnym przebiegiem (#90): co zrobi i szacowany koszt."""
+
+    pages: list[int]  # strony, które krok wygeneruje
+    cost_usd: float  # bez ponowień
+    unit_cost_usd: float  # szacowany koszt jednej grafiki
+
+
+@dataclass(frozen=True)
 class Price:
     printing_cost: Decimal
     min_price: Decimal
@@ -64,6 +73,10 @@ class Driver(Protocol):
 
     def redo_pages(self, pages: list[int]) -> Result:
         """Nowe grafiki wybranych stron, reszta bez zmian."""
+        ...
+
+    def plan_redo_pages(self, pages: list[int]) -> Plan:
+        """Plan i szacowany koszt nowych grafik wybranych stron, bez wywołań API."""
         ...
 
     def finish_book(self) -> Result:

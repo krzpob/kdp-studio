@@ -13,7 +13,7 @@ from enum import IntEnum
 from functools import partial
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal, NoReturn, get_args
 
 import typer
 from dotenv import load_dotenv
@@ -172,6 +172,20 @@ from kdp_studio.pipeline.output import (
     write_json_atomic,
 )
 from kdp_studio.pipeline.pdf import write_cmyk_pdf
+from kdp_studio.pipeline.plan import (
+    CALL_LABELS,
+    CallKind,
+    Estimator,
+    ImageCalls,
+    PlanItem,
+    PlannedCall,
+    StepPlan,
+    aplus_items,
+    cover_items,
+    front_item,
+    images_plan,
+    total_calls,
+)
 from kdp_studio.pipeline.postprocess import (
     PagePostprocessor,
 )
@@ -505,6 +519,18 @@ LogLevelOpt = Annotated[
         "(debug zapisuje też każde wywołanie API). Domyślnie z settings.yaml.",
     ),
 ]
+PlanOpt = Annotated[
+    bool,
+    typer.Option(
+        "--plan",
+        help="Tylko plan: co krok zrobi i szacowany koszt (bez ponowień i z ponowieniami QA), "
+        "bez wywołań API i bez zmian w plikach książki.",
+    ),
+]
+JsonOpt = Annotated[
+    bool,
+    typer.Option("--json", help="Z --plan: plan jako JSON na stdout (do odczytu przez UI)."),
+]
 
 
 def _cli_input(**values: Any) -> BookInput:
@@ -787,17 +813,13 @@ def _spent_text(costs: CostTracker) -> str:
     return f"książka: {format_usd(costs.total)}, w tym to uruchomienie {format_usd(costs.spent)}"
 
 
-def _cost_tracker(
-    config: AppConfig, max_cost: float | None, models: list[str], spent_before: float = 0.0
-) -> CostTracker:
-    """Limit budżetu książki (FR-10); model bez ceny w cenniku to błąd przed pierwszym
-    wywołaniem API. `spent_before`: koszt istniejącej książki z manifestu; jeśli już sięga
-    limitu, polecenie kończy się kodem 3, zanim cokolwiek wyda."""
+def _cost_limit(config: AppConfig, max_cost: float | None, models: Sequence[str]) -> float:
+    """Limit kosztu książki (FR-10); model bez ceny w cenniku to błąd przed wywołaniem API."""
     settings = config.settings
     limit = settings.max_cost_usd if max_cost is None else max_cost
     if limit <= 0:
         raise _fail([f"--max-cost: musi być większy od 0 (podano {limit:g})"])
-    missing = missing_prices(settings.api_pricing, models)
+    missing = missing_prices(settings.api_pricing, list(models))
     if missing:
         raise _fail(
             [
@@ -805,6 +827,17 @@ def _cost_tracker(
                 "(api_pricing.models): bez niej program nie pilnuje limitu kosztu (FR-10)"
             ]
         )
+    return limit
+
+
+def _cost_tracker(
+    config: AppConfig, max_cost: float | None, models: list[str], spent_before: float = 0.0
+) -> CostTracker:
+    """Limit budżetu książki (FR-10); model bez ceny w cenniku to błąd przed pierwszym
+    wywołaniem API. `spent_before`: koszt istniejącej książki z manifestu; jeśli już sięga
+    limitu, polecenie kończy się kodem 3, zanim cokolwiek wyda."""
+    settings = config.settings
+    limit = _cost_limit(config, max_cost, models)
     if spent_before >= limit:
         raise _fail(
             [
@@ -815,6 +848,115 @@ def _cost_tracker(
             ExitCode.BUDGET_EXCEEDED,
         )
     return CostTracker(settings.api_pricing, limit, spent_before=spent_before)
+
+
+# --- Plan kosztu bez wywołań API (#90) ---------------------------------------------------------
+
+
+def _plan_wanted(plan: bool, as_json: bool) -> bool:
+    if as_json and not plan:
+        raise _fail(["--json działa tylko z --plan"])
+    return plan
+
+
+@dataclass
+class _Planner:
+    """Limit książki i szacunek kosztu do `--plan`; ceny modeli sprawdzone jak przed krokiem."""
+
+    config: AppConfig
+    step: str
+    book: Path
+    limit: float
+    estimator: Estimator
+
+    def calls(self, quality: str, qa: bool) -> ImageCalls:
+        models = self.config.settings.models
+        return ImageCalls(self.estimator, models.image, quality, models.vision if qa else None)
+
+    def show(
+        self, manifest: Manifest, items: Sequence[PlanItem], notes: Sequence[str], as_json: bool
+    ) -> NoReturn:
+        step_plan = StepPlan(
+            step=self.step,
+            book=str(self.book),
+            items=list(items),
+            notes=list(notes),
+            book_cost_usd=manifest.cost_usd,
+            limit_usd=self.limit,
+        )
+        if as_json:
+            typer.echo(step_plan.model_dump_json(indent=2))
+        else:
+            _print_plan(step_plan)
+        raise typer.Exit(ExitCode.OK)
+
+
+def _planner(
+    config: AppConfig, step: str, book: Path, max_cost: float | None, models: Sequence[str | None]
+) -> _Planner:
+    settings = config.settings
+    limit = _cost_limit(config, max_cost, [m for m in models if m is not None])
+    return _Planner(
+        config, step, book, limit, Estimator(settings.api_pricing, settings.cost_estimate)
+    )
+
+
+def _calls_text(calls: Sequence[PlannedCall]) -> str:
+    parts = []
+    for call in calls:
+        text = f"{CALL_LABELS[call.kind]} {call.count}"
+        if call.max_count != call.count:
+            text += f" (do {call.max_count})"
+        parts.append(text)
+    return ", ".join(parts)
+
+
+def _cost_range(cost: float, top: float) -> str:
+    return format_usd(cost) if top == cost else f"{format_usd(cost)} (do {format_usd(top)})"
+
+
+def _print_plan(plan: StepPlan) -> None:
+    typer.echo(f"Plan kroku {plan.step} (bez wywołań API, książka bez zmian): {plan.book}")
+    for item in plan.items:
+        typer.echo(
+            f"  {item.name}: {item.reason}; {_calls_text(item.calls)}; "
+            f"{_cost_range(item.cost_usd, item.max_cost_usd)}"
+        )
+    for note in plan.notes:
+        typer.echo(f"  {note}")
+    if not plan.api_calls:
+        typer.echo("Bez wywołań API: krok nic nie kosztuje.")
+        return
+    totals = total_calls(plan.items)
+    models: dict[CallKind, str] = {}
+    for item in plan.items:
+        for call in item.calls:
+            label = call.model if call.quality is None else f"{call.model}, jakość {call.quality}"
+            models.setdefault(call.kind, label)
+    typer.echo(
+        "Wywołania: "
+        + "; ".join(
+            f"{CALL_LABELS[kind]} {count}"
+            + (f" (do {top})" if top != count else "")
+            + f", {models[kind]}"
+            for kind, (count, top) in totals.items()
+        )
+        + "."
+    )
+    typer.echo(
+        f"Szacowany koszt: {format_usd(plan.cost_usd)} bez ponowień, najwyżej "
+        f"{format_usd(plan.max_cost_usd)} z ponowieniami QA."
+    )
+    spent = plan.book_cost_usd
+    after = _cost_range(spent + plan.cost_usd, spent + plan.max_cost_usd)
+    typer.echo(
+        f"Limit kosztu książki: {format_usd(plan.limit_usd)} (wydano dotąd "
+        f"{format_usd(spent)}); po kroku {after}."
+    )
+    if plan.limit_reached:
+        _warn(["książka wydała już limit: krok nie wystartuje (kod 3); podnieś --max-cost"])
+    elif not plan.max_within_limit:
+        _warn(["górna granica przekracza limit: krok może stanąć na limicie (kod 3)"])
 
 
 def _text_provider(config: AppConfig) -> TextProvider:
@@ -1262,6 +1404,39 @@ def _redo_pages(redo: str | None, manifest: Manifest) -> list[int]:
     return sorted({page.page for page in found.values() if page is not None})
 
 
+def _images_plan(
+    config: AppConfig,
+    target: Path,
+    manifest: Manifest,
+    calls: ImageCalls,
+    redo: Sequence[int],
+) -> tuple[list[PlanItem], list[str]]:
+    """Plan kroku 2 z tymi samymi kontrolami pomysłów co `_step_images`, bez zapisu."""
+    spec = spec_from_manifest(manifest)
+    try:
+        ideas = load_ideas(target)
+    except BookError as e:
+        raise _fail(e.errors) from e
+    check = manifest.model_copy(deep=True)
+    if never_generated(check):
+        sync_order(check, ideas)
+    errors = check_assignment(check, ideas)
+    if errors:
+        raise _fail(errors)
+    prompts = PromptBuilder(spec, config).build(ideas)
+    settings = config.settings
+    return images_plan(
+        target,
+        manifest,
+        ideas,
+        prompts,
+        redo,
+        calls,
+        settings.qa_max_retries,
+        settings.qa_max_ideas,
+    )
+
+
 def _step_images(
     config: AppConfig,
     target: Path,
@@ -1647,8 +1822,11 @@ def images(
     qa: QaOpt = None,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
+    plan_only: PlanOpt = False,
+    as_json: JsonOpt = False,
 ) -> None:
     """Krok 2: surowe grafiki stron, których brakuje albo trzeba je odnowić (FR-17)."""
+    planned = _plan_wanted(plan_only, as_json)
     config = read_config()
     resolved = _resolve(
         config,
@@ -1670,6 +1848,16 @@ def images(
     _check_book_file(resolved, writer.manifest)
     redo_pages = _redo_pages(redo, writer.manifest)
     do_qa = bool(inp.qa)
+    if planned:
+        models = config.settings.models
+        planner = _planner(
+            config, "images", book, inp.max_cost, [models.image, models.vision if do_qa else None]
+        )
+        manifest = writer.manifest
+        items, notes = _images_plan(
+            config, book, manifest, planner.calls(quality, do_qa), redo_pages
+        )
+        planner.show(manifest, items, notes, as_json)
     images_provider, vision = _image_providers(
         config, writer.manifest.input.format, inp.image_provider, do_qa
     )
@@ -1889,6 +2077,53 @@ def _step_front_matter(
     return _front_result(writer, kinds)
 
 
+def _front_retries(config: AppConfig, kind: FrontKind) -> int:
+    settings = config.settings
+    if kind == "title":
+        return settings.title_page.max_retries
+    if kind == "instructions":
+        return settings.instructions.max_retries
+    return settings.belongs_to_page.max_retries
+
+
+def _show_front_plan(
+    config: AppConfig,
+    step: str,
+    target: Path,
+    writer: ManifestWriter,
+    kinds: Sequence[FrontKind],
+    quality: str,
+    qa: bool,
+    section: SectionInput,
+    as_json: bool,
+) -> NoReturn:
+    """Plan stron wstępnych z modelem (`--plan`): grafika tylko tam, gdzie `plan_front()`
+    mówi, że jej brakuje albo jest nieaktualna; napisy i strony bez modelu nie kosztują."""
+    models = config.settings.models
+    planner = _planner(
+        config, step, target, section.max_cost, [models.image, models.vision if qa else None]
+    )
+    manifest = writer.manifest
+    spec = spec_from_manifest(manifest)
+    ideas = load_book_ideas(target)
+    calls = planner.calls(quality, qa)
+    items: list[PlanItem] = []
+    notes: list[str] = []
+    for kind in kinds:
+        info = FRONT_KINDS[kind]
+        prompt, _ = _front_prompt(config, spec, ideas, kind)
+        front = writer.front_page(kind)
+        reason = "brak grafiki" if front is None else plan_front(target, front, prompt, info.name)
+        if reason is None:
+            notes.append(f"{info.name}: grafika aktualna, napis bez wywołań API")
+        else:
+            items.append(front_item(calls, info.name, reason, _front_retries(config, kind)))
+    if step == "front-matter":  # strona 1 i instrukcja według wyboru, reszta znika
+        dropped = [writer.front_page(k) for k in FRONT_KINDS if k not in kinds]
+        notes += [f"{page.name}.png zniknie z książki" for page in dropped if page is not None]
+    planner.show(manifest, items, notes, as_json)
+
+
 def _remove_front(target: Path) -> None:
     """`belongs-to --remove`: strona znika z książki i z canva.md, surowa grafika zostaje."""
     writer = open_book(target)
@@ -1920,9 +2155,12 @@ def belongs_to(
     ] = False,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
+    plan_only: PlanOpt = False,
+    as_json: JsonOpt = False,
 ) -> None:
     """Strona „This book belongs to…” w motywie książki (FR-14): ramka z modelu obrazu, napis
     i miejsce na imię wpisuje program. Po kroku images; po finalize odświeża też canva.md."""
+    planned = _plan_wanted(plan_only, as_json)
     config = read_config()
     resolved = _resolve(
         config,
@@ -1935,8 +2173,8 @@ def belongs_to(
     section = resolved.input.belongs_to or SectionInput()
     level = check_log_level(config, resolved.input.log_level)
     if remove:
-        if image_quality is not None or qa is not None or max_cost is not None:
-            raise _fail(["--remove nie łączy się z --image-quality, --qa ani --max-cost"])
+        if image_quality is not None or qa is not None or max_cost is not None or planned:
+            raise _fail(["--remove nie łączy się z --image-quality, --qa, --max-cost ani --plan"])
         with book_session(book, level):
             _remove_front(book)
         return
@@ -1951,6 +2189,10 @@ def belongs_to(
     quality = _quality(config, section.image_quality)
     do_qa = bool(section.qa)
     manifest = writer.manifest
+    if planned:
+        _show_front_plan(
+            config, "belongs-to", book, writer, ["belongs_to"], quality, do_qa, section, as_json
+        )
     images_provider, vision = _image_providers(
         config, manifest.input.format, manifest.providers.image.provider, do_qa
     )
@@ -1976,9 +2218,12 @@ def front_matter_cmd(
     qa: QaOpt = None,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
+    plan_only: PlanOpt = False,
+    as_json: JsonOpt = False,
 ) -> None:
     """Strony wstępne z modelem obrazu (FR-23): strona 1 (tytułowa do kolorowania albo
     „This book belongs to…”) i ilustracja instrukcji. Prawa autorskie wpisuje finalize."""
+    planned = _plan_wanted(plan_only, as_json)
     config = read_config()
     resolved = _resolve(
         config,
@@ -2029,6 +2274,13 @@ def front_matter_cmd(
         raise _fail([blocker])
     quality = _quality(config, section.image_quality)
     do_qa = bool(section.qa)
+    if planned:
+        kinds: list[FrontKind] = ["title" if front.first_page == "title" else "belongs_to"]
+        if front.instructions:
+            kinds.append("instructions")
+        _show_front_plan(
+            config, "front-matter", book, writer, kinds, quality, do_qa, section, as_json
+        )
     images_provider, vision = _image_providers(
         config, manifest.input.format, manifest.providers.image.provider, do_qa
     )
@@ -2737,8 +2989,11 @@ def cover(
     image_quality: QualityOpt = None,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
+    plan_only: PlanOpt = False,
+    as_json: JsonOpt = False,
 ) -> None:
     """Okładka paperback do KDP: cover.pdf w CMYK, podglądy i strefy (FR-15)."""
+    planned = _plan_wanted(plan_only, as_json)
     config = read_config()
     resolved = _resolve(
         config,
@@ -2797,6 +3052,8 @@ def cover(
     _check_glyphs(config, manifest.input.market, "cover", _cover_texts(book, setup.back_text))
     if manifest.status != "completed":
         _warn([f"książka nie jest gotowa (status {manifest.status}); okładka z gotowych stron"])
+    if planned:
+        _show_cover_plan(config, book, manifest, setup, pick, section.max_cost, as_json)
 
     images: ImageProvider | None = None
     vision: VisionProvider | None = None
@@ -2829,6 +3086,42 @@ def cover(
     with book_session(book, level), run_step(PROGRESS, StepTimer(), "cover", run.costs):
         code = _make_cover(run)
     raise typer.Exit(code)
+
+
+def _show_cover_plan(
+    config: AppConfig,
+    target: Path,
+    manifest: Manifest,
+    setup: _CoverSetup,
+    pick: _CoverPick,
+    max_cost: float | None,
+    as_json: bool,
+) -> NoReturn:
+    """Plan okładki (`--plan`): okładka powstaje od nowa przy każdym uruchomieniu."""
+    settings = config.settings
+    image = settings.models.image if setup.color else None
+    vision = settings.models.vision if setup.needs_vision else None
+    planner = _planner(config, "cover", target, max_cost, [image, vision])
+    items = cover_items(
+        planner.estimator,
+        image=image,
+        vision=vision,
+        quality=setup.quality,
+        select=setup.select,
+        qa=setup.qa,
+        outpaint=settings.cover.outpaint,
+        max_retries=settings.cover.max_retries,
+    )
+    thumbs = ", ".join(p.name for p in pick.thumbs)
+    pages = f"przód {pick.front.name}, miniatury {thumbs}"
+    notes = [
+        f"Strony: {pages}"
+        + (" (wstępnie; ostateczne wybierze model z wizją)." if setup.select else ".")
+    ]
+    if not setup.color:
+        notes.append("Bez koloru: szkic okładki bez modelu obrazu.")
+    notes.append("Okładka powstaje od nowa: cover.pdf, podglądy i wpis w manifeście.")
+    planner.show(manifest, items, notes, as_json)
 
 
 def _analyze_front(
@@ -3462,9 +3755,12 @@ def aplus(
     image_quality: QualityOpt = None,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
+    plan_only: PlanOpt = False,
+    as_json: JsonOpt = False,
 ) -> None:
     """Grafiki i teksty modułów A+ Content z okładki i stron (FR-24): katalog aplus/ i podgląd
     aplus.html z przyciskami kopiowania. Po okładce; grafiki bez API, teksty jednym wywołaniem."""
+    planned = _plan_wanted(plan_only, as_json)
     config = read_config()
     redo_columns = _redo_columns(redo_feature)
     resolved = _resolve(
@@ -3534,6 +3830,8 @@ def aplus(
     except AplusError as e:
         raise _fail(e.errors) from e
     need_images = run.color_needed() or run.features_needed()
+    if planned:
+        _show_aplus_plan(config, run, texts_state, need_images, section.max_cost, as_json)
     if texts_state != "new" and not need_images:
         models: list[str] = []
     else:
@@ -3551,6 +3849,47 @@ def aplus(
     with book_session(book, level), run_step(PROGRESS, StepTimer(), "aplus", costs):
         code = _make_aplus(writer, run)
     raise typer.Exit(code)
+
+
+APLUS_TEXT_NOTES = {
+    "edited": "Teksty A+ poprawione ręcznie: zostają.",
+    "current": "Teksty A+ aktualne: zostają.",
+}
+
+
+def _show_aplus_plan(
+    config: AppConfig,
+    run: AplusRun,
+    texts_state: str,
+    need_images: bool,
+    max_cost: float | None,
+    as_json: bool,
+) -> NoReturn:
+    """Plan A+ (`--plan`): teksty, pokolorowana strona i grafiki kolumn tylko tam, gdzie ich
+    brakuje albo są nieaktualne; grafiki modułów składa program bez wywołań API."""
+    models = config.settings.models
+    text = models.text if texts_state == "new" else None
+    image = models.image if need_images else None
+    vision = models.vision if need_images and run.features_need_vision() else None
+    planner = _planner(config, "aplus", run.book_dir, max_cost, [text, image, vision])
+    items = aplus_items(
+        planner.estimator,
+        text=text,
+        image=image,
+        vision=vision,
+        quality=run.quality,
+        color_page=run.color_page_name(),
+        features=run.feature_work(),
+        feature_tries=run.feature_tries(),
+    )
+    notes = list(run.plan.warnings) + run.theme_warnings()
+    if texts_state in APLUS_TEXT_NOTES:
+        notes.append(APLUS_TEXT_NOTES[texts_state])
+    extra = run.extra_features() if run.redo_features else []
+    if extra:
+        notes.append(f"Nowe grafiki dostaną też kolumny {', '.join(map(str, extra))}.")
+    notes.append(f"Grafiki modułów ({', '.join(run.plan.modules)}) składa program bez API.")
+    planner.show(run.manifest, items, notes, as_json)
 
 
 def _redo_features(writer: ManifestWriter, run: AplusRun) -> None:
