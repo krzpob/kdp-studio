@@ -15,7 +15,7 @@ from kdp_studio.cli import ExitCode, main
 from kdp_studio.pipeline.book import LOCK_FILE
 from kdp_studio.providers.base import ImageRequest, ProviderError
 from kdp_studio.providers.fake import FakeImageProvider, FakeTextProvider, make_png
-from tests.conftest import scene_tags
+from tests.conftest import llm_ideas_response, scene_tags
 from tests.test_cli import _vision, fake_text_provider  # noqa: F401  (autouse: fałszywi dostawcy)
 
 IDEAS = ["ideas", "--theme", "Dinozaury", "--age", "przedszkole", "--style", "kawaii"]
@@ -80,6 +80,28 @@ def test_ideas_step_makes_no_images(
     assert (BOOK / "ideas.json").is_file() and (BOOK / "prompts.json").is_file()
     assert not (BOOK / "raw").exists()
     assert not (BOOK / LOCK_FILE).exists()
+
+
+def test_ideas_step_warns_about_keywords_the_pages_do_not_show(
+    fake_text_provider: FakeTextProvider,  # noqa: F811
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake_text_provider.responses[:] = [
+        llm_ideas_response(
+            300,
+            keywords=[
+                {"phrase": "dinosaur coloring book", "role": "theme", "motifs": ["dinosaur"]},
+                {"phrase": "volcano coloring pages", "role": "theme", "motifs": ["volcano"]},
+            ],
+        )
+    ]
+    assert main([*IDEAS, "--pages", "3"]) == ExitCode.OK
+    err = capsys.readouterr().err
+    assert "słowa kluczowe obiecują motyw, którego strony nie pokazują" in err
+    assert "„volcano coloring pages” (motyw „volcano” na 0 z 3 stron, najmniej 2)" in err
+    assert "dinosaur coloring book" not in err
+    plan = _ideas()["book"]["keyword_plan"]
+    assert plan[1] == {"phrase": "volcano coloring pages", "role": "theme", "motifs": ["volcano"]}
 
 
 def test_ideas_step_refuses_existing_book(capsys: pytest.CaptureFixture[str]) -> None:

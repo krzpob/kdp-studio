@@ -93,6 +93,9 @@ class StyleProfile(_Strict):
     description: str
     prompt_fragment: str
     allowed_ages: list[str] | None = None
+    # Przymiotniki dozwolone w podtytule i słowach kluczowych (FR-03): jak styl rysuje postacie
+    # i przedmioty, tak jak szukają kupujący (np. cute dla kawaii); innych model ma nie używać.
+    adjectives: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
 
     def allows(self, age: str) -> bool:
         return self.allowed_ages is None or age in self.allowed_ages

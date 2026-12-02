@@ -137,7 +137,7 @@ from kdp_studio.pipeline.front_matter import (
     title_prompt,
 )
 from kdp_studio.pipeline.idea_review import IdeaReviewer
-from kdp_studio.pipeline.ideas import IdeaGenerator
+from kdp_studio.pipeline.ideas import IdeaGenerator, keyword_support
 from kdp_studio.pipeline.manifest import (
     MANIFEST_FILE,
     CoverBackInfo,
@@ -933,6 +933,7 @@ def _step_ideas(
         ideas = ideas.model_copy(update={"diversity": diversity})
         _warn([f"różnorodność: {issue}" for issue in diversity.issues])
     _report_diversity(ideas)
+    _warn_keyword_support(ideas, spec.pages, target)
 
     write_json_atomic(target / IDEAS_FILE, ideas)
     reserve = len(ideas.pages) - spec.pages
@@ -1017,6 +1018,18 @@ def _manifest_input(
     return ManifestInput.model_validate(data)
 
 
+def _warn_keyword_support(ideas: BookIdeas, pages: int, target: Path) -> None:
+    """Słowa kluczowe tematu bez pokrycia w stronach (FR-03); metadane zostają bez zmian."""
+    if issues := keyword_support(ideas, pages):
+        _warn(
+            [
+                "słowa kluczowe obiecują motyw, którego strony nie pokazują: "
+                + ", ".join(issues)
+                + f"; popraw je w {target / IDEAS_FILE} albo w KDP"
+            ]
+        )
+
+
 def _step_redo(
     config: AppConfig,
     target: Path,
@@ -1061,6 +1074,7 @@ def _step_redo(
     by_id = {idea.id: idea for idea in ideas.pages}
     for idea_id in ids:
         typer.echo(f"  {idea_id}: {by_id[idea_id].title}: {by_id[idea_id].scene}")
+    _warn_keyword_support(ideas, spec.pages, target)
     write_json_atomic(target / IDEAS_FILE, ideas)
     prompts = PromptBuilder(spec, config).build(ideas)
     write_json_atomic(target / PROMPTS_FILE, prompts)
