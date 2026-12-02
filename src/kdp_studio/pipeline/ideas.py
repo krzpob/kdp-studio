@@ -178,6 +178,7 @@ counts. The title and subtitle are also printed on the front cover, so they must
 - Call the book a "{coloring_book}" (exactly this word, not another spelling or synonym).
 - Title: the theme in the words buyers search for, plus "{coloring_book}" when it fits \
 naturally. Short and catchy, readable on the cover: at most {title_aim} characters.
+- Descriptive adjectives in the subtitle and keywords: {style_words}
 - Subtitle: the target audience, written exactly as "{audience}", optionally with a short phrase \
 about what is inside (e.g. the main motifs). One audience only, as a natural phrase: no lists of \
 audiences or words separated by "|" or commas. At most {subtitle_aim} characters, so it fits on \
@@ -344,6 +345,17 @@ def reserve_count(pages: int, reserve_ratio: float) -> int:
     return math.ceil(pages * reserve_ratio)
 
 
+def style_words_rule(words: list[str]) -> str:
+    """Które przymiotniki wolno dać w podtytule i słowach kluczowych (FR-03): tylko ze stylu."""
+    if not words:
+        return "none (this style has no search words for its look)."
+    listed = ", ".join(f'"{w}"' for w in words)
+    return (
+        f"only {listed}, the words buyers use for how this book's style draws its characters "
+        "and objects (in the market's language); no other adjectives."
+    )
+
+
 def _metadata_rules(spec: BookSpec, config: AppConfig) -> str:
     market = config.markets.markets[spec.market]
     return METADATA_RULES.format(
@@ -352,6 +364,7 @@ def _metadata_rules(spec: BookSpec, config: AppConfig) -> str:
         language=market.language,
         coloring_book=market.terms.coloring_book,
         audience=market.terms.age_phrase(config.ages[spec.age].age_range),
+        style_words=style_words_rule(config.styles[spec.style].adjectives),
         max_keywords=KDP_MAX_KEYWORDS,
         keyword_chars=KDP_KEYWORD_MAX_CHARS,
         title_chars=KDP_TITLE_MAX_CHARS,

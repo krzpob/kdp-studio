@@ -12,6 +12,7 @@ from kdp_studio.pipeline.ideas import (
     keyword_issues,
     keyword_support,
     reserve_count,
+    style_words_rule,
 )
 from kdp_studio.providers.base import ProviderError, Usage
 from kdp_studio.providers.fake import FakeTextProvider
@@ -197,6 +198,26 @@ def test_prompt_asks_for_search_queries_that_match_the_pages(repo_config: AppCon
     assert '"magical equine friends"' in system and '"stocking stuffers for kids"' in system
     assert '"christmas gifts for kids who love trucks"' in system
     assert "never one that is missing or only in the background" in system
+
+
+def test_descriptive_keyword_words_come_from_the_style(repo_config: AppConfig) -> None:
+    """Przymiotniki w podtytule i słowach kluczowych tylko ze stylu (cute przy kawaii)."""
+    system, _ = build_prompts(_spec(), repo_config)
+    style = repo_config.styles[_spec().style]
+    assert style.adjectives
+    assert style_words_rule(style.adjectives) in system
+    assert style_words_rule(["cute", "cozy"]).startswith('only "cute", "cozy", the words')
+    assert style_words_rule([]) == "none (this style has no search words for its look)."
+    assert "- Descriptive adjectives in the subtitle and keywords: only" in system
+
+
+def test_every_style_lists_its_descriptive_keyword_words(repo_config: AppConfig) -> None:
+    # Kreskówka i realistyczny: żaden przymiotnik nie opisuje ich wyglądu tak, jak szukają ludzie.
+    assert repo_config.styles["cartoon"].adjectives == []
+    assert repo_config.styles["realistic"].adjectives == []
+    assert "zentangle" not in repo_config.styles["zentangle"].adjectives  # znak towarowy
+    for key in ("kawaii", "chibi", "cozy"):
+        assert "cute" in repo_config.styles[key].adjectives
 
 
 def _with_plan(*plan: dict[str, Any]) -> dict[str, Any]:
