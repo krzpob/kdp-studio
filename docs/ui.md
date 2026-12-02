@@ -43,7 +43,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | D11 ✅ | Warstwa usług: port `Progress`, wyjątki aplikacji, pierwsze usługi `price`, `finalize`, stan książki; CLI przechodzi na nie bez zmiany zachowania (`requirements.md`, §8.1a) | #105 | — |
 | UI-3 ✅ | Uruchamianie kroków z UI na usługach bez kosztów: `finalize` w osobnym procesie, `price` w procesie UI; postęp, „Stop”, wynik słowami | #88 | nie |
 | CLI ✅ | `images --redo page_07,…`, `aplus --redo-feature N` | #89 | tak |
-| CLI | `--plan` (i `--json`): co zostanie zrobione i szacowany koszt, bez wywołań API | #90 | — |
+| CLI ✅ | `--plan` (i `--json`): co zostanie zrobione i szacowany koszt, bez wywołań API (`requirements.md`, FR-10, PR #120) | #90 | — |
 | UI-4 | Wygeneruj ponownie: zaznaczone strony i kolumny A+, plan i koszt, potwierdzenie | #91 | tak |
 | UI-5 | Edycja pomysłów (`ideas.json`), `ideas --redo`, metadane i części opisu KDP | #92 | tak (`--redo`) |
 | UI-6 | Nowa książka jako kreator (zasada 7): formularz → plik FR-20 → krok pomysłów → podsumowanie → popraw / powtórz / dalej → grafiki → … → `finalize`; bez `generate` | #93 | tak |

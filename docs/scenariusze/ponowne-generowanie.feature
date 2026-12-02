@@ -14,6 +14,13 @@ Funkcja: Ponowne generowanie wybranych stron
     Oraz pozostałe strony są bez zmian
     Oraz koszt książki wzrósł o koszt jednej grafiki
 
+  Scenariusz: Przed płatnym krokiem widzę plan i szacowany koszt
+    Zakładając, że mam gotową książkę z 24 grafikami
+    Kiedy sprawdzam plan ponownego generowania stron 7 i 12
+    Wtedy plan wymienia strony 7 i 12
+    Oraz plan szacuje koszt na dwie grafiki
+    Oraz książka jest bez zmian, a próba nic nie kosztowała
+
   Scenariusz: Nieznana strona niczego nie generuje
     Zakładając, że mam gotową książkę z 24 grafikami
     Kiedy próbuję wygenerować ponownie stronę 99

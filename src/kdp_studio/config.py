@@ -209,6 +209,42 @@ class ApiPricing(_Strict):
     models: dict[str, ModelPrice] = {}
 
 
+Tokens = Annotated[int, Field(ge=0)]
+
+
+class CallTokens(_Strict):
+    """Tokeny jednego wywołania modelu do szacunku kosztu (plan, #90)."""
+
+    input_tokens: Tokens
+    output_tokens: Tokens
+
+
+class ImageTokens(_Strict):
+    """Tokeny jednej grafiki: prompt, prompt z grafiką referencyjną i grafika według jakości."""
+
+    input_tokens: Tokens = 300
+    reference_input_tokens: Tokens = 1700
+    output_tokens: dict[str, Tokens] = {"low": 380, "medium": 1450, "high": 5710, "auto": 5710}
+
+    @model_validator(mode="after")
+    def _qualities(self) -> Self:
+        if not self.output_tokens:
+            raise ValueError("cost_estimate.image.output_tokens: podaj co najmniej jedną jakość")
+        return self
+
+    def output_for(self, quality: str) -> int:
+        """Tokeny grafiki w tej jakości; jakość spoza listy liczy się jak najdroższa z listy."""
+        return self.output_tokens.get(quality, max(self.output_tokens.values()))
+
+
+class CostEstimate(_Strict):
+    """Tokeny wywołań do planu kosztu przed płatnym krokiem (`--plan`, #90, FR-10)."""
+
+    image: ImageTokens = ImageTokens()
+    vision: CallTokens = CallTokens(input_tokens=3800, output_tokens=360)
+    text: CallTokens = CallTokens(input_tokens=8000, output_tokens=4000)
+
+
 DEFAULT_MAX_COST_USD = 5.0
 CMYK_PROFILE_ENV = "KDP_STUDIO_CMYK_PROFILE"  # własny profil ICC okładki z .env (FR-15)
 REPO_ROOT = DEFAULT_CONFIG_DIR.parent  # ścieżki zasobów (np. czcionek) są względne wobec repo
@@ -746,6 +782,7 @@ class Settings(_Strict):
     cover: CoverSettings = CoverSettings()
     aplus: AplusSettings = AplusSettings()  # FR-24
     api_pricing: ApiPricing = ApiPricing()
+    cost_estimate: CostEstimate = CostEstimate()  # plan kosztu (--plan, #90)
     max_cost_usd: Annotated[float, Field(gt=0)] = DEFAULT_MAX_COST_USD
 
 

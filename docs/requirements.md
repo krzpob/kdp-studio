@@ -23,14 +23,14 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-07 | ✅ | #14, #49 | Kryterium `theme_unclear` i ponowienie tego samego pomysłu przed rezerwą (`qa_max_ideas`). |
 | FR-08 | ✅ | #13, #23 | |
 | FR-09 | ↪ FR-17 | #23 | |
-| FR-10 | ✅ | #29, #50 | Cennik `api_pricing` w `settings.yaml`. Limit na całą książkę, razem z poprawkami (zmiana z 17.11.2026; wcześniej na jedno uruchomienie komendy). |
+| FR-10 | ✅ | #29, #50, #120 | Cennik `api_pricing` w `settings.yaml`. Limit na całą książkę, razem z poprawkami (zmiana z 17.11.2026; wcześniej na jedno uruchomienie komendy). Plan z szacowanym kosztem przed płatnym krokiem, `--plan` i `--json` (#90). |
 | FR-11 | ↪ FR-17 | #23 | |
 | FR-12 | ✅ | #7 | |
 | FR-13 | ✅ | #13 | |
 | FR-14 | ✅ | #30, #46 | Poza MVP. Specyfikacja: #16. Czcionka Fredoka (OFL), układ zapasowy z grafiką pierwszej strony. Polecenie `belongs-to` i krok `generate --belongs-to-page` między `images` a `finalize` (zmiana z 17.11). |
 | FR-15 | ✅ | #31, #32, #39, #40, #41, #47, #97 | Poza MVP. Specyfikacja: #17. Trzy etapy zrobione: geometria, szablon, układ, CMYK i PDF; kolorowy przód z modelu; tył z grzbietem z modelu z kontrolą styku, wybór stron i QA modelem z wizją, opis na tyle. `generate --cover` jako ostatni krok generowania. Opcjonalny pas na grzbiecie zamiast wygładzenia styku, `--spine-band` (#67). Kryterium wyjścia etapu 1b (plik przyjęty przez KDP) czeka na próbę. |
 | FR-16 | ✅ | #65, #115 | Poza MVP. Specyfikacja: #18. Polecenie `price` (gotowa książka albo `--format`/`--pages`), sekcja `pricing` w manifeście (zapisują ją `price` i krok 3 tą samą funkcją) i linia z ceną po kroku 3. Dane cenowe w `config/markets.yaml` (FR-19). |
-| FR-17 | ✅ | #23, #24, #114 | Nowe grafiki wybranych stron bez edycji manifestu: `images --redo` (#89). |
+| FR-17 | ✅ | #23, #24, #114, #120 | Nowe grafiki wybranych stron bez edycji manifestu: `images --redo` (#89). Plan kroku 2 z kosztem bez wywołań API: `images --plan` (#90). |
 | FR-18 | ⬜ | | Poza MVP. Specyfikacja: #25. |
 | FR-19 | ✅ | #56 | Poza MVP. Specyfikacja: #42. Rynek docelowy Amazona (`--market`), dane rynków w `config/markets.yaml`. Rynki poza US i UK piszą napisy czcionką Baloo 2 (Fredoka nie ma polskich liter); JP czeka na czcionkę z japońskimi znakami. |
 | FR-20 | ✅ | #61 | Poza MVP. Specyfikacja: #44. Plik parametrów książki `--config-file`, flagi mają pierwszeństwo. |
@@ -282,6 +282,14 @@ Zastąpione przez FR-17. Wznowienie to ponowne uruchomienie przerwanego kroku: `
 - **Konsola:** limit książki z tym, co już wydała (`Limit kosztu książki: $5.00 (wydano dotąd $1.42).`), koszt pomysłów, koszt każdej strony, koszt każdego kroku (`Czas kroku (grafiki): 6 min 12 s, koszt $2.27.`); komunikat o przekroczeniu podaje koszt książki i tego uruchomienia. `generate` kończy się podsumowaniem: liczba gotowych i nieudanych stron, koszt według rodzaju (pomysły, grafiki, QA) z limitem oraz czasy kroków.
 - **Log (NFR-09):** `cost_usd` przy `page_raw`, `ideas_saved`, `images_done` i `run_end`. Na poziomie `debug` koszt ma też każde wywołanie API (`api_call`).
 
+**Plan kosztu przed płatnym krokiem (#90, pod FR-25 UI-4)**
+- `--plan` w `images`, `belongs-to`, `front-matter`, `cover` i `aplus` wypisuje, co krok zrobi, i szacowany koszt. Nie tworzy dostawców, więc nie wywołuje API i nie potrzebuje klucza, nie bierze blokady i nie zmienia żadnego pliku książki (`prompts.json`, manifest, `action` przy `--redo`). Robi te same kontrole co krok (pomysły, `--redo`, `--redo-feature`, strony okładki, szablon, czcionki, profil CMYK, cennik), więc błąd danych to kod 1 jak w kroku. Plan kończy się kodem 0, także gdy książka wydała już limit: wtedy to mówi.
+- Pozycje planu: strony kroku 2 z powodem z `plan_images()` (FR-17), strony wstępne, które według `plan_front()` potrzebują grafiki (FR-14, FR-23), części okładki (wybór stron, przód, tył z grzbietem, QA; okładka powstaje od nowa przy każdym uruchomieniu, FR-15), teksty A+, pokolorowana strona i kolumny z grafiką z modelu albo kontrolą zapisanej grafiki (FR-24). Uwagi mówią, co krok zrobi bez API (własne wersje grafik, aktualne strony, teksty poprawione ręcznie, moduły A+ składane przez program, strony wstępne, które znikną).
+- **Szacunek:** tokeny jednego wywołania z `cost_estimate` w `settings.yaml` (grafika według jakości, prompt bez i z grafiką referencyjną, ocena modelem z wizją, wywołanie modelu tekstowego), z manifestów prawdziwych książek, ceny z `api_pricing`. Jakość spoza tabeli liczy się jak najdroższa z niej.
+- **Dwie liczby:** koszt bez ponowień (każda grafika i ocena udaje się za pierwszym razem) i górna granica z ponowieniami QA: strona to najwyżej `qa_max_ideas × (1 + qa_max_retries)` grafik i ocen, ale zapasowe pomysły są wspólne, więc górna granica przydziela je kolejnym stronom, aż się skończą; strona wstępna `1 + max_retries`, przód i tył okładki `1 + cover.max_retries`, kolumna A+ `1 + aplus.features.qa_max_retries`, teksty A+ jedna poprawka. Ponowień po błędach przejściowych plan nie liczy, bo nieudane wywołanie nie kosztuje.
+- **Limit:** plan podaje, ile książka wydała (`cost_usd` z manifestu), limit (`--max-cost` albo `max_cost_usd`), koszt po kroku i ostrzega, gdy książka już wydała limit (krok nie wystartuje, kod 3) albo gdy górna granica go przekracza (krok może stanąć na limicie).
+- **`--json`** (tylko z `--plan`): ten sam plan jako jeden obiekt JSON na stdout (`StepPlan` w `pipeline/plan.py`: `step`, `book`, `items` z `calls` (rodzaj, model, jakość, `count`, `max_count`, koszt jednostkowy i łączny), `notes`, `book_cost_usd`, `limit_usd`, `cost_usd`, `max_cost_usd`, `api_calls`, `limit_reached`, `within_limit`, `max_within_limit`). Ostrzeżenia idą na stderr. UI pokazuje z niego plan i koszt przed potwierdzeniem płatnego kroku (`ui.md`, zasada 4).
+
 ### ↪ FR-11: Tryb próbny (dry run)
 Zastąpione przez FR-17. Tryb próbny to sam krok 1: `kdp-studio ideas …` zapisuje pomysły i prompty bez generowania grafik, co służy do taniego strojenia profili.
 
@@ -315,6 +323,8 @@ Użytkownik przegląda `raw/` i zmienia `manifest.json`. Następne `kdp-studio i
 - usunięty plik z `raw/`: strona zostaje wygenerowana ponownie.
 
 Po wykonaniu program czyści `action`.
+
+Przed płatnym przebiegiem `kdp-studio images <katalog> --plan` (także z `--redo` i `--qa`) pokazuje strony z kolejki, powód każdej i szacowany koszt, bez wywołań API i bez zmian w książce (FR-10, #90).
 
 `kdp-studio images <katalog> --redo page_07,page_12` (#89) robi to samo co `"action": "regenerate"` przy tych stronach, bez edycji manifestu, i od razu je generuje:
 - Stronę można podać nazwą albo numerem (`page_07`, `07`, `7`). Powtórzenia liczą się raz.
@@ -1856,6 +1866,8 @@ kdp-studio ideas --theme "Zimowe przygody" --age przedszkole --style kawaii \
   --character @bohaterowie/feliks.md --character "plump badger with round glasses"
 kdp-studio images ./output/dinozaury_przedszkole_kawaii_square \
   [--redo page_07,page_12] [--qa] [--image-quality low|medium|high] [--concurrency 4] [--max-cost 5.00]
+# Plan i szacowany koszt bez wywołań API (FR-10, #90): images, belongs-to, front-matter, cover, aplus
+kdp-studio images ./output/dinozaury_przedszkole_kawaii_square --redo page_07 --qa --plan [--json]
 kdp-studio finalize ./output/dinozaury_przedszkole_kawaii_square
 # A+ Content (FR-24, poza MVP): po okładce, grafiki bez API, teksty jednym wywołaniem LLM
 kdp-studio aplus ./output/dinozaury_przedszkole_kawaii_square [--color-page] [--feature-images] \
@@ -1900,7 +1912,7 @@ kdp-studio ui [./output/dinozaury_przedszkole_kawaii_square | --output-dir ./out
 
 ### 9.2 Konfiguracja i sekrety
 - Sekrety wyłącznie w zmiennych środowiskowych lub `.env` (w `.gitignore`): `OPENAI_API_KEY`, później `GEMINI_API_KEY`, a dla ComfyUI opcjonalnie `COMFYUI_URL` i `COMFYUI_TOKEN` (FR-18).
-- Ustawienia domyślne w `config/settings.yaml` (dostawcy, modele, cenniki, `reserve_ratio`, strony wstępne `front_matter` (FR-23), wnętrze `interior` (FR-22), `review_ideas`, limity różnorodności `diversity` (FR-03b), `qa`, `qa_max_retries`, domyślna równoległość, poziom logu `log_level` (NFR-09), cennik API `api_pricing` i limit kosztu `max_cost_usd` (FR-10)). Flagi CLI nadpisują plik parametrów książki (`--config-file`, FR-20), a ten nadpisuje `settings.yaml`. Plik książki nie przyjmuje sekretów.
+- Ustawienia domyślne w `config/settings.yaml` (dostawcy, modele, cenniki, `reserve_ratio`, strony wstępne `front_matter` (FR-23), wnętrze `interior` (FR-22), `review_ideas`, limity różnorodności `diversity` (FR-03b), `qa`, `qa_max_retries`, domyślna równoległość, poziom logu `log_level` (NFR-09), cennik API `api_pricing`, tokeny wywołań do planu kosztu `cost_estimate` i limit kosztu `max_cost_usd` (FR-10)). Flagi CLI nadpisują plik parametrów książki (`--config-file`, FR-20), a ten nadpisuje `settings.yaml`. Plik książki nie przyjmuje sekretów.
 
 ### 9.3 Kody wyjścia
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -14,7 +15,7 @@ from kdp_studio.pipeline.interior import INTERIOR_FILE
 from kdp_studio.pipeline.manifest import ManifestWriter, sha256_bytes
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from tests.conftest import llm_ideas_response
-from tests.scenariusze.driver import BookState, PageState, Price, Result
+from tests.scenariusze.driver import BookState, PageState, Plan, Price, Result
 from tests.scenariusze.fakes import Fakes
 
 OUTPUT_DIR = Path("output")
@@ -32,6 +33,7 @@ class CliDriver:
     def __init__(self, capsys: pytest.CaptureFixture[str], fakes: Fakes) -> None:
         self._capsys = capsys
         self._fakes = fakes
+        self._last_stdout = ""
 
     def new_book(
         self, theme: str, pages: int, *, max_cost: str | None = None, strict: bool = False
@@ -64,6 +66,22 @@ class CliDriver:
 
     def redo_pages(self, pages: list[int]) -> Result:
         return self._run("images", str(self._book_dir()), "--redo", ",".join(map(str, pages)))
+
+    def plan_redo_pages(self, pages: list[int]) -> Plan:
+        book = str(self._book_dir())
+        redo = ",".join(map(str, pages))
+        result = self._run("images", book, "--redo", redo, "--plan", "--json")
+        if result.code != ExitCode.OK:
+            raise RuntimeError(f"plan nie powstał (kod {result.code}):\n{result.output}")
+        data = json.loads(self._last_stdout)
+        units = {c["unit_cost_usd"] for i in data["items"] for c in i["calls"]}
+        if len(units) != 1:
+            raise RuntimeError(f"plan bez jednej ceny grafiki: {units}")
+        return Plan(
+            pages=[int(item["name"].removeprefix("page_")) for item in data["items"]],
+            cost_usd=data["cost_usd"],
+            unit_cost_usd=units.pop(),
+        )
 
     def finish_book(self) -> Result:
         return self._run("finalize", str(self._book_dir()))
@@ -112,6 +130,7 @@ class CliDriver:
         self._capsys.readouterr()  # tylko komunikaty tego polecenia
         code = ExitCode(main(list(args)))
         captured = self._capsys.readouterr()
+        self._last_stdout = captured.out
         return Result(code, captured.out + captured.err)
 
     def _find_book(self) -> Path | None:

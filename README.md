@@ -218,6 +218,15 @@ Program liczy koszt każdego wywołania API z tokenów zwracanych przez API i ce
 uv run kdp-studio images output/<książka> --max-cost 10
 ```
 
+Zanim zapłacisz, sprawdź plan: `--plan` w `images`, `belongs-to`, `front-matter`, `cover` i `aplus` wypisuje, co krok zrobi (strony do wygenerowania i dlaczego, strony wstępne, części okładki, teksty i kolumny A+) i ile to może kosztować. Nie wywołuje API, nie potrzebuje klucza i nie zmienia żadnego pliku książki; robi te same kontrole co krok, więc błąd w opcjach widać od razu. Koszt ma dwie liczby: bez ponowień (każda grafika udaje się za pierwszym razem) i górną granicę z ponowieniami po odrzuceniu przez QA. Plan pokazuje też, ile książka już wydała, i ostrzega, gdy górna granica przekracza limit. `--json` daje ten sam plan jako JSON (dla UI).
+
+```bash
+uv run kdp-studio images output/<książka> --redo 7,12 --qa --plan
+uv run kdp-studio cover output/<książka> --plan --json
+```
+
+To szacunek: tokeny jednego wywołania są w `cost_estimate` w `config/settings.yaml`, zmierzone na prawdziwych książkach (grafika `medium` ok. $0.045), a ceny z `api_pricing`. Po zmianie modelu albo cennika dostawcy zaktualizuj obie sekcje.
+
 ### Cena i tantiemy (FR-16)
 
 `kdp-studio price` liczy z tabel KDP (`config/markets.yaml`) koszt druku, cenę minimalną i tantiemy, bez wywołań API. Działa przed generowaniem, żeby dobrać liczbę grafik, i dla gotowej książki:
