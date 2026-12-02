@@ -7,8 +7,10 @@ import streamlit as st
 from kdp_studio.book_input import BookInput
 from kdp_studio.observability import format_duration
 from kdp_studio.pipeline.cost import format_usd
+from kdp_studio.services.aplus import AplusResult
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, FinalizeResult
+from kdp_studio.services.images import ImagesResult
 from kdp_studio.services.state import BookState
 from kdp_studio.ui.labels import (
     STEP_CRASHED,
@@ -150,3 +152,23 @@ def _outcome(outcome: Outcome) -> None:
             count = plural(interior.pages, "strona", "strony", "stron")
             text = f"{pages}. {interior.file}: {count}, druk {printing(interior.single_sided)}."
         st.markdown(plain(text))
+    elif isinstance(outcome, ImagesResult):
+        text = f"Nowe grafiki: {plural(len(outcome.ok), 'strona', 'strony', 'stron')}"
+        if outcome.ok:
+            text += f" ({', '.join(outcome.ok)})"
+        if outcome.failed:
+            text += f"; nieudane: {', '.join(outcome.failed)}"
+        if outcome.rejected:
+            text += f"; QA odrzuciło {plural(outcome.rejected, 'próbę', 'próby', 'prób')}"
+        st.markdown(plain(text + "."))
+        for line in outcome.errors:
+            st.error(plain(line))
+        if outcome.ok:
+            st.caption("Przed drukiem złóż książkę od nowa: gotowe strony powstają z grafik.")
+    elif isinstance(outcome, AplusResult):
+        state = "zapisane" if outcome.written_images else "aktualne, bez zmian"
+        st.markdown(
+            plain(f"Grafiki A+: {outcome.files} ({state}), teksty: {outcome.texts_source}.")
+        )
+        if outcome.provider_error is not None:
+            st.error(plain(outcome.provider_error))

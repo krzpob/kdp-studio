@@ -14,6 +14,7 @@ Funkcja: Ponowne generowanie wybranych stron
     Oraz pozostałe strony są bez zmian
     Oraz koszt książki wzrósł o koszt jednej grafiki
 
+  @uslugi @ui
   Scenariusz: Przed płatnym krokiem widzę plan i szacowany koszt
     Zakładając, że mam gotową książkę z 24 grafikami
     Kiedy sprawdzam plan ponownego generowania stron 7 i 12

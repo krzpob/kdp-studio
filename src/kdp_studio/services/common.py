@@ -7,13 +7,29 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import get_args
 
-from kdp_studio.book_input import BookInput, Resolved, resolve_input
-from kdp_studio.config import AppConfig, ConfigError, LogLevel, load_config
+from kdp_studio.book_input import (
+    BookInput,
+    BookInputError,
+    LoadedFile,
+    Resolved,
+    book_mismatch,
+    load_book_file,
+    resolve_input,
+)
+from kdp_studio.config import (
+    MAX_CONCURRENCY,
+    AppConfig,
+    ConfigError,
+    ImageQuality,
+    LogLevel,
+    load_config,
+)
 from kdp_studio.models import BookIdeas, BookSpec
 from kdp_studio.observability import LOG_LEVELS, book_log, log_event
 from kdp_studio.pipeline.book import BookError, BookLock, load_ideas, lock_pid
-from kdp_studio.pipeline.manifest import ManifestError, ManifestLayout, ManifestWriter
+from kdp_studio.pipeline.manifest import Manifest, ManifestError, ManifestLayout, ManifestWriter
 from kdp_studio.pipeline.postprocess import PageGeometry, page_margin_in
 from kdp_studio.services.errors import AppError, BookBusyError, DataError
 
@@ -25,15 +41,56 @@ class Request:
     """Częściowe wejście od adaptera (flagi CLI, formularz UI); None znaczy „nie podano”.
 
     `names` to nazwy pól w komunikatach, gdy różnią się od domyślnej flagi klucza (FR-20).
+    `config_file`: plik parametrów książki (`--config-file`); `values` mają pierwszeństwo.
     """
 
     values: BookInput = field(default_factory=BookInput)
     names: dict[str, str] = field(default_factory=dict)
+    config_file: Path | None = None
 
     def resolve(self, config: AppConfig) -> Resolved:
         """Skuteczne wartości. Dla gotowej książki usługa bierze z nich tylko podane
         (`Resolved.given()`), bo resztę trzyma manifest."""
-        return resolve_input(self.values, None, config, self.names)
+        return resolve_input(self.values, load_file(self.config_file), config, self.names)
+
+
+def load_file(path: Path | None) -> LoadedFile | None:
+    """Plik parametrów książki (FR-20); zły plik to DataError."""
+    if path is None:
+        return None
+    try:
+        return load_book_file(path)
+    except BookInputError as e:
+        raise DataError(e.errors) from e
+
+
+def check_book_file(resolved: Resolved, manifest: Manifest) -> None:
+    """W krokach z katalogiem plik musi opisywać tę samą książkę co manifest (FR-20)."""
+    if resolved.file is not None:
+        problems = book_mismatch(resolved.file, manifest.input)
+        if problems:
+            raise DataError(problems)
+
+
+IMAGE_QUALITIES: tuple[str, ...] = get_args(ImageQuality)
+
+
+def image_quality(config: AppConfig, quality: str | None) -> str:
+    value = config.settings.image_quality if quality is None else quality
+    if value not in IMAGE_QUALITIES:
+        raise DataError(
+            [f"--image-quality: dozwolone {', '.join(IMAGE_QUALITIES)} (podano '{value}')"]
+        )
+    return value
+
+
+def concurrency(config: AppConfig, value: int | None) -> int:
+    workers = config.settings.concurrency if value is None else value
+    if not 1 <= workers <= MAX_CONCURRENCY:
+        raise DataError(
+            [f"--concurrency: musi być w zakresie 1–{MAX_CONCURRENCY} (podano {workers})"]
+        )
+    return workers
 
 
 def read_config() -> AppConfig:

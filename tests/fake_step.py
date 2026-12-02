@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 # Prawdziwy proces kroku z podmienioną usługą: trzyma blokadę książki i czeka na przerwanie.
@@ -38,6 +39,15 @@ def replies(*events: dict[str, Any], exit_code: int = 0) -> list[str]:
         "import json, sys; sys.stdin.read()\n"
         f"for event in {list(events)!r}: print(json.dumps(event))\n"
         f"sys.exit({exit_code})"
+    )
+
+
+def records(job: Path, *events: dict[str, Any]) -> list[str]:
+    """Jak `replies()`, ale najpierw zapisuje stdin (krok i żądanie) do pliku `job`."""
+    return script(
+        "import json, pathlib, sys\n"
+        f"pathlib.Path({str(job)!r}).write_text(sys.stdin.read(), encoding='utf-8')\n"
+        f"for event in {list(events)!r}: print(json.dumps(event))\n"
     )
 
 

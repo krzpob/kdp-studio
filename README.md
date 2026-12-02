@@ -253,7 +253,7 @@ uv run kdp-studio ui --output-dir <katalog>   # lista książek z innego katalog
 uv run kdp-studio ui output/<książka>    # od razu otwarta książka
 ```
 
-Przeglądarka otworzy się sama, a UI zamkniesz przez Ctrl+C w terminalu. Zamknięcie kończy też trwający krok. Na razie UI pokazuje książki, składa je (`finalize`) i liczy cenę. Nie wywołuje API, więc nic nie kosztuje.
+Przeglądarka otworzy się sama, a UI zamkniesz przez Ctrl+C w terminalu. Zamknięcie kończy też trwający krok. Na razie UI pokazuje książki, składa je (`finalize`), liczy cenę i generuje ponownie wybrane strony i grafiki kolumn A+. Tylko to ostatnie wywołuje API i kosztuje, i zawsze dopiero po potwierdzeniu planu z kosztem.
 
 Strona startowa to lista książek. Przy każdej widać profile, rynek, status, liczbę stron gotowych, surowych, czekających i nieudanych, koszt z limitem, okładkę, A+, długość opisu, cenę i datę zmiany. Listę posortujesz według daty zmiany, tematu albo kosztu i przefiltrujesz po statusie. Książka z uszkodzonym manifestem jest na końcu listy z opisem błędu.
 
@@ -267,6 +267,8 @@ Kliknięcie tematu otwiera stronę książki, która pokazuje:
 Na stronie książki są też dwie karty z akcjami:
 - **Składanie** robi to samo co `kdp-studio finalize`, z wyborem druku jedno- albo dwustronnego. Postęp i wynik widać nad kartami, także po odświeżeniu strony. „Stop” przerywa krok: zrobione strony zostają, a następne składanie zrobi resztę. Gdy na książce trwa inny krok, przycisk jest nieaktywny.
 - **Cena** pokazuje to samo co `kdp-studio price`: koszt druku, cenę minimalną i tantiemy na wybranych rynkach. Możesz też wpisać własną cenę.
+
+Strony do ponownego wygenerowania zaznaczysz w galerii (pole „Wygeneruj ponownie”), a grafiki kolumn A+ na karcie A+ Content. Nad galerią pojawi się wtedy ramka z opcjami QA i jakości. „Pokaż plan i koszt” pokazuje, co powstanie, szacowany koszt oraz wydatki i limit książki, nic jeszcze nie płacąc. Krok rusza dopiero po „Potwierdź”, tak jak `kdp-studio images --redo …` albo `kdp-studio aplus --redo-feature …`. Próby odrzucone przez QA i odłożone grafiki kolumn widać pod każdą stroną i kolumną.
 
 Do listy wraca link „Wszystkie książki”. Inną książkę otworzysz też z pola po lewej albo w adresie: `/ksiazka?book=<nazwa katalogu>`. UI działa tylko na Twoim komputerze (`127.0.0.1`) i nie wysyła statystyk do twórców Streamlita. Samo `uv sync`, bez `--extra ui`, usuwa dodatek. Plan kolejnych etapów jest w [`docs/ui.md`](docs/ui.md).
 

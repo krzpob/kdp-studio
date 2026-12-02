@@ -9,12 +9,16 @@ from pathlib import Path
 import pytest
 
 from kdp_studio import cli
-from kdp_studio.book_input import BookInput
+from kdp_studio.book_input import AplusBookInput, BookInput
 from kdp_studio.cli import EXIT_CODES, ExitCode, main
-from kdp_studio.config import AppConfig, load_config
+from kdp_studio.config import AplusComparisonBook, AppConfig, load_config
+from kdp_studio.pipeline.aplus_models import AplusInfo
 from kdp_studio.pipeline.book import LOCK_FILE, BookLock
 from kdp_studio.pipeline.manifest import CopyrightPage, CoverInfo, ManifestWriter
 from kdp_studio.pipeline.output import LOG_FILE
+from kdp_studio.providers.base import ProviderError, TextProvider, VisionProvider
+from kdp_studio.providers.fake import FakeImageProvider
+from kdp_studio.services.aplus import AplusRequest, aplus_plan, previous_options
 from kdp_studio.services.errors import (
     AppError,
     BookBusyError,
@@ -23,7 +27,9 @@ from kdp_studio.services.errors import (
     ProviderFailedError,
 )
 from kdp_studio.services.finalize import FinalizeRequest, finalize_book
+from kdp_studio.services.images import ImagesRequest, images_book, images_plan
 from kdp_studio.services.price import PriceRequest, check_price, parse_price, price_book
+from kdp_studio.services.providers import ProviderFactory
 from kdp_studio.services.state import book_list, book_names, book_state, recent_events
 from tests.scenariusze.service_driver import RecordedProgress
 from tests.test_cli import BASE, BOOK_DIR, fake_text_provider  # noqa: F401  (autouse)
@@ -477,3 +483,97 @@ def test_recent_events_are_newest_first(book: Path) -> None:
 
     (book / LOG_FILE).unlink()
     assert recent_events(book, limit=4) == []
+
+
+# --- images i aplus (FR-17, FR-24; UI-4) -----------------------------------------------------
+
+
+def _factory(images: FakeImageProvider) -> ProviderFactory:
+    def no_vision(provider: str, model: str) -> VisionProvider:
+        raise AssertionError("bez QA model z wizją nie powinien powstać")
+
+    def no_text(provider: str, model: str) -> TextProvider:
+        raise AssertionError("krok grafik nie woła modelu tekstu")
+
+    return ProviderFactory(text=no_text, image=lambda p, m: images, vision=no_vision)
+
+
+def test_images_redo_reports_through_the_port_only(
+    book: Path, progress: RecordedProgress, capsys: pytest.CaptureFixture[str]
+) -> None:
+    images = FakeImageProvider()
+    request = ImagesRequest(book=book, redo=["3", "page_05"])
+    result = images_book(load_config(), request, progress, _factory(images))
+    assert capsys.readouterr() == ("", "")
+    assert (result.planned, result.ok, result.failed) == (["page_03", "page_05"],) * 2 + ([],)
+    assert result.complete and result.cost_usd > 0
+    assert len(images.requests) == 2
+    assert progress.steps == ["start images", "koniec images"]
+    assert progress.tracked == [("Grafiki", 2, 2)]
+    assert ManifestWriter.load(book).manifest.pages[2].status == "raw_ok"
+
+
+def test_images_unknown_redo_page_is_a_data_error(book: Path, progress: RecordedProgress) -> None:
+    request = ImagesRequest(book=book, redo=["99"])
+    with pytest.raises(DataError, match="--redo: nie ma stron 99"):
+        images_book(load_config(), request, progress, _factory(FakeImageProvider()))
+
+
+def test_images_plan_writes_nothing(book: Path) -> None:
+    before = {p: p.read_bytes() for p in book.rglob("*") if p.is_file()}
+    plan = images_plan(load_config(), ImagesRequest(book=book, redo=["page_02"]))
+    assert [item.name for item in plan.items] == ["page_02"]
+    assert plan.api_calls and plan.limit_usd > 0
+    assert {p: p.read_bytes() for p in book.rglob("*") if p.is_file()} == before
+
+
+def test_images_fatal_error_is_raised_after_the_manifest(
+    book: Path, progress: RecordedProgress
+) -> None:
+    images = FakeImageProvider(fail=lambda req: ProviderError("zły klucz", fatal=True))
+    request = ImagesRequest(book=book, redo=["3"])
+    with pytest.raises(ProviderFailedError) as error:
+        images_book(load_config(), request, progress, _factory(images))
+    assert error.value.errors[0] == "zły klucz"
+    assert "kdp-studio images" in error.value.errors[1]
+    assert ManifestWriter.load(book).manifest.status == "failed"
+    assert not (book / LOCK_FILE).exists()
+
+
+def test_images_over_the_limit_before_any_call(book: Path, progress: RecordedProgress) -> None:
+    images = FakeImageProvider()
+    request = ImagesRequest(book=book, redo=["3"], values=BookInput(max_cost=0.0001))
+    with pytest.raises(BudgetExceededError):
+        images_book(load_config(), request, progress, _factory(images))
+    assert images.requests == []
+
+
+def test_aplus_previous_options_come_from_the_manifest(book: Path) -> None:
+    manifest = ManifestWriter.load(book).manifest
+    assert previous_options(manifest) == AplusBookInput()
+    manifest.aplus = AplusInfo.model_validate(
+        {
+            "created_at": "2026-12-02T10:00:00Z",
+            "modules": [],
+            "color_page": {
+                "page": "page_01",
+                "prompt": "colour it",
+                "raw": "aplus/raw/page_01_color.png",
+                "page_sha256": "0" * 64,
+                "model": "fake-image",
+                "quality": "medium",
+            },
+            "chart": [
+                {"asin": None, "book": str(book), "title": "Ta", "rows": {}},
+                {"asin": "B0ABCDEFGH", "book": "output/inna", "title": "Inna", "rows": {}},
+            ],
+        }
+    )
+    options = previous_options(manifest)
+    assert options.color_page is True
+    assert options.comparison == [AplusComparisonBook(asin="B0ABCDEFGH", book="output/inna")]
+
+
+def test_aplus_needs_a_cover(book: Path, progress: RecordedProgress) -> None:
+    with pytest.raises(DataError):
+        aplus_plan(load_config(), AplusRequest(book=book, redo_features=[1]), progress)

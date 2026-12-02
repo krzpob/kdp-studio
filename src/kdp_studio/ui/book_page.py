@@ -23,6 +23,7 @@ from kdp_studio.pipeline.qa import QAResult
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.state import (
     BookState,
+    FeatureState,
     LogEvent,
     PageState,
     book_names,
@@ -33,6 +34,7 @@ from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, pl
 from kdp_studio.ui.launch import UiArgs
 from kdp_studio.ui.media import inline_images, thumbnail
 from kdp_studio.ui.price_tab import price_tab
+from kdp_studio.ui.redo import FEATURES, PAGES, features_box, pages_box, select_box
 from kdp_studio.ui.step_panel import finalize_tab, step_panel, step_runner
 from kdp_studio.validation import plural
 
@@ -40,6 +42,7 @@ BOOK_PARAM = "book"
 BOOK_KEY = "book_choice"
 TABS_KEY = "book_tabs"
 FINALIZE_TAB, PRICE_TAB = "Składanie", "Cena"
+PAGES_TAB, APLUS_TAB = "Strony", "A+ Content"
 PAGE_PX = 800  # z zapasem na widok pełnoekranowy miniatury
 COVER_PX = 2000
 LOG_EVENTS = 200
@@ -69,11 +72,11 @@ def book_page(args: UiArgs, books: st.Page) -> None:
         step_panel(run, running)
     busy = state.busy or running
     views: dict[str, Callable[[BookState], None]] = {
-        "Strony": _pages,
+        PAGES_TAB: lambda state: _pages(state, busy),
         "Strony wstępne": _front_pages,
         "Okładka": _cover,
         "Metadane i opis": _metadata,
-        "A+ Content": _aplus,
+        APLUS_TAB: lambda state: _aplus(state, busy),
         "Canva": _canva,
         FINALIZE_TAB: lambda state: finalize_tab(state, busy),
         PRICE_TAB: price_tab,
@@ -211,11 +214,25 @@ def _idea_lines(page: PageState, ideas: BookIdeas | None) -> list[str]:
     return [f"{page.info.idea_id}{missing}"]
 
 
-def _pages(state: BookState) -> None:
+def _pages(state: BookState, busy: bool) -> None:
+    pages_box(state, busy)  # UI-4: zaznaczone strony, plan i koszt, potwierdzenie
     grid = st.grid(min_column_width=260, border=True)
     for page in state.pages:
         with grid.cell():
             _card(page.info, page.raw, page.final, _idea_lines(page, state.ideas))
+            _rejected(page.info.name, page.rejected, "Próby odrzucone przez QA")
+            select_box(PAGES, page.info.name, busy)
+
+
+def _rejected(name: str, paths: list[Path], label: str) -> None:
+    """Odrzucone próby obok obecnej grafiki; miniatury dopiero po rozwinięciu."""
+    if not paths:
+        return
+    box = st.expander(f"{label}: {len(paths)}", key=f"rejected_{name}", on_change="rerun")
+    if box.open:
+        with box:
+            for path in paths:
+                _image(path, PAGE_PX, plain(path.name))
 
 
 def _front_pages(state: BookState) -> None:
@@ -284,7 +301,14 @@ def _metadata(state: BookState) -> None:
         _copyable(f"Opis ({len(text)} znaków, bez {DESCRIPTION_FILE})", text)
 
 
-def _aplus(state: BookState) -> None:
+def _aplus(state: BookState, busy: bool) -> None:
+    if state.features:
+        st.subheader("Grafiki kolumn z modelu")
+        features_box(state, busy)  # UI-4
+        grid = st.grid(min_column_width=260, border=True)
+        for feature in state.features:
+            with grid.cell():
+                _feature(feature, busy)
     path = state.file(PREVIEW_FILE)
     if path is None:
         st.info("Książka nie ma jeszcze A+ Content. Robi je polecenie kdp-studio aplus.")
@@ -292,6 +316,27 @@ def _aplus(state: BookState) -> None:
     # Ramka uruchamia skrypt przycisków kopiowania. Plik składa program, a teksty od modelu
     # są w nim zakodowane (`aplus_preview`).
     st.iframe(inline_images(_read(path), state.path), height=1000)
+
+
+def _feature(feature: FeatureState, busy: bool) -> None:
+    info = feature.info
+    if feature.raw is not None:
+        _image(feature.raw, PAGE_PX)
+    else:
+        st.warning(plain(f"brak pliku {info.raw}"))
+    st.markdown(plain(f"**Kolumna {info.column}**: {info.theme}, strona {info.page}"))
+    qa = (
+        "bez kontroli"
+        if info.qa is None
+        else "kontrola: przeszła"
+        if info.qa.passed
+        else (f"kontrola: odrzucona ({info.qa.summary()})")
+    )
+    attempts = plural(info.attempts, "próba", "próby", "prób")
+    st.caption(plain(f"{attempts} · {qa} · {info.model}, jakość {info.quality}"))
+    column = str(info.column)
+    _rejected(f"feature_{column}", feature.rejected, "Wcześniejsze i odrzucone grafiki")
+    select_box(FEATURES, column, busy)
 
 
 def _canva(state: BookState) -> None:

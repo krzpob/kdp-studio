@@ -29,7 +29,6 @@ from kdp_studio.book_input import (
     LoadedFile,
     Resolved,
     SectionInput,
-    book_mismatch,
     load_book_file,
     load_scenes,
     parse_character_flags,
@@ -57,7 +56,6 @@ from kdp_studio.models import (
 from kdp_studio.observability import (
     LOG_LEVELS,
     LoggedImageProvider,
-    LoggedTextProvider,
     LoggedVisionProvider,
     StepTimer,
     format_duration,
@@ -65,17 +63,6 @@ from kdp_studio.observability import (
     progress_bar,
 )
 from kdp_studio.pipeline import cmyk
-from kdp_studio.pipeline.aplus import (
-    APLUS_DIR,
-    TEXTS_FILE,
-    AplusError,
-    AplusRun,
-    aplus_blockers,
-    load_other_book,
-    plan_aplus,
-)
-from kdp_studio.pipeline.aplus_images import AplusImageError
-from kdp_studio.pipeline.aplus_preview import PREVIEW_FILE
 from kdp_studio.pipeline.belongs_to import (
     FRONT_NAME,
     BelongsToMaker,
@@ -84,19 +71,16 @@ from kdp_studio.pipeline.belongs_to import (
 )
 from kdp_studio.pipeline.book import (
     BookError,
-    check_assignment,
     fallback_art,
     find_page,
     front_raw_path,
     load_ideas,
     never_generated,
     plan_front,
-    plan_images,
     spec_from_manifest,
-    sync_order,
 )
 from kdp_studio.pipeline.canva import CANVA_FILE, render_canva_md
-from kdp_studio.pipeline.cost import CostTracker, format_usd, missing_prices
+from kdp_studio.pipeline.cost import CostTracker, format_usd
 from kdp_studio.pipeline.cover import CoverBuild, CoverError, build_cover, front_crop, preview
 from kdp_studio.pipeline.cover_back import EDGE_STRIP_IN, BackPainter
 from kdp_studio.pipeline.cover_band import choose_band, overlap_problem
@@ -165,7 +149,6 @@ from kdp_studio.pipeline.output import (
     IDEAS_FILE,
     PROMPTS_FILE,
     RAW_DIR,
-    REJECTED_DIR,
     SVG_DIR,
     book_dir,
     write_bytes_atomic,
@@ -180,22 +163,13 @@ from kdp_studio.pipeline.plan import (
     PlanItem,
     PlannedCall,
     StepPlan,
-    aplus_items,
     cover_items,
     front_item,
-    images_plan,
     total_calls,
-)
-from kdp_studio.pipeline.postprocess import (
-    PagePostprocessor,
 )
 from kdp_studio.pipeline.prompts import PromptBuilder
 from kdp_studio.pipeline.qa import QAChecker, QAResult
 from kdp_studio.pipeline.worker import (
-    PageJob,
-    PageOutcome,
-    PageWorker,
-    ReservePool,
     page_jobs,
 )
 from kdp_studio.profiles import PROFILE_KINDS, ProfileKind, format_profiles
@@ -211,10 +185,14 @@ from kdp_studio.providers.registry import (
     create_text_provider,
     create_vision_provider,
 )
+from kdp_studio.services.aplus import AplusRequest, AplusResult, aplus_book, aplus_plan
 from kdp_studio.services.common import (
     book_layout,
     book_session,
+    check_book_file,
     check_log_level,
+    concurrency,
+    image_quality,
     load_book_ideas,
     open_book,
     read_config,
@@ -239,6 +217,13 @@ from kdp_studio.services.front_pages import (
     finalize_front,
     front_renderer,
 )
+from kdp_studio.services.images import (
+    ImagesRequest,
+    ImagesResult,
+    images_book,
+    images_plan,
+    images_step,
+)
 from kdp_studio.services.price import (
     MarketPrice,
     PriceRequest,
@@ -247,6 +232,14 @@ from kdp_studio.services.price import (
     price_book,
 )
 from kdp_studio.services.progress import Progress, run_step, warn
+from kdp_studio.services.providers import (
+    ProviderFactory,
+    cost_limit,
+    cost_tracker,
+    image_providers,
+    spent_text,
+    text_provider,
+)
 from kdp_studio.ui.launch import UiArgs, run_ui
 from kdp_studio.validation import (
     InputValidationError,
@@ -590,12 +583,21 @@ def _resolve(
     return resolved
 
 
+def _service[T](call: Callable[[], T]) -> T:
+    """Wywołanie usługi (D11) w miejscu, gdzie CLI czeka na `typer.Exit` (np. `_step_cover`)."""
+    try:
+        return call()
+    except AppError as e:
+        raise _fail(e.errors, EXIT_CODES[type(e)]) from e
+
+
+def _factory() -> ProviderFactory:
+    """Dostawcy z funkcji modułu `cli` w chwili wywołania: testy CLI je podmieniają."""
+    return ProviderFactory(create_text_provider, create_image_provider, create_vision_provider)
+
+
 def _check_book_file(resolved: Resolved, manifest: Manifest) -> None:
-    """W krokach z katalogiem plik musi opisywać tę samą książkę co manifest (FR-20)."""
-    if resolved.file is not None:
-        problems = book_mismatch(resolved.file, manifest.input)
-        if problems:
-            raise _fail(problems)
+    _service(lambda: check_book_file(resolved, manifest))
 
 
 def _book_spec(config: AppConfig, resolved: Resolved) -> BookSpec:
@@ -653,18 +655,12 @@ def _new_book_dir(output_dir: Path, spec: BookSpec) -> Path:
     return target
 
 
-def _workers(config: AppConfig, concurrency: int | None) -> int:
-    workers = config.settings.concurrency if concurrency is None else concurrency
-    if not 1 <= workers <= MAX_CONCURRENCY:
-        raise _fail([f"--concurrency: musi być w zakresie 1–{MAX_CONCURRENCY} (podano {workers})"])
-    return workers
+def _workers(config: AppConfig, value: int | None) -> int:
+    return _service(lambda: concurrency(config, value))
 
 
 def _quality(config: AppConfig, quality: str | None) -> str:
-    value = config.settings.image_quality if quality is None else quality
-    if value not in IMAGE_QUALITIES:
-        raise _fail([f"--image-quality: dozwolone {', '.join(IMAGE_QUALITIES)} (podano '{value}')"])
-    return value
+    return _service(lambda: image_quality(config, quality))
 
 
 @dataclass(frozen=True)
@@ -806,48 +802,15 @@ def _book_cost(target: Path) -> float:
     return open_book(target).manifest.cost_usd
 
 
-def _spent_text(costs: CostTracker) -> str:
-    """„wydano $X” albo, gdy książka miała koszty wcześniej, z podziałem na to uruchomienie."""
-    if costs.spent_before <= 0:
-        return f"wydano {format_usd(costs.spent)}"
-    return f"książka: {format_usd(costs.total)}, w tym to uruchomienie {format_usd(costs.spent)}"
-
-
 def _cost_limit(config: AppConfig, max_cost: float | None, models: Sequence[str]) -> float:
-    """Limit kosztu książki (FR-10); model bez ceny w cenniku to błąd przed wywołaniem API."""
-    settings = config.settings
-    limit = settings.max_cost_usd if max_cost is None else max_cost
-    if limit <= 0:
-        raise _fail([f"--max-cost: musi być większy od 0 (podano {limit:g})"])
-    missing = missing_prices(settings.api_pricing, list(models))
-    if missing:
-        raise _fail(
-            [
-                f"brak ceny modelu {', '.join(missing)} w config/settings.yaml "
-                "(api_pricing.models): bez niej program nie pilnuje limitu kosztu (FR-10)"
-            ]
-        )
-    return limit
+    return _service(lambda: cost_limit(config, max_cost, models))
 
 
 def _cost_tracker(
     config: AppConfig, max_cost: float | None, models: list[str], spent_before: float = 0.0
 ) -> CostTracker:
-    """Limit budżetu książki (FR-10); model bez ceny w cenniku to błąd przed pierwszym
-    wywołaniem API. `spent_before`: koszt istniejącej książki z manifestu; jeśli już sięga
-    limitu, polecenie kończy się kodem 3, zanim cokolwiek wyda."""
-    settings = config.settings
-    limit = _cost_limit(config, max_cost, models)
-    if spent_before >= limit:
-        raise _fail(
-            [
-                f"książka kosztowała już {format_usd(spent_before)}, a limit kosztu książki to "
-                f"{format_usd(limit)} (--max-cost, max_cost_usd w settings.yaml); podnieś "
-                "limit, żeby kontynuować"
-            ],
-            ExitCode.BUDGET_EXCEEDED,
-        )
-    return CostTracker(settings.api_pricing, limit, spent_before=spent_before)
+    """Limit budżetu książki (FR-10); kod 3, gdy książka już wydała limit."""
+    return _service(lambda: cost_tracker(config, max_cost, models, spent_before))
 
 
 # --- Plan kosztu bez wywołań API (#90) ---------------------------------------------------------
@@ -960,41 +923,14 @@ def _print_plan(plan: StepPlan) -> None:
 
 
 def _text_provider(config: AppConfig) -> TextProvider:
-    settings = config.settings
-    try:
-        provider = create_text_provider(settings.providers.text, settings.models.text)
-    except ConfigError as e:
-        raise _fail([str(e)]) from e
-    return LoggedTextProvider(provider, config.settings.api_pricing.models.get(provider.model))
+    return _service(lambda: text_provider(config, _factory()))
 
 
 def _image_providers(
     config: AppConfig, fmt: str, image_provider: str | None, need_vision: bool
 ) -> tuple[ImageProvider, VisionProvider | None]:
     """Dostawcy kroku 2 (i okładki w generate), tworzeni przed pierwszym wywołaniem API."""
-    settings = config.settings
-    aspect = config.formats[fmt].aspect
-    vision: VisionProvider | None = None
-    try:
-        images = create_image_provider(
-            image_provider or settings.providers.image, settings.models.image
-        )
-        if need_vision:
-            vision = create_vision_provider(settings.providers.vision, settings.models.vision)
-    except ConfigError as e:
-        raise _fail([str(e)]) from e
-    if aspect not in images.supported_aspects():
-        raise _fail(
-            [
-                f"dostawca grafik '{images.name}' nie obsługuje proporcji {aspect} "
-                f"formatu {fmt}. Obsługiwane: {', '.join(images.supported_aspects())}"
-            ]
-        )
-    prices = settings.api_pricing.models
-    logged = LoggedImageProvider(images, prices.get(images.model))
-    return logged, None if vision is None else LoggedVisionProvider(
-        vision, prices.get(vision.model)
-    )
+    return _service(lambda: image_providers(config, fmt, image_provider, need_vision, _factory()))
 
 
 # --- Krok 1: pomysły ---------------------------------------------------------------------
@@ -1361,330 +1297,12 @@ def ideas(
 # --- Krok 2: surowe grafiki ----------------------------------------------------------------
 
 
-def _replaced_scenes(
-    jobs: Sequence[PageJob], outcomes: Sequence[PageOutcome], ideas: BookIdeas
-) -> list[str]:
-    """Strony, na których QA zastąpiło scenę użytkownika wymyśloną (FR-26).
-
-    Także nieudane: manifest ma już zapasowy pomysł, więc następne `images` rysowałoby jego.
-    """
-    user = {idea.id for idea in ideas.pages if idea.source == "user"}
-    planned = {job.page: job.idea_id for job in jobs}
-    return [
-        f"{o.name}: QA odrzuciło Twoją scenę {planned[o.page]}, strona ma teraz scenę "
-        f"{o.idea_id} wymyśloną przez model. Aby wrócić do swojej, popraw ją w {IDEAS_FILE}, "
-        f'ustaw tej stronie "idea_id": "{planned[o.page]}" w {MANIFEST_FILE} i ponów images'
-        for o in outcomes
-        if planned[o.page] in user and o.idea_id not in user
-    ]
-
-
 def _redo_list(option: str, value: str, example: str) -> list[str]:
     """Pozycje opcji z listą po przecinku, bez powtórzeń; pusta lista to błąd (kod 1)."""
     items = [item.strip() for item in value.split(",") if item.strip()]
     if not items:
         raise _fail([f"{option}: podaj {example}"])
     return list(dict.fromkeys(items))
-
-
-def _redo_pages(redo: str | None, manifest: Manifest) -> list[int]:
-    """Numery stron z `images --redo`; nieznana strona to błąd, zanim cokolwiek się zmieni."""
-    if redo is None:
-        return []
-    refs = _redo_list("--redo", redo, "strony, np. page_07,page_12")
-    found = {ref: find_page(manifest, ref) for ref in refs}
-    unknown = [ref for ref, page in found.items() if page is None]
-    if unknown:
-        raise _fail(
-            [
-                f"--redo: nie ma stron {', '.join(unknown)} (książka ma strony od "
-                f"{manifest.pages[0].name} do {manifest.pages[-1].name})"
-            ]
-        )
-    return sorted({page.page for page in found.values() if page is not None})
-
-
-def _images_plan(
-    config: AppConfig,
-    target: Path,
-    manifest: Manifest,
-    calls: ImageCalls,
-    redo: Sequence[int],
-) -> tuple[list[PlanItem], list[str]]:
-    """Plan kroku 2 z tymi samymi kontrolami pomysłów co `_step_images`, bez zapisu."""
-    spec = spec_from_manifest(manifest)
-    try:
-        ideas = load_ideas(target)
-    except BookError as e:
-        raise _fail(e.errors) from e
-    check = manifest.model_copy(deep=True)
-    if never_generated(check):
-        sync_order(check, ideas)
-    errors = check_assignment(check, ideas)
-    if errors:
-        raise _fail(errors)
-    prompts = PromptBuilder(spec, config).build(ideas)
-    settings = config.settings
-    return images_plan(
-        target,
-        manifest,
-        ideas,
-        prompts,
-        redo,
-        calls,
-        settings.qa_max_retries,
-        settings.qa_max_ideas,
-    )
-
-
-def _step_images(
-    config: AppConfig,
-    target: Path,
-    images: ImageProvider,
-    vision: VisionProvider | None,
-    workers: int,
-    quality: str,
-    costs: CostTracker,
-    redo: Sequence[int] = (),
-) -> ExitCode:
-    """Surowe grafiki stron, których brakuje albo które trzeba wygenerować ponownie.
-
-    Strony `redo` (numery, `images --redo`) dostają najpierw `action: regenerate`.
-    """
-    settings = config.settings
-    writer = open_book(target)
-    manifest = writer.manifest
-    spec = spec_from_manifest(manifest)
-    try:
-        ideas = load_ideas(target)
-    except BookError as e:
-        raise _fail(e.errors) from e
-    if never_generated(manifest):
-        sync_order(manifest, ideas)
-    errors = check_assignment(manifest, ideas)
-    if errors:
-        raise _fail(errors)
-    if redo:
-        writer.mark_regenerate(redo)
-        log_event(_log, logging.INFO, "pages_redo", pages=[writer.page(n).name for n in redo])
-
-    prompts = PromptBuilder(spec, config).build(ideas)
-    write_json_atomic(target / PROMPTS_FILE, prompts)
-    plan = plan_images(target, manifest, ideas, prompts)
-    for number, digest in plan.edited:
-        writer.mark_edited(number, digest)
-        typer.echo(f"{writer.page(number).name}: własna wersja surowej grafiki, zostaje.")
-        log_event(_log, logging.INFO, "user_edit", page=number)
-
-    aspect = config.formats[spec.format].aspect
-    manifest.input.concurrency = workers
-    manifest.input.qa = vision is not None
-    manifest.providers.image = ImageProviderInfo(
-        provider=images.name, model=images.model, quality=quality, aspect=aspect
-    )
-    manifest.providers.vision = (
-        None if vision is None else ProviderInfo(provider=vision.name, model=vision.model)
-    )
-    jobs = plan.jobs
-    if not jobs:
-        status = writer.update_status()
-        typer.echo(f"Surowe grafiki są aktualne, nic do zrobienia (status: {status}).")
-        return ExitCode.OK
-
-    for job in jobs:  # nieaktualne gotowe strony nie mogą trafić do Canvy
-        (target / f"{job.name}.png").unlink(missing_ok=True)
-        (target / SVG_DIR / f"{job.name}.svg").unlink(missing_ok=True)
-    reasons: dict[str, int] = {}
-    for reason in plan.reasons.values():
-        reasons[reason] = reasons.get(reason, 0) + 1
-    log_event(
-        _log,
-        logging.INFO,
-        "images_plan",
-        pages=[job.name for job in jobs],
-        reasons=reasons,
-        quality=quality,
-        concurrency=workers,
-        qa=vision is not None,
-    )
-    if jobs:
-        typer.echo(
-            f"Generuję {plural(len(jobs), 'grafikę', 'grafiki', 'grafik')} ({images.name}, "
-            f"{images.model}, jakość {quality}, równolegle {workers}): "
-            + ", ".join(f"{reason} {count}" for reason, count in reasons.items())
-            + "…"
-        )
-    pool = ReservePool(plan.reserve)
-    checker = preview = None
-    if vision is not None:
-        checker = QAChecker(vision, spec, config, ideas)
-        _, geometry = book_layout(config, spec)
-        preview = PagePostprocessor(
-            book_dir=target, geometry=geometry, params=config.ages[spec.age].postprocess
-        )
-        typer.echo(
-            f"Kontrola jakości: {vision.name}, {vision.model}; najwyżej "
-            f"{plural(settings.qa_max_retries, 'ponowienie', 'ponowienia', 'ponowień')} "
-            f"pomysłu, potem zapasowy (do {settings.qa_max_ideas} pomysłów na stronę), "
-            f"zapasowe pomysły: {pool.remaining}."
-        )
-    done = 0
-    typer.echo(
-        f"Limit kosztu książki: {format_usd(costs.limit_usd)} "
-        f"(wydano dotąd {format_usd(costs.total)})."
-    )
-
-    def spend(outcome: PageOutcome) -> None:
-        """W wątku workera, przed następną stroną: koszt liczy się do limitu od razu."""
-        costs.add("images", images.model, outcome.usage)
-        if vision is not None:
-            costs.add("qa", vision.model, outcome.qa_usage)
-
-    def report(outcome: PageOutcome, advance: Callable[[], None]) -> None:
-        nonlocal done
-        done += 1
-        cost = costs.cost(images.model, outcome.usage)
-        if vision is not None:
-            cost += costs.cost(vision.model, outcome.qa_usage)
-        log_event(
-            _log,
-            logging.INFO,
-            "page_raw",
-            page=outcome.page,
-            name=outcome.name,
-            idea_id=outcome.idea_id,
-            status=outcome.status,
-            duration_s=round(outcome.duration_s, 2),
-            attempts=outcome.attempts,
-            error=outcome.error,
-            input_tokens=outcome.usage.input_tokens,
-            output_tokens=outcome.usage.output_tokens,
-            cost_usd=round(cost, 6),
-        )
-        for rejected in outcome.rejected:
-            log_event(
-                _log,
-                logging.INFO,
-                "qa_rejected",
-                page=outcome.page,
-                attempt=rejected.attempt,
-                idea_id=rejected.idea_id,
-                issues=[f"{i.criterion}: {i.detail}" for i in rejected.issues],
-            )
-        if outcome.status == "ok":
-            line = f"{outcome.name}: ok ({outcome.duration_s:.1f} s)"
-            if outcome.rejected:
-                line += (
-                    f", {plural(outcome.attempts, 'próba', 'próby', 'prób')}, "
-                    f"użyto {outcome.idea_id}"
-                )
-        else:
-            line = f"{outcome.name}: nieudana: {outcome.error}"
-        typer.echo(f"[{done}/{len(jobs)}] {line}, {format_usd(cost)}")
-        for rejected in outcome.rejected:
-            issues = "; ".join(f"{i.criterion}: {i.detail}" for i in rejected.issues)
-            typer.echo(f"  QA odrzuciło próbę {rejected.attempt} ({rejected.idea_id}): {issues}")
-        writer.record_raw(
-            outcome, provider=images.name, model=images.model, quality=quality, cost_usd=cost
-        )
-        advance()
-
-    worker = PageWorker(
-        provider=images,
-        book_dir=target,
-        aspect=aspect,
-        quality=quality,
-        concurrency=workers,
-        qa=checker,
-        preview=preview,
-        reserve=pool,
-        max_retries=settings.qa_max_retries,
-        max_ideas=settings.qa_max_ideas,
-        over_budget=costs.over_budget,
-        on_spent=spend,
-    )
-    with progress_bar("Grafiki", len(jobs)) as advance:
-        result = worker.run(jobs, on_done=lambda outcome: report(outcome, advance))
-    _warn(_replaced_scenes(jobs, result.outcomes, ideas))
-    usage = result.usage
-    fatal_error = result.fatal_error
-    typer.echo(
-        f"Surowe grafiki: {len(result.ok)}/{len(jobs)} ok, tokeny: "
-        f"{usage.input_tokens} wejście / {usage.output_tokens} wyjście, "
-        f"koszt {format_usd(costs.by_kind.get('images', 0.0))}. Zapisano: {target / RAW_DIR}"
-    )
-    if checker is not None:
-        qa_usage = result.qa_usage
-        typer.echo(
-            f"QA: odrzucono {plural(result.rejected, 'grafikę', 'grafiki', 'grafik')} "
-            f"(w {target / REJECTED_DIR}), "
-            f"zapasowe pomysły: użyto {pool.used}/{pool.used + pool.remaining}, "
-            f"tokeny: {qa_usage.input_tokens} wejście / {qa_usage.output_tokens} wyjście, "
-            f"koszt {format_usd(costs.by_kind.get('qa', 0.0))}."
-        )
-    skipped = len(jobs) - len(result.outcomes)
-    budget_error = None
-    if result.budget_exceeded:
-        budget_error = (
-            f"przekroczony limit kosztu książki {format_usd(costs.limit_usd)} "
-            f"({_spent_text(costs)}), pominięto "
-            f"{plural(skipped, 'stronę', 'strony', 'stron')}"
-        )
-    status = writer.update_status(fatal_error, budget_error=budget_error)
-    typer.echo(f"Manifest: {writer.path} (status: {status})")
-    log_event(
-        _log,
-        logging.INFO,
-        "images_done",
-        ok=len(result.ok),
-        failed=len(result.failed),
-        rejected=result.rejected,
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-        qa_input_tokens=result.qa_usage.input_tokens,
-        qa_output_tokens=result.qa_usage.output_tokens,
-        status=status,
-        fatal_error=fatal_error,
-        budget_exceeded=budget_error is not None,
-        skipped=skipped,
-        cost_usd=costs.spent,
-        book_cost_usd=manifest.cost_usd,
-    )
-    if fatal_error is not None:
-        _fail_lines([fatal_error, f"po usunięciu przyczyny: kdp-studio images {target}"])
-        return ExitCode.PROVIDER_ERROR
-    if budget_error is not None:
-        _fail_lines(
-            [
-                budget_error,
-                f"dokończ z wyższym limitem: kdp-studio images {target} --max-cost …",
-            ]
-        )
-        return ExitCode.BUDGET_EXCEEDED
-    regenerated = {o.name for o in result.ok}
-    cover = manifest.cover
-    if cover is not None:
-        redone = sorted(regenerated & {cover.front_page, *cover.thumbnails})
-        if redone:
-            _warn(
-                [
-                    f"okładka używa stron wygenerowanych ponownie ({', '.join(redone)}); "
-                    f"odśwież ją: kdp-studio cover {target}"
-                ]
-            )
-    front = writer.front
-    if front is not None and front.layout == "fallback" and front.fallback_source in regenerated:
-        _warn(
-            [
-                f"{FRONT_NAME} używa grafiki {front.fallback_source} sprzed ponownego "
-                f"generowania; odśwież ją: kdp-studio belongs-to {target}"
-            ]
-        )
-    if result.failed:
-        failed = ", ".join(o.name for o in result.failed)
-        _warn([f"nieudane strony: {failed}; ponów: kdp-studio images {target}"])
-        return ExitCode.PARTIAL
-    return ExitCode.OK
 
 
 def _front_prompt(
@@ -1828,10 +1446,10 @@ def images(
     """Krok 2: surowe grafiki stron, których brakuje albo trzeba je odnowić (FR-17)."""
     planned = _plan_wanted(plan_only, as_json)
     config = read_config()
-    resolved = _resolve(
-        config,
-        config_file,
-        _cli_input(
+    request = ImagesRequest(
+        book=book,
+        redo=[] if redo is None else _redo_list("--redo", redo, "strony, np. page_07,page_12"),
+        values=_cli_input(
             concurrency=concurrency,
             image_provider=image_provider,
             image_quality=image_quality,
@@ -1839,38 +1457,20 @@ def images(
             max_cost=max_cost,
             log_level=log_level,
         ),
+        config_file=config_file,
     )
-    inp = resolved.input
-    level = check_log_level(config, inp.log_level)
-    workers = _workers(config, inp.concurrency)
-    quality = _quality(config, inp.image_quality)
-    writer = open_book(book)
-    _check_book_file(resolved, writer.manifest)
-    redo_pages = _redo_pages(redo, writer.manifest)
-    do_qa = bool(inp.qa)
     if planned:
-        models = config.settings.models
-        planner = _planner(
-            config, "images", book, inp.max_cost, [models.image, models.vision if do_qa else None]
-        )
-        manifest = writer.manifest
-        items, notes = _images_plan(
-            config, book, manifest, planner.calls(quality, do_qa), redo_pages
-        )
-        planner.show(manifest, items, notes, as_json)
-    images_provider, vision = _image_providers(
-        config, writer.manifest.input.format, inp.image_provider, do_qa
-    )
-    costs = _cost_tracker(
-        config, inp.max_cost, _models(images_provider, vision), writer.manifest.cost_usd
-    )
-    with book_session(book, level), run_step(PROGRESS, StepTimer(), "images", costs):
-        code = _step_images(
-            config, book, images_provider, vision, workers, quality, costs, redo_pages
-        )
-    if code == ExitCode.OK and open_book(book).manifest.status != "completed":
+        step_plan = images_plan(config, request)
+        if as_json:
+            typer.echo(step_plan.model_dump_json(indent=2))
+        else:
+            _print_plan(step_plan)
+        raise typer.Exit(ExitCode.OK)
+    result = images_book(config, request, PROGRESS, _factory())
+    if not result.complete:
+        raise typer.Exit(ExitCode.PARTIAL)
+    if open_book(book).manifest.status != "completed":
         typer.echo(f"Przejrzyj {book / RAW_DIR}, a potem: kdp-studio finalize {book}")
-    raise typer.Exit(code)
 
 
 # --- Krok 3: gotowe strony -------------------------------------------------------------------
@@ -1938,7 +1538,7 @@ def _make_front_page(
         if costs.over_budget():
             message = (
                 f"przekroczony limit kosztu książki {format_usd(costs.limit_usd)} "
-                f"({_spent_text(costs)}), pominięto {info.name}"
+                f"({spent_text(costs)}), pominięto {info.name}"
             )
             writer.update_status(budget_error=message)
             _fail_lines(
@@ -2418,14 +2018,17 @@ def generate(
             code = _stop_after_ideas(target, costs)
         else:
             with run_step(PROGRESS, timer, "images", costs):
-                code = _step_images(
-                    config,
-                    target,
-                    images_provider,
-                    vision if do_qa else None,
-                    workers,
-                    quality,
-                    costs,
+                code = _images_code(
+                    images_step(
+                        config,
+                        target,
+                        images_provider,
+                        vision if do_qa else None,
+                        workers,
+                        quality,
+                        costs,
+                        PROGRESS,
+                    )
                 )
         if do_front and code not in (ExitCode.PROVIDER_ERROR, ExitCode.BUDGET_EXCEEDED):
             code = max(
@@ -2554,6 +2157,16 @@ def _step_cover(
             return _make_cover(run)
     except typer.Exit as e:  # błąd okładki już wypisany; podsumowanie generate i tak powstaje
         return ExitCode(e.exit_code)
+
+
+def _images_code(result: ImagesResult) -> ExitCode:
+    if result.errors:
+        _fail_lines(result.errors)
+    if result.fatal:
+        return ExitCode.PROVIDER_ERROR
+    if result.budget_exceeded:
+        return ExitCode.BUDGET_EXCEEDED
+    return ExitCode.OK if result.complete else ExitCode.PARTIAL
 
 
 def _models(images: ImageProvider, vision: VisionProvider | None) -> list[str]:
@@ -3724,17 +3337,6 @@ def _redo_columns(value: str | None) -> list[int]:
     return sorted({int(item) for item in items})
 
 
-def _use_feature_images(resolved: Resolved, manifest: Manifest, redo: Sequence[int]) -> bool:
-    """Czy kolumny mają grafiki z modelu. Z `--redo-feature` wystarczy, że książka już je ma
-    (wybór z flagi albo pliku ma pierwszeństwo): samo `--redo-feature` nie zamienia kolumn
-    ze stronami książki na płatne grafiki."""
-    made = manifest.aplus is not None and bool(manifest.aplus.feature_images)
-    if redo and made and not resolved.given("aplus.feature_images"):
-        return True
-    section = resolved.input.aplus
-    return section is not None and bool(section.feature_images)
-
-
 @app.command()
 def aplus(
     book: BookArg,
@@ -3762,11 +3364,10 @@ def aplus(
     aplus.html z przyciskami kopiowania. Po okładce; grafiki bez API, teksty jednym wywołaniem."""
     planned = _plan_wanted(plan_only, as_json)
     config = read_config()
-    redo_columns = _redo_columns(redo_feature)
-    resolved = _resolve(
-        config,
-        config_file,
-        _cli_input(
+    request = AplusRequest(
+        book=book,
+        redo_features=_redo_columns(redo_feature),
+        values=_cli_input(
             log_level=log_level,
             aplus=_cli_aplus(
                 color_page=color_page,
@@ -3776,204 +3377,22 @@ def aplus(
                 max_cost=max_cost,
             ),
         ),
+        config_file=config_file,
     )
-    inp = resolved.input
-    section = inp.aplus or AplusBookInput()
-    level = check_log_level(config, inp.log_level)
-    quality = _quality(config, section.image_quality)
-    writer = open_book(book)
-    manifest = writer.manifest
-    _check_book_file(resolved, manifest)
-    blockers = aplus_blockers(book, manifest)
-    if blockers:
-        raise _fail(blockers)
-    ideas = load_book_ideas(book)
-    market = config.markets.markets[manifest.input.market]
-    aplus_texts = config.markets.aplus_for(market.locale)
-    if aplus_texts is None:
-        _warn(
-            [
-                f"brak list zakazanych sformułowań A+ dla {market.locale} (aplus_texts w "
-                "markets.yaml): teksty bez kontroli w kodzie"
-            ]
-        )
-    plan = plan_aplus(
-        book,
-        manifest,
-        ideas.book.title,
-        config,
-        market,
-        aplus_texts.chart if aplus_texts else None,
-        section.comparison or [],
-        load_other_book,
-    )
-    run = AplusRun(
-        book_dir=book,
-        manifest=manifest,
-        ideas=ideas,
-        config=config,
-        market=market,
-        banned=aplus_texts.banned if aplus_texts else None,
-        plan=plan,
-        color_page=bool(section.color_page),
-        quality=quality,
-        feature_images=_use_feature_images(resolved, manifest, redo_columns),
-        qa=section.qa if section.qa is not None else config.settings.aplus.features.qa,
-        redo_features=redo_columns,
-        log=typer.echo,
-    )
-    problems = run.redo_problems()
-    if problems:
-        raise _fail([f"--redo-feature: {problem}" for problem in problems])
-    try:
-        texts_state = run.texts_state()
-    except AplusError as e:
-        raise _fail(e.errors) from e
-    need_images = run.color_needed() or run.features_needed()
     if planned:
-        _show_aplus_plan(config, run, texts_state, need_images, section.max_cost, as_json)
-    if texts_state != "new" and not need_images:
-        models: list[str] = []
-    else:
-        if texts_state == "new":
-            run.text_provider = _text_provider(config)
-        if need_images:
-            run.image_provider, run.vision = _image_providers(
-                config, manifest.input.format, inp.image_provider, run.features_need_vision()
-            )
-        models = [
-            p.model for p in (run.text_provider, run.image_provider, run.vision) if p is not None
-        ]
-    costs = _cost_tracker(config, section.max_cost, models, manifest.cost_usd) if models else None
-    run.costs = costs
-    with book_session(book, level), run_step(PROGRESS, StepTimer(), "aplus", costs):
-        code = _make_aplus(writer, run)
-    raise typer.Exit(code)
+        step_plan = aplus_plan(config, request, PROGRESS)
+        if as_json:
+            typer.echo(step_plan.model_dump_json(indent=2))
+        else:
+            _print_plan(step_plan)
+        raise typer.Exit(ExitCode.OK)
+    raise typer.Exit(_aplus_code(aplus_book(config, request, PROGRESS, _factory())))
 
 
-APLUS_TEXT_NOTES = {
-    "edited": "Teksty A+ poprawione ręcznie: zostają.",
-    "current": "Teksty A+ aktualne: zostają.",
-}
-
-
-def _show_aplus_plan(
-    config: AppConfig,
-    run: AplusRun,
-    texts_state: str,
-    need_images: bool,
-    max_cost: float | None,
-    as_json: bool,
-) -> NoReturn:
-    """Plan A+ (`--plan`): teksty, pokolorowana strona i grafiki kolumn tylko tam, gdzie ich
-    brakuje albo są nieaktualne; grafiki modułów składa program bez wywołań API."""
-    models = config.settings.models
-    text = models.text if texts_state == "new" else None
-    image = models.image if need_images else None
-    vision = models.vision if need_images and run.features_need_vision() else None
-    planner = _planner(config, "aplus", run.book_dir, max_cost, [text, image, vision])
-    items = aplus_items(
-        planner.estimator,
-        text=text,
-        image=image,
-        vision=vision,
-        quality=run.quality,
-        color_page=run.color_page_name(),
-        features=run.feature_work(),
-        feature_tries=run.feature_tries(),
-    )
-    notes = list(run.plan.warnings) + run.theme_warnings()
-    if texts_state in APLUS_TEXT_NOTES:
-        notes.append(APLUS_TEXT_NOTES[texts_state])
-    extra = run.extra_features() if run.redo_features else []
-    if extra:
-        notes.append(f"Nowe grafiki dostaną też kolumny {', '.join(map(str, extra))}.")
-    notes.append(f"Grafiki modułów ({', '.join(run.plan.modules)}) składa program bez API.")
-    planner.show(run.manifest, items, notes, as_json)
-
-
-def _redo_features(writer: ManifestWriter, run: AplusRun) -> None:
-    """Odkłada stare grafiki kolumn z `--redo-feature`, zanim powstanie pierwsza nowa."""
-    extra = run.extra_features()
-    if extra:
-        _warn(
-            [
-                f"nowe grafiki dostaną też kolumny {', '.join(map(str, extra))}: nie mają "
-                "grafiki albo zmieniła się ich strona, motyw lub model (sprawdź, czy opcje są "
-                "takie jak poprzednio)"
-            ]
-        )
-    moved = run.set_aside_features()
-    writer.save()
-    log_event(_log, logging.INFO, "aplus_redo", columns=list(run.redo_features), extra=extra)
-    for path in moved:
-        typer.echo(f"Poprzednia grafika: {path}")
-
-
-def _make_aplus(writer: ManifestWriter, run: AplusRun) -> ExitCode:
-    """Krok A+ pod blokadą książki: grafiki, teksty, podgląd, wpis w manifeście."""
-    target = run.book_dir
-    for warning in run.plan.warnings:
-        _warn([warning])
-    if run.redo_features:
-        _redo_features(writer, run)
-    try:
-        outcome = run.run()
-    except AplusError as e:
-        raise _fail(e.errors) from e
-    except AplusImageError as e:
-        raise _fail([f"A+: {e}"]) from e
-    except ProviderError as e:  # błąd krytyczny dostawcy: tylko koszt do manifestu
-        if run.costs is not None and run.costs.spent > 0:
-            writer.manifest.cost_usd = round(writer.manifest.cost_usd + run.costs.spent, 6)
-            writer.save()
-        lines = [f"A+: {e}"]
-        if run.redo_features:  # stare grafiki są już w aplus/rejected/
-            lines.append(
-                f"po usunięciu przyczyny: kdp-studio aplus {target} --feature-images "
-                "(z tymi samymi opcjami) zrobi tylko brakujące grafiki"
-            )
-        _fail_lines(lines)
-        return ExitCode.PROVIDER_ERROR
-    info = outcome.info
-    spent = run.costs.spent if run.costs is not None else 0.0
-    writer.manifest.aplus = info
-    writer.manifest.cost_usd = round(writer.manifest.cost_usd + spent, 6)
-    writer.save()
-    log_event(
-        _log,
-        logging.INFO,
-        "aplus_done",
-        modules=[m.name for m in info.modules],
-        images_written=outcome.written_images,
-        texts=outcome.texts_source,
-        background=info.background.name if info.background else None,
-        cost_usd=round(spent, 6),
-        status=info.status,
-    )
-    files = sum(len(m.files) for m in info.modules)
-    state = "zapisane" if outcome.written_images else "aktualne, bez zmian"
-    typer.echo(f"Grafiki A+: {files} w {target / APLUS_DIR} ({state}).")
-    if info.background is not None:
-        bg = info.background
-        darker = f", przyciemnione {bg.darkened_steps}×" if bg.darkened_steps else ""
-        typer.echo(f"Tło mockupów: {bg.name} (ΔE {bg.delta_e:g}{darker}).")
-    typer.echo(f"Teksty A+: {outcome.texts_source} ({target / APLUS_DIR / TEXTS_FILE}).")
-    for module in info.modules:
-        if module.skipped:
-            typer.echo(f"{module.name}: pominięty ({module.skipped}).")
-    _warn(info.warnings[len(run.plan.warnings) :])
-    if run.costs is not None:
-        typer.echo(
-            f"Koszt A+: {format_usd(spent)}; książka: {format_usd(run.costs.total)} z limitu "
-            f"{format_usd(run.costs.limit_usd)}."
-        )
-    typer.echo(f"Podgląd z przyciskami kopiowania: {target / PREVIEW_FILE}")
-    if outcome.budget_exceeded:
+def _aplus_code(result: AplusResult) -> ExitCode:
+    if result.budget_exceeded:
         return ExitCode.BUDGET_EXCEEDED
-    if outcome.provider_error is not None:
-        return ExitCode.PARTIAL
-    return ExitCode.OK
+    return ExitCode.OK if result.complete else ExitCode.PARTIAL
 
 
 @app.command()

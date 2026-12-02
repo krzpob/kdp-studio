@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from kdp_studio.models import BookIdeas, PageIdea
+from kdp_studio.pipeline.aplus import APLUS_DIR
+from kdp_studio.pipeline.aplus_models import AplusFeatureImage
 from kdp_studio.pipeline.book import LOCK_FILE, front_raw_path, raw_path
 from kdp_studio.pipeline.interior import INTERIOR_FILE
 from kdp_studio.pipeline.manifest import (
@@ -18,7 +21,7 @@ from kdp_studio.pipeline.manifest import (
     Manifest,
     ManifestPage,
 )
-from kdp_studio.pipeline.output import LOG_FILE
+from kdp_studio.pipeline.output import LOG_FILE, REJECTED_DIR
 from kdp_studio.services.common import load_book_ideas, open_book
 from kdp_studio.services.errors import DataError
 
@@ -31,6 +34,16 @@ class PageState:
     idea: PageIdea | None
     raw: Path | None
     final: Path | None
+    rejected: list[Path] = field(default_factory=list)  # próby odrzucone przez QA, od pierwszej
+
+
+@dataclass(frozen=True)
+class FeatureState:
+    """Kolumna A+ z grafiką z modelu (FR-24, #80) i jej odrzucone albo odłożone próby."""
+
+    info: AplusFeatureImage
+    raw: Path | None
+    rejected: list[Path]
 
 
 @dataclass(frozen=True)
@@ -53,6 +66,7 @@ class BookState:
     front: list[FrontPageState]
     interior: Path | None
     warnings: list[str]  # błędy i ostrzeżenia zapisane w manifeście
+    features: list[FeatureState] = field(default_factory=list)  # kolumny A+ z modelu
 
     def file(self, relative: str | None) -> Path | None:
         """Plik o ścieżce z manifestu (względem katalogu książki) albo None, gdy go nie ma."""
@@ -119,6 +133,7 @@ def book_state(book: Path) -> BookState:
                 idea=by_id.get(page.idea_id),
                 raw=_existing(raw_path(book, page)),
                 final=_existing(book / f"{page.name}.png"),
+                rejected=tries(book / REJECTED_DIR, page.name),
             )
             for page in manifest.pages
         ],
@@ -132,7 +147,26 @@ def book_state(book: Path) -> BookState:
         ],
         interior=_existing(book / INTERIOR_FILE),
         warnings=_warnings(manifest),
+        features=[
+            FeatureState(
+                info=entry,
+                raw=_existing(book / entry.raw),
+                rejected=tries(book / APLUS_DIR / REJECTED_DIR, f"features_{entry.column}"),
+            )
+            for entry in (manifest.aplus.feature_images if manifest.aplus else [])
+        ],
     )
+
+
+def tries(folder: Path, name: str) -> list[Path]:
+    """Pliki `<name>_tryN.png` w kolejności prób (`try10` po `try9`)."""
+    pattern = re.compile(rf"{re.escape(name)}_try(\d+)\.png")
+    found = []
+    for path in folder.glob(f"{name}_try*.png") if folder.is_dir() else []:
+        match = pattern.fullmatch(path.name)
+        if match is not None:
+            found.append((int(match.group(1)), path))
+    return [path for _, path in sorted(found)]
 
 
 def recent_events(book: Path, limit: int) -> list[LogEvent]:

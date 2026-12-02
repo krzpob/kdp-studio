@@ -232,7 +232,8 @@ def plan_lists_pages(plan: Plan, pages: str) -> None:
 @then("plan szacuje koszt na dwie grafiki")
 def plan_costs_two_images(plan: Plan) -> None:
     assert plan.unit_cost_usd > 0
-    assert plan.cost_usd == pytest.approx(2 * plan.unit_cost_usd)
+    # UI pokazuje kwoty w centach, więc suma może się różnić o zaokrąglenie.
+    assert plan.cost_usd == pytest.approx(2 * plan.unit_cost_usd, abs=0.01)
 
 
 @then("koszt książki wzrósł o koszt jednej grafiki")

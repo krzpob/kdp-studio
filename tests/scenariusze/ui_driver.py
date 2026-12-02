@@ -1,7 +1,7 @@
 """Sterownik UI (NFR-14, FR-25): klika w `kdp-studio ui` przez Selenium.
 
-Akcje, których UI jeszcze nie ma (nowa książka, ponowne generowanie), dziedziczy ze sterownika
-CLI, tak jak sterownik usług. Stan książki też czyta z plików jak on: to wynik akcji, a nie
+Akcje, których UI jeszcze nie ma (nowa książka), dziedziczy ze sterownika CLI, tak jak
+sterownik usług. Stan książki też czyta z plików jak on: to wynik akcji, a nie
 część strony. Nowa akcja w UI to kolejna metoda nadpisana tutaj.
 
 Elementy strony wskazują klucze widżetów (klasa `st-key-<klucz>`) i role ARIA, nigdy klasy
@@ -29,13 +29,16 @@ from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support.ui import WebDriverWait
 
 from kdp_studio.cli import EXIT_CODES, ExitCode
-from kdp_studio.ui.book_page import FINALIZE_TAB, PRICE_TAB, TABS_KEY
+from kdp_studio.pipeline.book import find_page
+from kdp_studio.services.common import open_book
+from kdp_studio.ui.book_page import FINALIZE_TAB, PAGES_TAB, PRICE_TAB, TABS_KEY
 from kdp_studio.ui.books_page import book_key
 from kdp_studio.ui.labels import STEP_DONE, STEP_ERRORS, STEP_PARTIAL
 from kdp_studio.ui.price_tab import MARKETS_KEY, market_key
+from kdp_studio.ui.redo import PAGES
 from kdp_studio.ui.step_panel import CLOSE_KEY, FINALIZE_KEY, OUTCOME_KEY, PANEL_KEY
 from tests.scenariusze.cli_driver import CliDriver
-from tests.scenariusze.driver import Price, Result
+from tests.scenariusze.driver import Plan, Price, Result
 from tests.scenariusze.fakes import Fakes
 
 PAGE_TIMEOUT_S = 30
@@ -77,6 +80,14 @@ def _css(key: str) -> str:
     return f".st-key-{key}"
 
 
+def _usd(text: str) -> float:
+    """Kwota z `format_usd()`, np. „$0.15 (do $0.45)” → 0.15."""
+    match = re.match(r"\$([\d.]+)", text)
+    if match is None:
+        raise RuntimeError(f"to nie jest kwota: {text}")
+    return float(match[1])
+
+
 class UiDriver(CliDriver):
     def __init__(
         self, capsys: pytest.CaptureFixture[str], fakes: Fakes, browser: WebDriver, url: str
@@ -89,12 +100,65 @@ class UiDriver(CliDriver):
         self._open_book()
         self._open_tab(FINALIZE_TAB)
         self._find(f"{_css(FINALIZE_KEY)} button")  # panel kroku jest na stronie przed kartami
+        self._close_old_result()
+        self._click(f"{_css(FINALIZE_KEY)} button")
+        return self._outcome()
+
+    def redo_pages(self, pages: list[int]) -> Result:
+        """UI-4: zaznaczone strony w galerii, plan z kosztem, potwierdzenie."""
+        self._plan_pages(pages)
+        self._click(f"{_css(PAGES.key('confirm'))} button")
+        return self._outcome()
+
+    def plan_redo_pages(self, pages: list[int]) -> Plan:
+        self._plan_pages(pages)
+        box = _css(PAGES.key("cost"))
+        self._find(f"{box} tbody tr")
+        rows = [
+            [cell.text for cell in row.find_elements(By.CSS_SELECTOR, "td, th")]
+            for row in self._all(f"{box} tbody tr")
+        ]
+        units = {_usd(row[-1]) for row in rows}
+        total = re.search(r"Szacowany koszt\s+\$([\d.]+)", self._text(box))
+        if len(units) != 1 or total is None:
+            raise RuntimeError(f"plan bez jednej ceny grafiki i sumy:\n{self._text(box)}")
+        return Plan(
+            pages=[int(row[0].removeprefix("page_")) for row in rows],
+            cost_usd=float(total[1]),
+            unit_cost_usd=units.pop(),
+        )
+
+    def _plan_pages(self, pages: list[int]) -> None:
+        manifest = open_book(self._book_dir()).manifest
+        names = []
+        for number in pages:
+            page = find_page(manifest, str(number))
+            if page is None:
+                raise RuntimeError(f"książka nie ma strony {number}")
+            names.append(page.name)
+        self._open_book()
+        self._open_tab(PAGES_TAB)
+        self._close_old_result()
+        for name in names:
+            self._check(_css(PAGES.item(name)))
+        self._click(f"{_css(PAGES.key('plan'))} button")
+        self._find(f"{_css(PAGES.key('confirm'))} button")
+
+    def _check(self, box: str) -> None:
+        """Zaznacza pole wyboru i czeka, aż strona to pokaże."""
+        self._click(f"{box} label")
+        self._wait(lambda: self._now(f"{box} input").is_selected() or None, box)
+
+    def _close_old_result(self) -> None:
+        """Wynik poprzedniego kroku nie może udawać nowego."""
         close = f"{_css(CLOSE_KEY)} button"  # ten przycisk jest dopiero po końcu kroku
-        if self._all(close):  # wynik poprzedniego kroku nie może udawać nowego
+        if self._all(close):
             self._click(close)
             self._wait(lambda: not self._all(close) or None, "strona bez starego wyniku")
-        self._click(f"{_css(FINALIZE_KEY)} button")
-        self._find(close, STEP_TIMEOUT_S)
+
+    def _outcome(self) -> Result:
+        """Wynik kroku z panelu, po jego końcu."""
+        self._find(f"{_css(CLOSE_KEY)} button", STEP_TIMEOUT_S)
         outcome = self._text(_css(OUTCOME_KEY))
         output = self._text(_css(PANEL_KEY))
         codes = [code for words, code in CODES.items() if words in outcome]
@@ -144,6 +208,10 @@ class UiDriver(CliDriver):
         def click() -> bool:
             for element in self._all(css):
                 if element.is_displayed() and element.is_enabled() and matches(element):
+                    # Na środek ekranu: przy krawędzi klik trafiłby w przyklejony nagłówek.
+                    self._browser.execute_script(
+                        "arguments[0].scrollIntoView({block: 'center'})", element
+                    )
                     element.click()
                     return True
             return False
