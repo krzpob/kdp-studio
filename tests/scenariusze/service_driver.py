@@ -1,7 +1,7 @@
 """Sterownik usług (NFR-14, D11): woła `services/` bezpośrednio, bez CLI i bez konsoli.
 
-Akcje, które nie mają jeszcze usługi (nowa książka, ponowne generowanie), dziedziczy ze
-sterownika CLI. Nowa usługa to kolejna metoda nadpisana tutaj.
+Akcje, które nie mają jeszcze usługi (nowa książka), dziedziczy ze sterownika CLI. Nowa
+usługa to kolejna metoda nadpisana tutaj.
 """
 
 from __future__ import annotations
@@ -10,15 +10,17 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
+from kdp_studio import cli
 from kdp_studio.cli import EXIT_CODES, ExitCode
 from kdp_studio.config import load_config
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, finalize_book
+from kdp_studio.services.images import ImagesRequest, images_book, images_plan
 from kdp_studio.services.price import PriceRequest, price_book
 from kdp_studio.services.state import book_state
 from tests.scenariusze.cli_driver import CliDriver, file_sha256
-from tests.scenariusze.driver import BookState, PageState, Price, Result
+from tests.scenariusze.driver import BookState, PageState, Plan, Price, Result
 
 
 @dataclass
@@ -55,6 +57,29 @@ class RecordedProgress:
 
 
 class ServiceDriver(CliDriver):
+    def redo_pages(self, pages: list[int]) -> Result:
+        progress = RecordedProgress()
+        request = ImagesRequest(book=self._book_dir(), redo=[str(page) for page in pages])
+        try:
+            # Dostawców podmienia w module `cli` fixture scenariuszy, jak w testach CLI.
+            result = images_book(load_config(), request, progress, cli._factory())
+        except AppError as e:
+            return Result(EXIT_CODES[type(e)], "\n".join(e.errors))
+        code = ExitCode.OK if result.complete else ExitCode.PARTIAL
+        return Result(code, "\n".join(progress.infos + progress.warnings))
+
+    def plan_redo_pages(self, pages: list[int]) -> Plan:
+        request = ImagesRequest(book=self._book_dir(), redo=[str(page) for page in pages])
+        plan = images_plan(load_config(), request)
+        units = {call.unit_cost_usd for item in plan.items for call in item.calls}
+        if len(units) != 1:
+            raise RuntimeError(f"plan bez jednej ceny grafiki: {units}")
+        return Plan(
+            pages=[int(item.name.removeprefix("page_")) for item in plan.items],
+            cost_usd=plan.cost_usd,
+            unit_cost_usd=units.pop(),
+        )
+
     def finish_book(self) -> Result:
         progress = RecordedProgress()
         try:

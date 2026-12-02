@@ -1,0 +1,282 @@
+"""Wygeneruj ponownie (FR-25, UI-4): zaznaczone strony i kolumny A+, plan z kosztem, potwierdzenie.
+
+Plan liczy usługa w procesie strony (`images_plan()`, `aplus_plan()`, #90), bez wywołań API
+i bez zmian w plikach. Płatny krok startuje dopiero przyciskiem „Potwierdź” pod planem
+(zasada 4 z `docs/ui.md`), w osobnym procesie jak składanie (UI-3).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, get_args
+
+import streamlit as st
+
+from kdp_studio.book_input import BookInput
+from kdp_studio.config import AppConfig, ImageQuality
+from kdp_studio.pipeline.cost import format_usd
+from kdp_studio.pipeline.plan import StepPlan
+from kdp_studio.services.aplus import AplusRequest, aplus_plan, previous_options
+from kdp_studio.services.common import read_config
+from kdp_studio.services.errors import AppError
+from kdp_studio.services.images import ImagesRequest, images_plan
+from kdp_studio.services.state import BookState
+from kdp_studio.ui.labels import calls_text, cost_range, plain
+from kdp_studio.ui.step_panel import step_runner
+from kdp_studio.validation import plural
+
+QUALITIES: tuple[str, ...] = get_args(ImageQuality)
+
+
+class NoteProgress:
+    """Port `Progress` dla planu: komunikaty usługi trafiają pod plan, nie w losowe miejsce."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def step_started(self, step: str) -> None:
+        pass
+
+    def step_finished(self, step: str, duration_s: float, cost_usd: float | None) -> None:
+        pass
+
+    @contextmanager
+    def track(self, label: str, total: int) -> Iterator[Callable[[], None]]:
+        yield lambda: None
+
+    def info(self, message: str) -> None:
+        self.lines.append(message)
+
+    def warning(self, message: str) -> None:
+        self.lines.append(message)
+
+
+@dataclass(frozen=True)
+class RedoKind:
+    """Strony (`images --redo`) albo kolumny A+ (`aplus --redo-feature`)."""
+
+    prefix: str  # początek kluczy widżetów (NFR-14)
+    step: str  # krok z `step_process.STEPS`
+    item_key: str  # klucz pola wyboru jednej pozycji: `<item_key>_<pozycja>`
+    noun: tuple[str, str, str]  # strona, strony, stron
+
+    def key(self, suffix: str) -> str:
+        return f"{self.prefix}_{suffix}"
+
+    def item(self, item: str) -> str:
+        return f"{self.item_key}_{item}"
+
+
+PAGES = RedoKind("redo_pages", "images", "redo_page", ("stronę", "strony", "stron"))
+FEATURES = RedoKind("redo_features", "aplus", "redo_feature", ("kolumnę", "kolumny", "kolumn"))
+
+
+def select_box(kind: RedoKind, item: str, disabled: bool) -> None:
+    """Pole wyboru pozycji w galerii."""
+    st.checkbox("Wygeneruj ponownie", key=kind.item(item), disabled=disabled)
+
+
+def selected(kind: RedoKind, items: Sequence[str]) -> list[str]:
+    return [item for item in items if st.session_state.get(kind.item(item))]
+
+
+def pages_box(state: BookState, busy: bool) -> None:
+    """Nad galerią stron: wybrane strony, opcje, plan i potwierdzenie."""
+    chosen = selected(PAGES, [page.info.name for page in state.pages])
+    manifest = state.manifest
+    image = manifest.providers.image
+
+    def request(qa: bool, quality: str) -> ImagesRequest:
+        values = BookInput.model_validate({"qa": qa, "image_quality": quality})
+        return ImagesRequest(book=state.path, redo=chosen, values=values)
+
+    _box(
+        PAGES,
+        state,
+        chosen,
+        busy,
+        qa=manifest.input.qa,
+        quality=None if image is None else image.quality,
+        request=request,
+        plan=lambda config, req: images_plan(config, req),
+        help_text="Nowa grafika z tego samego pomysłu zastępuje obecną w raw/. Próby "
+        "odrzucone przez QA zostają w rejected/.",
+    )
+
+
+def features_box(state: BookState, busy: bool) -> None:
+    """Nad grafikami kolumn A+: wybrane kolumny, opcje, plan i potwierdzenie."""
+    chosen = selected(FEATURES, [str(f.info.column) for f in state.features])
+    entries = state.features
+    old_qa = any(f.info.qa is not None for f in entries)
+
+    def request(qa: bool, quality: str) -> AplusRequest:
+        options = previous_options(state.manifest).model_copy(
+            update={"qa": qa, "image_quality": quality}
+        )
+        return AplusRequest(
+            book=state.path,
+            redo_features=sorted(int(column) for column in chosen),
+            values=BookInput(aplus=options),
+        )
+
+    _box(
+        FEATURES,
+        state,
+        chosen,
+        busy,
+        qa=old_qa if entries else None,
+        quality=entries[0].info.quality if entries else None,
+        request=request,
+        plan=lambda config, req: aplus_plan(config, req, NoteProgress()),
+        help_text="Stara grafika kolumny trafia do aplus/rejected/, pozostałe kolumny zostają.",
+    )
+
+
+def _box(
+    kind: RedoKind,
+    state: BookState,
+    chosen: list[str],
+    busy: bool,
+    *,
+    qa: bool | None,
+    quality: str | None,
+    request: Callable[[bool, str], Any],
+    plan: Callable[[AppConfig, Any], StepPlan],
+    help_text: str,
+) -> None:
+    if not chosen:
+        st.caption(
+            plain(
+                f"Zaznacz {kind.noun[1]} do ponownego wygenerowania, a pokażę plan i szacowany "
+                "koszt. Nic płatnego nie startuje bez potwierdzenia."
+            )
+        )
+        return
+    try:
+        config = read_config()
+    except AppError as e:
+        for line in e.errors:
+            st.error(plain(line))
+        return
+    settings = config.settings
+    qa_key, quality_key = kind.key("qa"), kind.key("quality")
+    # Domyślnie jak poprzednio: QA i jakość z manifestu, a bez nich z settings.yaml.
+    st.session_state.setdefault(qa_key, settings.qa if qa is None else qa)
+    st.session_state.setdefault(quality_key, quality or settings.image_quality)
+    asked_key = kind.key("asked")
+    with st.container(border=True, key=kind.prefix):
+        st.markdown(
+            f"**Wygeneruj ponownie: {plural(len(chosen), *kind.noun)}** "
+            + plain(f"({', '.join(chosen)})")
+        )
+        st.caption(plain(help_text))
+        with st.container(horizontal=True, vertical_alignment="bottom"):
+            st.toggle("Kontrola jakości (QA)", key=qa_key, disabled=busy)
+            st.segmented_control(
+                "Jakość grafiki", QUALITIES, key=quality_key, required=True, disabled=busy
+            )
+        wanted = (
+            str(state.path),
+            tuple(chosen),
+            st.session_state[qa_key],
+            st.session_state[quality_key],
+        )
+        if st.session_state.get(asked_key) != wanted:
+            st.button(
+                "Pokaż plan i koszt",
+                key=kind.key("plan"),
+                icon=":material/request_quote:",
+                on_click=_ask,
+                args=(asked_key, wanted),
+                disabled=busy,
+            )
+            return
+        try:
+            req = request(bool(st.session_state[qa_key]), str(st.session_state[quality_key]))
+            step_plan = plan(config, req)
+        except AppError as e:
+            for line in e.errors:
+                st.error(plain(line))
+            st.button("Anuluj", key=kind.key("cancel"), on_click=_forget, args=(asked_key,))
+            return
+        _show_plan(kind, step_plan)
+
+        def start() -> None:
+            step_runner().start(state.path, kind.step, req)
+            _clear(kind, chosen, asked_key)
+
+        blocked = busy or step_plan.limit_reached or not step_plan.api_calls
+        with st.container(horizontal=True):
+            st.button(
+                f"Potwierdź: wygeneruj za {format_usd(step_plan.cost_usd)}",
+                key=kind.key("confirm"),
+                type="primary",
+                icon=":material/check:",
+                on_click=start,
+                disabled=blocked,
+            )
+            st.button("Anuluj", key=kind.key("cancel"), on_click=_forget, args=(asked_key,))
+        if busy:
+            st.caption("Książka jest zajęta: poczekaj na koniec trwającego kroku.")
+
+
+def _ask(asked_key: str, wanted: tuple[object, ...]) -> None:
+    st.session_state[asked_key] = wanted
+
+
+def _forget(asked_key: str) -> None:
+    st.session_state.pop(asked_key, None)
+
+
+def _clear(kind: RedoKind, chosen: Sequence[str], asked_key: str) -> None:
+    for item in chosen:
+        st.session_state[kind.item(item)] = False
+    _forget(asked_key)
+
+
+def _show_plan(kind: RedoKind, step_plan: StepPlan) -> None:
+    with st.container(key=kind.key("cost")):
+        if step_plan.items:
+            st.table(
+                [
+                    {
+                        "Pozycja": item.name,
+                        "Powód": item.reason,
+                        "Wywołania": calls_text(item.calls),
+                        "Koszt": cost_range(item.cost_usd, item.max_cost_usd),
+                    }
+                    for item in step_plan.items
+                ],
+                alt="Plan kroku: pozycje, wywołania API i szacowany koszt",
+                hide_index=True,
+            )
+        spent = step_plan.book_cost_usd
+        with st.container(horizontal=True):
+            st.metric(
+                "Szacowany koszt",
+                format_usd(step_plan.cost_usd),
+                help=f"Najwyżej {format_usd(step_plan.max_cost_usd)} z ponowieniami QA.",
+            )
+            st.metric("Wydano dotąd", format_usd(spent))
+            st.metric("Limit książki", format_usd(step_plan.limit_usd))
+        after = cost_range(spent + step_plan.cost_usd, spent + step_plan.max_cost_usd)
+        st.caption(
+            plain(
+                f"Książka po kroku: {after} z limitu {format_usd(step_plan.limit_usd)}; ten krok "
+                f"najwyżej {format_usd(step_plan.max_cost_usd)} z ponowieniami QA."
+            )
+        )
+        for note in step_plan.notes:
+            st.caption(plain(note))
+        if not step_plan.api_calls:
+            st.info("Plan nie ma wywołań API: nie ma czego generować ponownie.")
+        elif step_plan.limit_reached:
+            st.error(
+                "Książka wydała już swój limit kosztu, więc krok nie wystartuje. Podnieś limit "
+                "(max_cost_usd w settings.yaml albo --max-cost w CLI)."
+            )
+        elif not step_plan.max_within_limit:
+            st.warning("Górna granica przekracza limit: krok może stanąć na limicie kosztu.")

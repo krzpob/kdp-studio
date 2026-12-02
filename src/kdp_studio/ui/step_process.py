@@ -22,9 +22,11 @@ from typing import Any, Protocol, TextIO
 from pydantic import TypeAdapter
 
 from kdp_studio.config import AppConfig
+from kdp_studio.services.aplus import AplusRequest, AplusResult, aplus_book
 from kdp_studio.services.common import read_config
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, FinalizeResult, finalize_book
+from kdp_studio.services.images import ImagesRequest, ImagesResult, images_book
 from kdp_studio.services.progress import Progress
 
 
@@ -45,7 +47,11 @@ class Step:
 
 
 # Kroki, które UI umie uruchomić; nazwy jak polecenia CLI.
-STEPS = {"finalize": Step(FinalizeRequest, FinalizeResult, finalize_book)}
+STEPS = {
+    "images": Step(ImagesRequest, ImagesResult, images_book),
+    "finalize": Step(FinalizeRequest, FinalizeResult, finalize_book),
+    "aplus": Step(AplusRequest, AplusResult, aplus_book),
+}
 
 
 def encode_job(step: str, request: object) -> str:

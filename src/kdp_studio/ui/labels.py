@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from datetime import datetime
 
+from kdp_studio.pipeline.cost import format_usd
+from kdp_studio.pipeline.plan import CALL_LABELS, PlannedCall
 from kdp_studio.services.errors import (
     AppError,
     BookBusyError,
@@ -44,7 +47,11 @@ APLUS_STATUS: dict[str, Label] = {
 }
 
 # Kroki uruchamiane z UI i słowa, którymi UI mówi to, co CLI kodami wyjścia (§9.3).
-STEP_NAMES = {"finalize": "Składanie książki"}
+STEP_NAMES = {
+    "images": "Nowe grafiki stron",
+    "finalize": "Składanie książki",
+    "aplus": "Nowe grafiki A+",
+}
 STEP_DONE: Label = ("green", "gotowe")
 STEP_PARTIAL: Label = ("orange", "częściowo")
 STEP_STOPPED: Label = ("gray", "zatrzymane")
@@ -77,3 +84,18 @@ def local_time(time: str, pattern: str = "%d.%m.%Y %H:%M:%S") -> str:
         return datetime.fromisoformat(time).astimezone().strftime(pattern)
     except ValueError:
         return time
+
+
+def calls_text(calls: Sequence[PlannedCall]) -> str:
+    """Wywołania pozycji planu (#90), np. „grafiki 1 (do 3), QA 1 (do 3)”."""
+    parts = []
+    for call in calls:
+        text = f"{CALL_LABELS[call.kind]} {call.count}"
+        if call.max_count != call.count:
+            text += f" (do {call.max_count})"
+        parts.append(text)
+    return ", ".join(parts) or "bez wywołań API"
+
+
+def cost_range(cost: float, top: float) -> str:
+    return format_usd(cost) if top == cost else f"{format_usd(cost)} (do {format_usd(top)})"

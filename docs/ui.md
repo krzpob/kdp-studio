@@ -44,7 +44,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-3 ✅ | Uruchamianie kroków z UI na usługach bez kosztów: `finalize` w osobnym procesie, `price` w procesie UI; postęp, „Stop”, wynik słowami | #88 | nie |
 | CLI ✅ | `images --redo page_07,…`, `aplus --redo-feature N` | #89 | tak |
 | CLI ✅ | `--plan` (i `--json`): co zostanie zrobione i szacowany koszt, bez wywołań API (`requirements.md`, FR-10, PR #120) | #90 | — |
-| UI-4 | Wygeneruj ponownie: zaznaczone strony i kolumny A+, plan i koszt, potwierdzenie | #91 | tak |
+| UI-4 ✅ | Wygeneruj ponownie: zaznaczone strony i kolumny A+, plan i koszt, potwierdzenie | #91 | tak |
 | UI-5 | Edycja pomysłów (`ideas.json`), `ideas --redo`, metadane i części opisu KDP | #92 | tak (`--redo`) |
 | UI-6 | Nowa książka jako kreator (zasada 7): formularz → plik FR-20 → krok pomysłów → podsumowanie → popraw / powtórz / dalej → grafiki → … → `finalize`; bez `generate` | #93 | tak |
 | UI-7 | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
@@ -77,6 +77,17 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 - **Zajęta książka:** gdy trwa krok z UI albo z terminala, wybór druku i przycisk są nieaktywne. Przy kroku spoza tego UI strona mówi też, który plik usunąć, jeśli nic już nie działa. Gdy ktoś zajmie książkę tuż przed kliknięciem, usługa odmawia („książka zajęta”).
 - **Cena:** karta „Cena” woła `check_price()` w procesie strony, także w trakcie kroku, bo ta usługa nic nie zapisuje (cenę w manifeście zapisuje `price_book()`, czyli polecenie `price`, i składanie). Rynki wybiera się z listy (bez wyboru: rynek książki), a własną cenę można wpisać z kropką albo przecinkiem. Komunikaty nazywają pole „Twoja cena” zamiast `--price`: nazwę podaje żądanie (`names`).
 - **Klucze widżetów (NFR-14):** `step_panel`, `step_outcome`, `step_stop`, `step_close`, `finalize_sided`, `finalize_start`, `price_markets`, `price_value`, `price_market_<rynek>`, karty książki `book_tabs` i pozycja listy `open_<katalog>`. Scenariusze `@ui` tego etapu to składanie po ponownym generowaniu strony i cena (#100).
+
+### UI-4: wygeneruj ponownie (zrobione)
+
+- **Usługi:** kroki `images` i `aplus` przeszły z `cli.py` do `services/images.py` i `services/aplus.py` (D11), a CLI woła je bez zmiany komunikatów i kodów wyjścia. Obie mają funkcję planu (`images_plan()`, `aplus_plan()`), z której korzysta też `--plan` (#90). Dostawców tworzy `ProviderFactory` z `services/providers.py`.
+- **Wybór:** każda strona w galerii ma pole „Wygeneruj ponownie”, a karta A+ Content pokazuje nad podglądem kolumny z grafiką z modelu (#80) z takim samym polem. Gdy coś jest zaznaczone, nad galerią pojawia się ramka z listą, przełącznikiem QA i jakością grafiki. Obie zaczynają od wartości z manifestu (QA i jakość ostatnich grafik), a bez nich od `settings.yaml`.
+- **Plan i koszt:** „Pokaż plan i koszt” woła usługę planu w procesie strony, bez wywołań API i bez zapisu. Ramka pokazuje pozycje z powodem, wywołaniami i kosztem, szacowany koszt kroku (bez ponowień i najwyżej z ponowieniami QA), wydatki książki i jej limit (FR-10) oraz uwagi planu. Zmiana wyboru albo opcji chowa plan, więc potwierdzenie zawsze dotyczy tego, co widać.
+- **Potwierdzenie:** płatny krok startuje dopiero przyciskiem „Potwierdź: wygeneruj za $…” pod planem, w osobnym procesie jak składanie (UI-3), i czyści wybór. Gdy książka wydała już limit albo plan nie ma wywołań API, przycisk jest nieaktywny. Błąd planu (np. A+ bez okładki) jest w ramce zamiast przycisku.
+- **Kolumny A+:** UI podaje usłudze kolorowaną stronę i tabelę porównawczą odtworzone z manifestu (`previous_options()`), żeby ponowienie nie zmieniło reszty A+. W CLI te opcje trzeba podać jak poprzednio.
+- **Odrzucone próby:** pod stroną jest rozwijana lista prób odrzuconych przez QA (`rejected/<strona>_tryN.png`), a pod kolumną A+ wcześniejsze i odrzucone grafiki (`aplus/rejected/features_N_tryK.png`). Miniatury powstają dopiero po rozwinięciu. `images --redo` nadpisuje grafikę strony bez kopii (FR-17), więc starej strony na tej liście nie ma; starą grafikę kolumny `aplus --redo-feature` odkłada.
+- **Wynik:** panel kroku pokazuje nowe, nieudane i odrzucone strony albo stan grafik i tekstów A+, a po nowych stronach przypomina o ponownym złożeniu książki.
+- **Klucze widżetów (NFR-14):** pola wyboru `redo_page_<strona>` i `redo_feature_<kolumna>`, ramki `redo_pages` i `redo_features`, a w nich `<ramka>_qa`, `<ramka>_quality`, `<ramka>_plan`, `<ramka>_cost` (plan), `<ramka>_confirm` i `<ramka>_cancel`; rozwijane listy prób `rejected_<strona>` i `rejected_feature_<kolumna>`. Scenariusze `@ui` tego etapu to ponowne wygenerowanie strony i plan z kosztem (`ponowne-generowanie.feature`).
 
 **Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala. UI-7 dokłada resztę poleceń.
 

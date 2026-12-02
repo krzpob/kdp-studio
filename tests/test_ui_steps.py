@@ -13,14 +13,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import TypeAdapter
 
-from kdp_studio.book_input import BookInput
+from kdp_studio.book_input import AplusBookInput, BookInput
 from kdp_studio.cli import ExitCode, main
 from kdp_studio.config import AppConfig
 from kdp_studio.pipeline.book import LOCK_FILE, BookLock, lock_pid
+from kdp_studio.services.aplus import AplusRequest, AplusResult
 from kdp_studio.services.common import close_dead_session
 from kdp_studio.services.errors import AppError, DataError
 from kdp_studio.services.finalize import FinalizeRequest, FinalizeResult
+from kdp_studio.services.images import ImagesRequest, ImagesResult
 from kdp_studio.services.progress import Progress
 from kdp_studio.services.state import book_state, recent_events
 from kdp_studio.ui import step_process, step_runner
@@ -105,6 +108,48 @@ def test_job_keeps_the_whole_request(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     assert received == [request]
     error = {"event": "error", "type": "DataError", "errors": ["błąd „testowy”"]}
     assert events[1:] == [error]
+
+
+@pytest.mark.parametrize(
+    ("step", "request_", "result"),
+    [
+        (
+            "images",
+            ImagesRequest(
+                book=Path("książka"),
+                redo=["page_03"],
+                values=BookInput(qa=True, image_quality="high"),
+            ),
+            ImagesResult("partial", ["page_03"], [], ["page_03"], 2, 0.1, ["x"], fatal=True),
+        ),
+        (
+            "aplus",
+            AplusRequest(
+                book=Path("książka"),
+                redo_features=[2],
+                values=BookInput(aplus=AplusBookInput(color_page=True, qa=False)),
+            ),
+            AplusResult("ok", 7, True, "model", 0.2, provider_error="błąd"),
+        ),
+    ],
+)
+def test_paid_steps_cross_the_process_boundary(
+    step: str, request_: object, result: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UI-4: żądanie i wynik kroków `images` i `aplus` wracają z JSON bez zmian."""
+    received: list[object] = []
+
+    def service(config: AppConfig, request: object, progress: Progress) -> Any:
+        received.append(request)
+        return result
+
+    original = STEPS[step]
+    monkeypatch.setitem(STEPS, step, Step(original.request, original.result, service))
+    events = _run_job(encode_job(step, request_))
+    assert received == [request_]
+    adapter = TypeAdapter(original.result)
+    assert adapter.validate_python(events[-1]["data"]) == result
+    assert not adapter.validate_python(events[-1]["data"]).complete
 
 
 def test_bad_config_is_a_data_error(
