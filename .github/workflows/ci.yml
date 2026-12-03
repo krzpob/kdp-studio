@@ -3,7 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
+  # PR z samą dokumentacją nie uruchamia CI. Wyjątek: pliki .feature w docs/scenariusze to
+  # testy (NFR-14). Repo nie ma wymaganych testów, więc pominięty przebieg nie blokuje
+  # scalenia; gdyby je dostało, potrzebne będzie zadanie zastępcze.
   pull_request:
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**.md"
+      - "docs/scenariusze/**"
 
 permissions:
   contents: read
@@ -34,8 +42,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # NFR-11: Linux, macOS i Windows; najstarszy wspierany i najnowszy Python.
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # NFR-11: Linux, macOS i Windows; najstarszy wspierany i najnowszy Python. macOS tylko
+        # po scaleniu do main: maszyny z macOS w GitHub Actions potrafią czekać w kolejce
+        # dłużej niż cały przebieg, a testy przed PR i tak biegną lokalnie na macOS.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
         python: ["3.12", "3.14"]
     steps:
       - uses: actions/checkout@v5
@@ -54,7 +64,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS tylko po scaleniu do main, jak w zadaniu `test`.
+        os: ${{ fromJSON(github.event_name == 'push' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v6
