@@ -218,6 +218,7 @@ from kdp_studio.services.front_pages import (
     finalize_front,
     front_renderer,
 )
+from kdp_studio.services.ideas import RedoIdeasRequest, redo_ideas, redo_ideas_plan
 from kdp_studio.services.images import (
     ImagesRequest,
     ImagesResult,
@@ -1144,84 +1145,6 @@ def _warn_keyword_support(ideas: BookIdeas, pages: int, target: Path) -> None:
         )
 
 
-def _step_redo(
-    config: AppConfig,
-    target: Path,
-    ids: list[str],
-    review: bool | None,
-    provider: TextProvider,
-    costs: CostTracker,
-) -> None:
-    """`ideas <katalog> --redo`: nowe pomysły w miejsce wskazanych, z tymi samymi id."""
-    writer = open_book(target)
-    spec = spec_from_manifest(writer.manifest)
-    try:
-        ideas = load_ideas(target)
-    except BookError as e:
-        raise _fail(e.errors) from e
-    known = {idea.id for idea in ideas.pages}
-    unknown = [i for i in ids if i not in known]
-    if unknown:
-        raise _fail([f"--redo: nie ma pomysłów {', '.join(unknown)} w {IDEAS_FILE}"])
-    own = [idea.id for idea in ideas.pages if idea.id in ids and idea.source == "user"]
-    if own:
-        raise _fail(
-            [
-                f"--redo: {', '.join(own)} to Twoje sceny (--scenes), model ich nie wymyśla. "
-                f"Popraw je po angielsku w {target / IDEAS_FILE}"
-            ]
-        )
-    do_review = writer.manifest.input.review_ideas if review is None else review
-    typer.echo(
-        f"Wymyślam {plural(len(ids), 'nowy pomysł', 'nowe pomysły', 'nowych pomysłów')} "
-        f"w miejsce {', '.join(ids)} ({provider.name}, {provider.model})…"
-    )
-    generator = IdeaGenerator(provider, config)
-    try:
-        result = IdeaReviewer(provider, config).replace(
-            spec, ideas, ids, generator, review=do_review
-        )
-    except ProviderError as e:
-        raise _fail([str(e)], ExitCode.PROVIDER_ERROR) from e
-    _warn(result.warnings)
-    ideas = result.ideas
-    by_id = {idea.id: idea for idea in ideas.pages}
-    for idea_id in ids:
-        typer.echo(f"  {idea_id}: {by_id[idea_id].title}: {by_id[idea_id].scene}")
-    _warn_keyword_support(ideas, spec.pages, target)
-    write_json_atomic(target / IDEAS_FILE, ideas)
-    prompts = PromptBuilder(spec, config).build(ideas)
-    write_json_atomic(target / PROMPTS_FILE, prompts)
-    cost = costs.add("ideas", provider.model, result.usage)
-    writer.add_ideas_cost(result.usage, cost)
-    log_event(
-        _log,
-        logging.INFO,
-        "ideas_redone",
-        ids=ids,
-        input_tokens=result.usage.input_tokens,
-        output_tokens=result.usage.output_tokens,
-        cost_usd=cost,
-    )
-    pages = [p for p in writer.manifest.pages if p.idea_id in ids]
-    usage = result.usage
-    typer.echo(
-        f"Zapisano: {target / IDEAS_FILE}, tokeny: {usage.input_tokens} wejście / "
-        f"{usage.output_tokens} wyjście, koszt {format_usd(cost)}."
-    )
-    redone = [p.name for p in pages if p.raw_sha256 is not None or p.attempts > 0]
-    fresh = [p.name for p in pages if p.name not in redone]
-    if redone:
-        typer.echo(
-            f"Strony z nowymi pomysłami ({', '.join(redone)}) zostaną wygenerowane ponownie "
-            f"przy `kdp-studio images {target}`."
-        )
-    if fresh:
-        typer.echo(
-            f"Nowe pomysły trafią na strony {', '.join(fresh)} przy `kdp-studio images {target}`."
-        )
-
-
 @app.command()
 def ideas(
     book: Annotated[
@@ -1253,12 +1176,14 @@ def ideas(
     single_sided: SidedOpt = None,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
+    plan_only: PlanOpt = False,
+    as_json: JsonOpt = False,
 ) -> None:
     """Krok 1: pomysły, prompty i manifest, bez grafik (FR-17). Tani podgląd książki."""
+    planned = _plan_wanted(plan_only, as_json)
     config = read_config()
     timer = StepTimer()
     if book is not None:
-        level = check_log_level(config, log_level)
         if config_file is not None:
             raise _fail(["--redo działa na istniejącej książce: nie podawaj --config-file"])
         if redo is None:
@@ -1277,14 +1202,24 @@ def ideas(
             raise _fail(
                 ["--redo: strony wstępne zmienia kdp-studio front-matter, nie --copyright itp."]
             )
-        ids = _redo_list("--redo", redo, "id pomysłów, np. idea_07,idea_19")
-        provider = _text_provider(config)
-        costs = _cost_tracker(config, max_cost, [provider.model], _book_cost(book))
-        with book_session(book, level), run_step(PROGRESS, timer, "redo", costs):
-            _step_redo(config, book, ids, review_ideas, provider, costs)
+        request = RedoIdeasRequest(
+            book=book,
+            ids=_redo_list("--redo", redo, "id pomysłów, np. idea_07,idea_19"),
+            values=_cli_input(review_ideas=review_ideas, max_cost=max_cost, log_level=log_level),
+        )
+        if planned:
+            step_plan = redo_ideas_plan(config, request)
+            if as_json:
+                typer.echo(step_plan.model_dump_json(indent=2))
+            else:
+                _print_plan(step_plan)
+            raise typer.Exit(ExitCode.OK)
+        redo_ideas(config, request, PROGRESS, _factory())
         return
     if redo is not None:
         raise _fail(["--redo wymaga katalogu książki: kdp-studio ideas <katalog> --redo …"])
+    if planned:
+        raise _fail(["--plan działa w ideas tylko z --redo: kdp-studio ideas <katalog> --redo …"])
 
     resolved = _resolve(
         config,

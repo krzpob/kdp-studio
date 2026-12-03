@@ -6,16 +6,28 @@ import json
 import re
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 from kdp_studio.cli import ExitCode, main
 from kdp_studio.pipeline.interior import INTERIOR_FILE
+from kdp_studio.pipeline.listing import DESCRIPTION_FILE
 from kdp_studio.pipeline.manifest import ManifestWriter, sha256_bytes
+from kdp_studio.pipeline.output import IDEAS_FILE
 from kdp_studio.pipeline.pdf import read_bilevel_pages
-from tests.conftest import llm_ideas_response
-from tests.scenariusze.driver import BookState, PageState, Plan, Price, Result
+from kdp_studio.pipeline.plan import CALL_LABELS
+from tests.conftest import llm_ideas_response, scene_tags
+from tests.scenariusze.driver import (
+    NEW_IDEA_SCENE,
+    BookState,
+    IdeasPlan,
+    PageState,
+    Plan,
+    Price,
+    Result,
+)
 from tests.scenariusze.fakes import Fakes
 
 OUTPUT_DIR = Path("output")
@@ -27,6 +39,23 @@ PRICE_LINE = re.compile(
 
 def file_sha256(path: Path) -> str | None:
     return sha256_bytes(path.read_bytes()) if path.is_file() else None
+
+
+def text_of(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def new_ideas_response(count: int) -> dict[str, Any]:
+    """Odpowiedź modelu przy wymianie pomysłów: pierwszy ma scenę `NEW_IDEA_SCENE`."""
+    scenes = [NEW_IDEA_SCENE] + [
+        f"A dinosaur paints a fence number {n}" for n in range(2, count + 1)
+    ]
+    return {
+        "pages": [
+            {"title": f"Kite {n}", "scene": scene, "elements": ["kite"], **scene_tags()}
+            for n, scene in enumerate(scenes, start=1)
+        ]
+    }
 
 
 class CliDriver:
@@ -83,6 +112,46 @@ class CliDriver:
             unit_cost_usd=units.pop(),
         )
 
+    def redo_ideas(self, pages: list[int]) -> Result:
+        ids = self._idea_ids(pages)
+        self._fakes.answer("_LLMMoreIdeas", new_ideas_response(len(ids)))
+        return self._run("ideas", str(self._book_dir()), "--redo", ",".join(ids))
+
+    def plan_redo_ideas(self, pages: list[int]) -> IdeasPlan:
+        book = str(self._book_dir())
+        ids = ",".join(self._idea_ids(pages))
+        result = self._run("ideas", book, "--redo", ids, "--plan", "--json")
+        if result.code != ExitCode.OK:
+            raise RuntimeError(f"plan nie powstał (kod {result.code}):\n{result.output}")
+        data = json.loads(self._last_stdout)
+        return IdeasPlan(
+            pages=self._pages_of([i for item in data["items"] for i in item["name"].split(", ")]),
+            call_kinds={CALL_LABELS[c["kind"]] for item in data["items"] for c in item["calls"]},
+            cost_usd=data["cost_usd"],
+        )
+
+    def rename_book(self, title: str) -> Result:
+        """Jak użytkownik CLI: poprawka w ideas.json w edytorze; opis złoży `finalize`."""
+        path = self._book_dir() / IDEAS_FILE
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["book"]["title"] = title
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return Result(ExitCode.OK, "")
+
+    def _idea_ids(self, pages: list[int]) -> list[str]:
+        """Pomysły stron z manifestu gotowej książki."""
+        manifest = ManifestWriter.load(self._book_dir()).manifest
+        by_page = {page.page: page.idea_id for page in manifest.pages}
+        missing = [page for page in pages if page not in by_page]
+        if missing:
+            raise RuntimeError(f"książka nie ma stron {missing}")
+        return [by_page[page] for page in pages]
+
+    def _pages_of(self, ids: list[str]) -> list[int]:
+        manifest = ManifestWriter.load(self._book_dir()).manifest
+        by_idea = {page.idea_id: page.page for page in manifest.pages}
+        return [by_idea[i] for i in ids]
+
     def finish_book(self) -> Result:
         return self._run("finalize", str(self._book_dir()))
 
@@ -121,6 +190,7 @@ class CliDriver:
                 len(read_bilevel_pages(interior.read_bytes())) if interior.is_file() else None
             ),
             saved_min_price=None if manifest.pricing is None else manifest.pricing.min_price,
+            description=text_of(book / DESCRIPTION_FILE),
         )
 
     def api_calls(self) -> int:

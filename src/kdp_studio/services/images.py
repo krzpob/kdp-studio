@@ -20,7 +20,6 @@ from kdp_studio.observability import StepTimer, log_event
 from kdp_studio.pipeline.belongs_to import FRONT_NAME
 from kdp_studio.pipeline.book import (
     BookError,
-    check_assignment,
     find_page,
     load_ideas,
     never_generated,
@@ -48,7 +47,7 @@ from kdp_studio.pipeline.plan import Estimator, ImageCalls, StepPlan
 from kdp_studio.pipeline.plan import images_plan as images_plan_items
 from kdp_studio.pipeline.postprocess import PagePostprocessor
 from kdp_studio.pipeline.prompts import PromptBuilder
-from kdp_studio.pipeline.protected import book_names, ideas_problems
+from kdp_studio.pipeline.protected import book_names
 from kdp_studio.pipeline.qa import QAChecker
 from kdp_studio.pipeline.worker import PageJob, PageOutcome, PageWorker, ReservePool
 from kdp_studio.providers.base import ImageProvider, VisionProvider
@@ -63,6 +62,7 @@ from kdp_studio.services.common import (
     open_book,
 )
 from kdp_studio.services.errors import BudgetExceededError, DataError, ProviderFailedError
+from kdp_studio.services.ideas import assignment_errors, protected_errors
 from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.services.providers import (
     REGISTRY,
@@ -224,29 +224,13 @@ def _checked_ideas(config: AppConfig, target: Path, manifest: Manifest) -> BookI
         ideas = load_ideas(target)
     except BookError as e:
         raise DataError(e.errors) from e
-    check = manifest.model_copy(deep=True)
-    if never_generated(check):
-        sync_order(check, ideas)
-    errors = check_assignment(check, ideas)
+    errors = assignment_errors(manifest, ideas)
     if errors:
         raise DataError(errors)
     # FR-21: ręcznie poprawiony ideas.json i gotowe prompty stron, przed pierwszą grafiką.
-    spec = spec_from_manifest(manifest)
-    names = book_names(config, spec, ideas.theme_check)
-    assigned = {page.idea_id for page in check.pages}
-    problems = ideas_problems(names, ideas, assigned)
-    builder = PromptBuilder(spec, config)
-    problems += [
-        f"{idea.id}: prompt obrazu: {problem.removeprefix('prompt: ')}"
-        for idea in ideas.pages
-        if idea.id in assigned
-        for problem in names.names.problems([("prompt", builder.page_prompt(idea).prompt)])
-    ]
+    problems = protected_errors(config, manifest, ideas)
     if problems:
-        raise DataError(
-            [f"{IDEAS_FILE}: chroniona nazwa: {problem}" for problem in dict.fromkeys(problems)]
-            + [f"popraw {target / IDEAS_FILE} i ponów images (FR-21)"]
-        )
+        raise DataError([*problems, f"popraw {target / IDEAS_FILE} i ponów images (FR-21)"])
     return ideas
 
 

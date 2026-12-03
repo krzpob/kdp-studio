@@ -10,6 +10,7 @@ from kdp_studio.pipeline.cost import format_usd
 from kdp_studio.services.aplus import AplusResult
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, FinalizeResult
+from kdp_studio.services.ideas import RedoIdeasResult
 from kdp_studio.services.images import ImagesResult
 from kdp_studio.services.state import BookState
 from kdp_studio.ui.labels import (
@@ -165,6 +166,17 @@ def _outcome(outcome: Outcome) -> None:
             st.error(plain(line))
         if outcome.ok:
             st.caption("Przed drukiem złóż książkę od nowa: gotowe strony powstają z grafik.")
+    elif isinstance(outcome, RedoIdeasResult):
+        for idea in outcome.ideas:
+            where = idea.page or "zapas"
+            st.markdown(plain(f"{idea.id} ({where}): {idea.title}: {idea.scene}"))
+        if outcome.redone:
+            st.caption(
+                plain(
+                    f"Strony {', '.join(outcome.redone)} mają nowy pomysł, ale starą grafikę. "
+                    "Nową da krok grafik: zaznacz je w galerii stron (Wygeneruj ponownie)."
+                )
+            )
     elif isinstance(outcome, AplusResult):
         state = "zapisane" if outcome.written_images else "aktualne, bez zmian"
         st.markdown(

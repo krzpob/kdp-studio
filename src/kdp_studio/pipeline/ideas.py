@@ -680,6 +680,82 @@ def _words(text: str) -> list[str]:
     return [w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in words]
 
 
+def metadata_warnings(book: BookMetadata, spec: BookSpec, config: AppConfig) -> list[str]:
+    """Ostrzeżenia FR-03 o metadanych, które zostają bez zmian: słowa kluczowe, odbiorcy
+    w podtytule, długość tytułu i treści, których KDP nie przyjmuje w opisie."""
+    warnings: list[str] = []
+    if issues := keyword_issues(book):
+        warnings.append("słowa kluczowe nic nie dodają: " + ", ".join(issues))
+    market = config.markets.markets[spec.market]
+    audience = market.terms.age_phrase(config.ages[spec.age].age_range)
+    if missing_audience(book, audience):
+        warnings.append(f"podtytuł nie podaje odbiorców („{audience}”): {book.subtitle!r}")
+    if len(book.subtitle) > SUBTITLE_AIM_CHARS or len(book.title) > TITLE_AIM_CHARS:
+        warnings.append(
+            f"długi tytuł ({len(book.title)} zn.) lub podtytuł ({len(book.subtitle)} zn.): "
+            f"na okładce może być nieczytelny (cel: {TITLE_AIM_CHARS} i "
+            f"{SUBTITLE_AIM_CHARS} znaków)"
+        )
+    if issues := content_issues(
+        [book.headline or "", book.about or "", *book.benefits, book.closing or ""]
+    ):
+        warnings.append("opis może naruszać zasady KDP: " + "; ".join(issues))
+    return warnings
+
+
+def edited_metadata(book: BookMetadata) -> tuple[BookMetadata, list[str]]:
+    """Metadane po poprawce użytkownika (FR-25, UI-5), w tej samej postaci co od modelu.
+
+    Części opisu przechodzą przez `sanitize_inline()`, zwykły opis (tylna okładka) to znów
+    tekst hasła i akapitu, słowa kluczowe są bez pustych i powtórzonych, a plan słów (FR-03)
+    zostaje tylko dla słów, które są dalej w metadanych. Zwraca też błędy: niedozwolony
+    HTML, pusty akapit, za długi tytuł z podtytułem. Metadane bez części opisu (starsza
+    książka) zachowują swój opis.
+    """
+    problems: list[str] = []
+
+    def clean(label: str, text: str | None) -> str | None:
+        if text is None:
+            return None
+        fragment, found = sanitize_inline(text)
+        problems.extend(f"{label}: {problem}" for problem in found)
+        return fragment if plain_text(fragment) else None
+
+    headline = clean("hasło", book.headline)
+    about = clean("akapit", book.about)
+    closing = clean("zakończenie", book.closing)
+    benefits = [b for b in (clean("korzyść", text) for text in book.benefits) if b is not None]
+    description = book.description
+    if book.about is not None or book.headline is not None:
+        if about is None:
+            problems.append("akapit opisu nie może być pusty")
+        else:
+            description = " ".join(t for t in (plain_text(headline or ""), plain_text(about)) if t)
+    title = " ".join(book.title.split())
+    subtitle = " ".join(book.subtitle.split())
+    length = len(title) + len(subtitle)
+    if length > KDP_TITLE_MAX_CHARS:
+        problems.append(
+            f"tytuł i podtytuł mają razem {length} znaków (KDP: najwyżej {KDP_TITLE_MAX_CHARS})"
+        )
+    keywords = _clean_list(book.keywords)
+    kept = {k.casefold() for k in keywords}
+    edited = book.model_copy(
+        update={
+            "title": title,
+            "subtitle": subtitle,
+            "description": description,
+            "keywords": keywords,
+            "keyword_plan": [k for k in book.keyword_plan if k.phrase.casefold() in kept],
+            "headline": headline,
+            "about": about,
+            "benefits": benefits,
+            "closing": closing,
+        }
+    )
+    return edited, list(dict.fromkeys(problems))
+
+
 def keyword_issues(book: BookMetadata) -> list[str]:
     """Słowa kluczowe, które nic nie dodają do wyszukiwania (FR-03); tylko do ostrzeżenia.
 
@@ -1028,22 +1104,7 @@ class IdeaGenerator:
             counts = Counter(changes)
             listed = ", ".join(f"{c} ({n}×)" if n > 1 else c for c, n in counts.items())
             warnings.append(f"pisownia rynku {spec.market} w metadanych: {listed}")
-        if issues := keyword_issues(book):
-            warnings.append("słowa kluczowe nic nie dodają: " + ", ".join(issues))
-        audience = market.terms.age_phrase(self.config.ages[spec.age].age_range)
-        if missing_audience(book, audience):
-            warnings.append(f"podtytuł nie podaje odbiorców („{audience}”): {book.subtitle!r}")
-        if len(book.subtitle) > SUBTITLE_AIM_CHARS or len(book.title) > TITLE_AIM_CHARS:
-            warnings.append(
-                f"długi tytuł ({len(book.title)} zn.) lub podtytuł ({len(book.subtitle)} zn.): "
-                f"na okładce może być nieczytelny (cel: {TITLE_AIM_CHARS} i "
-                f"{SUBTITLE_AIM_CHARS} znaków)"
-            )
-        if issues := content_issues(
-            [book.headline or "", book.about or "", *book.benefits, book.closing or ""]
-        ):
-            warnings.append("opis może naruszać zasady KDP: " + "; ".join(issues))
-        return book, warnings
+        return book, warnings + metadata_warnings(book, spec, self.config)
 
     def generate_more(
         self,

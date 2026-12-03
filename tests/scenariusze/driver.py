@@ -38,6 +38,7 @@ class BookState:
     pages: dict[int, PageState]
     interior_pages: int | None  # strony w zapisanym interior.pdf; None: nie ma pliku
     saved_min_price: Decimal | None  # cena minimalna z manifestu, którą pokazuje lista książek
+    description: str | None = None  # description.html; None: nie ma pliku
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,19 @@ class Plan:
     pages: list[int]  # strony, które krok wygeneruje
     cost_usd: float  # bez ponowień
     unit_cost_usd: float  # szacowany koszt jednej grafiki
+
+
+@dataclass(frozen=True)
+class IdeasPlan:
+    """Plan wymiany pomysłów (`ideas --redo`) przed płatnym przebiegiem."""
+
+    pages: list[int]  # strony, których pomysły plan wymienia
+    call_kinds: set[str]  # rodzaje wywołań, np. „wywołania modelu tekstowego”
+    cost_usd: float  # bez ponowień
+
+
+# Scena, którą fałszywy model tekstu wymyśla przy wymianie pomysłu.
+NEW_IDEA_SCENE = "A dinosaur flies a red kite over the green hills"
 
 
 @dataclass(frozen=True)
@@ -77,6 +91,18 @@ class Driver(Protocol):
 
     def plan_redo_pages(self, pages: list[int]) -> Plan:
         """Plan i szacowany koszt nowych grafik wybranych stron, bez wywołań API."""
+        ...
+
+    def redo_ideas(self, pages: list[int]) -> Result:
+        """Nowe pomysły od modelu w miejsce pomysłów wybranych stron (`NEW_IDEA_SCENE`)."""
+        ...
+
+    def plan_redo_ideas(self, pages: list[int]) -> IdeasPlan:
+        """Plan i szacowany koszt wymiany pomysłów wybranych stron, bez wywołań API."""
+        ...
+
+    def rename_book(self, title: str) -> Result:
+        """Nowy tytuł książki w jej metadanych, bez wywołań API."""
         ...
 
     def finish_book(self) -> Result:

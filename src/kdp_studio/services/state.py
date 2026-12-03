@@ -12,7 +12,13 @@ from typing import Any
 from kdp_studio.models import BookIdeas, PageIdea
 from kdp_studio.pipeline.aplus import APLUS_DIR
 from kdp_studio.pipeline.aplus_models import AplusFeatureImage
-from kdp_studio.pipeline.book import LOCK_FILE, front_raw_path, raw_path
+from kdp_studio.pipeline.book import (
+    LOCK_FILE,
+    BookError,
+    front_raw_path,
+    parse_ideas,
+    raw_path,
+)
 from kdp_studio.pipeline.interior import INTERIOR_FILE
 from kdp_studio.pipeline.manifest import (
     MANIFEST_FILE,
@@ -20,9 +26,10 @@ from kdp_studio.pipeline.manifest import (
     FrontPage,
     Manifest,
     ManifestPage,
+    sha256_bytes,
 )
-from kdp_studio.pipeline.output import LOG_FILE, REJECTED_DIR
-from kdp_studio.services.common import load_book_ideas, open_book
+from kdp_studio.pipeline.output import IDEAS_FILE, LOG_FILE, REJECTED_DIR
+from kdp_studio.services.common import open_book
 from kdp_studio.services.errors import DataError
 
 
@@ -67,6 +74,8 @@ class BookState:
     interior: Path | None
     warnings: list[str]  # błędy i ostrzeżenia zapisane w manifeście
     features: list[FeatureState] = field(default_factory=list)  # kolumny A+ z modelu
+    # Suma odczytanego `ideas.json`: zapis poprawek (UI-5) sprawdza, że plik się nie zmienił.
+    ideas_sha256: str | None = None
 
     def file(self, relative: str | None) -> Path | None:
         """Plik o ścieżce z manifestu (względem katalogu książki) albo None, gdy go nie ma."""
@@ -114,12 +123,7 @@ def book_state(book: Path) -> BookState:
     edytować, nie zasłania reszty książki: trafia do `ideas_errors`.
     """
     manifest = open_book(book).manifest
-    ideas: BookIdeas | None = None
-    ideas_errors: list[str] = []
-    try:
-        ideas = load_book_ideas(book)
-    except DataError as e:
-        ideas_errors = e.errors
+    ideas, ideas_errors, ideas_sha256 = _ideas(book)
     by_id = {} if ideas is None else {idea.id: idea for idea in ideas.pages}
     return BookState(
         path=book,
@@ -147,6 +151,7 @@ def book_state(book: Path) -> BookState:
         ],
         interior=_existing(book / INTERIOR_FILE),
         warnings=_warnings(manifest),
+        ideas_sha256=ideas_sha256,
         features=[
             FeatureState(
                 info=entry,
@@ -156,6 +161,19 @@ def book_state(book: Path) -> BookState:
             for entry in (manifest.aplus.feature_images if manifest.aplus else [])
         ],
     )
+
+
+def _ideas(book: Path) -> tuple[BookIdeas | None, list[str], str | None]:
+    """Pomysły, błędy pliku i suma tych samych bajtów, które przeczytał model."""
+    path = book / IDEAS_FILE
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return None, [f"brak {path}"], None
+    try:
+        return parse_ideas(data, path.name), [], sha256_bytes(data)
+    except BookError as e:
+        return None, e.errors, sha256_bytes(data)
 
 
 def tries(folder: Path, name: str) -> list[Path]:

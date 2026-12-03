@@ -101,6 +101,7 @@ Funkcja: Ponowne generowanie wybranych stron
 | [`chroniona-nazwa.feature`](chroniona-nazwa.feature) | Chroniona nazwa z `--strict`: kod 1 bez wywołań API | FR-21 |
 | [`wlasne-sceny.feature`](wlasne-sceny.feature) | Książka z własnych scen: po jednej na stronę, w kolejności z pliku | FR-26, FR-17 |
 | [`bohaterowie.feature`](bohaterowie.feature) | Książka z bohaterem: w opisie każdej grafiki jest jego wygląd, a w żadnym nie ma imienia | FR-27, FR-04 |
+| [`poprawki-pomyslow.feature`](poprawki-pomyslow.feature) | Plan wymiany pomysłu z kosztem bez zmian w książce, nowy pomysł strony z nową grafiką (`ideas --redo`, potem `images --redo`) i poprawiony tytuł w opisie KDP bez kosztów (CLI: ręczna edycja `ideas.json` i `finalize`; usługi i UI: `save_ideas()`) | FR-17, FR-03 |
 | [`cena.feature`](cena.feature) | Koszt druku i cena minimalna gotowej książki oraz zapis sprawdzonej ceny w książce, która jej nie miała (tylko CLI i usługi, bo karta „Cena” nic nie zapisuje) | FR-16 |
 
 ## Etapy

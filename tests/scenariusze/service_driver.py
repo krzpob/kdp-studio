@@ -13,14 +13,23 @@ from dataclasses import dataclass, field
 from kdp_studio import cli
 from kdp_studio.cli import EXIT_CODES, ExitCode
 from kdp_studio.config import load_config
+from kdp_studio.pipeline.listing import DESCRIPTION_FILE
 from kdp_studio.pipeline.pdf import read_bilevel_pages
+from kdp_studio.pipeline.plan import CALL_LABELS
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, finalize_book
+from kdp_studio.services.ideas import (
+    RedoIdeasRequest,
+    SaveIdeasRequest,
+    redo_ideas,
+    redo_ideas_plan,
+    save_ideas,
+)
 from kdp_studio.services.images import ImagesRequest, images_book, images_plan
 from kdp_studio.services.price import PriceRequest, price_book
 from kdp_studio.services.state import book_state
-from tests.scenariusze.cli_driver import CliDriver, file_sha256
-from tests.scenariusze.driver import BookState, PageState, Plan, Price, Result
+from tests.scenariusze.cli_driver import CliDriver, file_sha256, new_ideas_response, text_of
+from tests.scenariusze.driver import BookState, IdeasPlan, PageState, Plan, Price, Result
 
 
 @dataclass
@@ -80,6 +89,41 @@ class ServiceDriver(CliDriver):
             unit_cost_usd=units.pop(),
         )
 
+    def redo_ideas(self, pages: list[int]) -> Result:
+        ids = self._idea_ids(pages)
+        self._fakes.answer("_LLMMoreIdeas", new_ideas_response(len(ids)))
+        progress = RecordedProgress()
+        request = RedoIdeasRequest(book=self._book_dir(), ids=ids)
+        try:
+            redo_ideas(load_config(), request, progress, cli._factory())
+        except AppError as e:
+            return Result(EXIT_CODES[type(e)], "\n".join(e.errors))
+        return Result(ExitCode.OK, "\n".join(progress.infos + progress.warnings))
+
+    def plan_redo_ideas(self, pages: list[int]) -> IdeasPlan:
+        request = RedoIdeasRequest(book=self._book_dir(), ids=self._idea_ids(pages))
+        plan = redo_ideas_plan(load_config(), request)
+        return IdeasPlan(
+            pages=self._pages_of([i for item in plan.items for i in item.name.split(", ")]),
+            call_kinds={CALL_LABELS[c.kind] for item in plan.items for c in item.calls},
+            cost_usd=plan.cost_usd,
+        )
+
+    def rename_book(self, title: str) -> Result:
+        book = self._book_dir()
+        state = book_state(book)
+        if state.ideas is None:
+            raise RuntimeError(f"książka bez pomysłów: {state.ideas_errors}")
+        data = state.ideas.model_dump(mode="json")
+        data["book"]["title"] = title
+        progress = RecordedProgress()
+        request = SaveIdeasRequest(book=book, ideas=data, expected_sha256=state.ideas_sha256)
+        try:
+            save_ideas(load_config(), request, progress)
+        except AppError as e:
+            return Result(EXIT_CODES[type(e)], "\n".join(e.errors))
+        return Result(ExitCode.OK, "\n".join(progress.infos + progress.warnings))
+
     def finish_book(self) -> Result:
         progress = RecordedProgress()
         try:
@@ -119,4 +163,5 @@ class ServiceDriver(CliDriver):
                 else len(read_bilevel_pages(state.interior.read_bytes()))
             ),
             saved_min_price=None if pricing is None else pricing.min_price,
+            description=text_of(book / DESCRIPTION_FILE),
         )

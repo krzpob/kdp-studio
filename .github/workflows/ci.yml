@@ -65,7 +65,7 @@ jobs:
       - run: >-
           uv run --extra ui pytest tests/test_ui.py tests/test_ui_steps.py
           tests/test_ui_book_page.py tests/test_ui_books_page.py tests/test_ui_step_panel.py
-          tests/test_ui_redo.py
+          tests/test_ui_redo.py tests/test_ui_ideas.py
 
   # NFR-14: scenariusze @ui w Chrome, który jest w obrazie ubuntu-latest. Osobno od macierzy
   # NFR-11, bo tylko to zadanie potrzebuje przeglądarki.
