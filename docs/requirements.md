@@ -1708,6 +1708,8 @@ Zgłoszenie: #119. Pomysł i decyzje z 02.12.2026. Po publikacji w KDP część 
 - **A+ (FR-24):** w `aplus.comparison.books` wystarczy katalog opublikowanej książki, ASIN program bierze z jej manifestu; w UI (FR-25) tabela porównawcza to wybór z listy opublikowanych książek zamiast wpisywania ASIN-ów.
 - **UI (FR-25):** znacznik „w sprzedaży” na liście i link do strony produktu (`https://<domena rynku>/dp/<ASIN>`).
 
+**Poza zakresem: kolejne wydania** (decyzja z 03.12.2026). Zmiana zablokowanego tytułu albo podtytułu to w KDP nowe wydanie, czyli nowy produkt z nowym ASIN-em, bez recenzji i historii sprzedaży starego. Przy kolorowankach to się nie opłaca, więc program nie prowadzi wydań: blokady tylko pilnują, żeby opublikowanej książki nie rozjechać. Kto mimo to chce innego tytułu, robi w programie nową książkę.
+
 **Usługa (D11).** Polecenie i UI wołają tę samą usługę `services/published.py`: `mark_published()` (zapis albo poprawka wpisu) i `unmark_published()` (`--remove`). Walidacja ASIN i ISBN, sumy plików i zapis manifestu są w usłudze, pod blokadą książki (`book_session()`), z wpisem `published` / `unpublished` w `kdp-studio.log`. Błędne dane to `DataError` (kod 1 w CLI, komunikat przy polu w UI), zajęta książka `BookBusyError`. Blokady z innych kroków czytają ten sam wpis z manifestu (funkcja w `pipeline/`, bez Streamlita), więc działają tak samo z terminala i z UI.
 
 **UI (FR-25, etap UI-8 w [`ui.md`](ui.md)):**
