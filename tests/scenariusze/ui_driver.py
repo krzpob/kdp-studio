@@ -41,7 +41,9 @@ from kdp_studio.ui.ideas_tab import (
     META_KEYS,
     METADATA_EDIT,
     METADATA_SAVE,
+    NOT_SAVED,
     REDO_SELECT_KEY,
+    SAVED,
 )
 from kdp_studio.ui.labels import STEP_DONE, STEP_ERRORS, STEP_PARTIAL
 from kdp_studio.ui.price_tab import MARKETS_KEY, market_key
@@ -172,9 +174,15 @@ class UiDriver(CliDriver):
         field = self._find(f"{_css(META_KEYS['title'])} input")
         self._replace_text(field, title)
         self._click(f"{_css(METADATA_SAVE)} button")
-        result = self._find(_css(f"{METADATA_SAVE}_result"))
-        text = result.text
-        code = ExitCode.OK if "Zapisano" in text else ExitCode.VALIDATION_ERROR
+        # Kontener wyniku pojawia się przed komunikatem w nim, więc czekamy na sam komunikat.
+        box = _css(f"{METADATA_SAVE}_result")
+
+        def outcome() -> str | None:
+            text = self._now(box).text
+            return text if SAVED in text or NOT_SAVED in text else None
+
+        text = self._wait(outcome, f"wynik zapisu w {box}")
+        code = ExitCode.VALIDATION_ERROR if NOT_SAVED in text else ExitCode.OK
         return Result(code, text)
 
     def _plan_ideas(self, ids: list[str]) -> None:
