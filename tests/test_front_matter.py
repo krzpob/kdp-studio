@@ -294,6 +294,26 @@ def test_front_matter_command_switches_pages(
     assert matter["title"] is None and matter["belongs_to"]["status"] == "ok"
 
 
+def test_front_matter_redo_draws_current_pages_again(
+    provider: FrontMatterProvider, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """UI-6 „Powtórz”: `front-matter --redo` robi nowe grafiki także aktualnych stron."""
+    assert main([*GENERATE, "--pages", "3"]) == ExitCode.OK
+    assert main(["front-matter", ARG, "--first-page", "title"]) == ExitCode.OK
+    assert main(["front-matter", ARG]) == ExitCode.OK
+    assert len(provider.title_requests) == 1  # strona aktualna, bez nowej grafiki
+    before = (BOOK / "manifest.json").read_bytes()
+    capsys.readouterr()
+    assert main(["front-matter", ARG, "--redo", "--plan", "--json"]) == ExitCode.OK
+    plan = json.loads(capsys.readouterr().out)
+    assert [item["name"] for item in plan["items"]] == ["front_title"]
+    assert (BOOK / "manifest.json").read_bytes() == before  # plan niczego nie zapisuje
+    assert main(["front-matter", ARG, "--redo"]) == ExitCode.OK
+    assert len(provider.title_requests) == 2
+    title = _manifest()["front_matter"]["title"]
+    assert (title["status"], title["action"]) == ("ok", None)
+
+
 def test_owner_change_rerenders_copyright_without_api(
     provider: FrontMatterProvider, capsys: pytest.CaptureFixture[str]
 ) -> None:

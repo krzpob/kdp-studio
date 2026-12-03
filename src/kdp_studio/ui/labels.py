@@ -48,9 +48,12 @@ APLUS_STATUS: dict[str, Label] = {
 
 # Kroki uruchamiane z UI i słowa, którymi UI mówi to, co CLI kodami wyjścia (§9.3).
 STEP_NAMES = {
+    "new-book": "Pomysły nowej książki",
     "ideas": "Nowe pomysły",
-    "images": "Nowe grafiki stron",
+    "images": "Grafiki stron",
+    "front-matter": "Strony wstępne",
     "finalize": "Składanie książki",
+    "cover": "Okładka",
     "aplus": "Nowe grafiki A+",
 }
 STEP_DONE: Label = ("green", "gotowe")

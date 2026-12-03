@@ -187,6 +187,40 @@ def box(
             )
         )
         return
+    heading = f"**{kind.title}: {plural(len(chosen), *kind.noun)}** " + plain(
+        f"({', '.join(chosen)})"
+    )
+    plan_box(
+        kind,
+        state,
+        heading,
+        tuple(chosen),
+        busy,
+        options=options,
+        request=request,
+        plan=plan,
+        help_text=help_text,
+        on_start=clear,
+        confirm=confirm,
+    )
+
+
+def plan_box(
+    kind: RedoKind,
+    state: BookState,
+    heading: str,
+    selection: tuple[str, ...],
+    busy: bool,
+    *,
+    options: Callable[[AppConfig], tuple[Any, ...]],
+    request: Callable[[tuple[Any, ...]], Any],
+    plan: Callable[[AppConfig, Any], StepPlan],
+    help_text: str,
+    on_start: Callable[[], None] = lambda: None,
+    confirm: str = "wygeneruj",
+) -> None:
+    """Opcje płatnego kroku, „Pokaż plan i koszt”, plan i „Potwierdź” (zasada 4 z docs/ui.md).
+    `heading` to Markdown nagłówka ramki, `selection` to wybór, którego zmiana chowa plan."""
     try:
         config = read_config()
     except AppError as e:
@@ -195,13 +229,10 @@ def box(
         return
     asked_key = kind.key("asked")
     with st.container(border=True, key=kind.prefix):
-        st.markdown(
-            f"**{kind.title}: {plural(len(chosen), *kind.noun)}** "
-            + plain(f"({', '.join(chosen)})")
-        )
+        st.markdown(heading)
         st.caption(plain(help_text))
         values = options(config)
-        wanted = (str(state.path), tuple(chosen), *values)
+        wanted = (str(state.path), selection, *values)
         if st.session_state.get(asked_key) != wanted:
             st.button(
                 "Pokaż plan i koszt",
@@ -220,11 +251,11 @@ def box(
                 st.error(plain(line))
             st.button("Anuluj", key=kind.key("cancel"), on_click=_forget, args=(asked_key,))
             return
-        _show_plan(kind, step_plan)
+        show_plan(kind, step_plan)
 
         def start() -> None:
             step_runner().start(state.path, kind.step, req)
-            clear()
+            on_start()
             _forget(asked_key)
 
         blocked = busy or step_plan.limit_reached or not step_plan.api_calls
@@ -255,7 +286,8 @@ def _uncheck(kind: RedoKind, chosen: Sequence[str]) -> None:
         st.session_state[kind.item(item)] = False
 
 
-def _show_plan(kind: RedoKind, step_plan: StepPlan) -> None:
+def show_plan(kind: RedoKind, step_plan: StepPlan, empty: str | None = None) -> None:
+    """Plan kroku z kosztem, wydatkami i limitem książki; `empty`: tekst planu bez wywołań."""
     with st.container(key=kind.key("cost")):
         if step_plan.items:
             st.table(
@@ -290,7 +322,7 @@ def _show_plan(kind: RedoKind, step_plan: StepPlan) -> None:
         for note in step_plan.notes:
             st.caption(plain(note))
         if not step_plan.api_calls:
-            st.info("Plan nie ma wywołań API: nie ma czego generować ponownie.")
+            st.info(empty or "Plan nie ma wywołań API: nie ma czego generować ponownie.")
         elif step_plan.limit_reached:
             st.error(
                 "Książka wydała już swój limit kosztu, więc krok nie wystartuje. Podnieś limit "

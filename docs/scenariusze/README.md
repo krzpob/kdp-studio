@@ -19,7 +19,7 @@ Jeden zestaw kroków (`tests/scenariusze/steps/`) woła interfejs `Driver` (np. 
 | Tag | Sterownik | Jak działa | Kiedy biegnie |
 |---|---|---|---|
 | `@cli` | CLI | `cli.main([...])` w procesie, fałszywi dostawcy jak w `tests/test_cli.py` | zawsze, w `uv run pytest` i w CI na wszystkich systemach |
-| `@uslugi` | Usługi (D11) | woła funkcje z `services/` bez CLI i konsoli; akcje bez usługi (nowa książka, ponowne generowanie) robi na razie sterownik CLI | zawsze, razem z `@cli` |
+| `@uslugi` | Usługi (D11) | woła funkcje z `services/` bez CLI i konsoli; nowa książka to krok pomysłów i kolejne kroki kreatora (`wizard_steps()`, FR-25 UI-6), jak w UI; akcje bez usługi (książka z własnych scen albo z bohaterem) robi na razie sterownik CLI | zawsze, razem z `@cli` |
 | `@ui` | Selenium | `kdp-studio ui` na wolnym porcie `127.0.0.1`, przeglądarka bez okna (Chrome headless), kroki przez stronę | osobno: `uv run --extra ui --group ui-test pytest -m ui` (potrzebny Chrome) i osobne zadanie CI na Linuksie |
 
 - Scenariusz z kilkoma tagami przechodzi przez każdy z tych sterowników. `@uslugi` dostaje scenariusz, w którym krok „Kiedy” albo sprawdzana akcja ma już usługę; kolejna usługa to nadpisana metoda w `service_driver.py` i tag w scenariuszach, które obejmuje. Domyślne uruchomienie pomija sterownik UI (`-m "not ui"` w `pyproject.toml`), więc lokalne `uv run pytest` nie potrzebuje przeglądarki.
@@ -95,9 +95,9 @@ Funkcja: Ponowne generowanie wybranych stron
 
 | Plik | Przypadek użycia | Wymagania |
 |---|---|---|
-| [`nowa-ksiazka.feature`](nowa-ksiazka.feature) | Od tematu do `interior.pdf` | FR-17, FR-22, FR-23 |
+| [`nowa-ksiazka.feature`](nowa-ksiazka.feature) | Od tematu do `interior.pdf`: w CLI `generate`, w usługach i UI kreator krok po kroku (formularz, plan, potwierdzenie, „Dalej”) | FR-17, FR-22, FR-23, FR-25 |
 | [`ponowne-generowanie.feature`](ponowne-generowanie.feature) | Jedna strona od nowa (`images --redo`), reszta bez zmian. Nieznana strona: kod 1 bez wywołań API i bez zmian w książce (tylko `@cli`, bo w UI strony wybiera się z galerii) | FR-17, FR-10 |
-| [`limit-kosztu.feature`](limit-kosztu.feature) | Przekroczony limit: kod 3 i stan w manifeście | FR-10 |
+| [`limit-kosztu.feature`](limit-kosztu.feature) | Przekroczony limit: kod 3 i stan w manifeście; w UI limit z formularza zatrzymuje krok grafik | FR-10, FR-25 |
 | [`chroniona-nazwa.feature`](chroniona-nazwa.feature) | Chroniona nazwa z `--strict`: kod 1 bez wywołań API | FR-21 |
 | [`wlasne-sceny.feature`](wlasne-sceny.feature) | Książka z własnych scen: po jednej na stronę, w kolejności z pliku | FR-26, FR-17 |
 | [`bohaterowie.feature`](bohaterowie.feature) | Książka z bohaterem: w opisie każdej grafiki jest jego wygląd, a w żadnym nie ma imienia | FR-27, FR-04 |

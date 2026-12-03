@@ -137,6 +137,7 @@ Przed kolorowankami są strony wstępne: [1] strona 1, [2] prawa autorskie, a z 
 
 ```bash
 uv run kdp-studio front-matter output/<książka> [--first-page title|belongs-to] [--no-instructions] [--qa]
+uv run kdp-studio front-matter output/<książka> --redo   # nowe grafiki stron wstępnych, także aktualnych
 uv run kdp-studio finalize output/<książka>
 ```
 
@@ -228,9 +229,10 @@ Program liczy koszt każdego wywołania API z tokenów zwracanych przez API i ce
 uv run kdp-studio images output/<książka> --max-cost 10
 ```
 
-Zanim zapłacisz, sprawdź plan: `--plan` w `images`, `belongs-to`, `front-matter`, `cover` i `aplus` wypisuje, co krok zrobi (strony do wygenerowania i dlaczego, strony wstępne, części okładki, teksty i kolumny A+) i ile to może kosztować. Nie wywołuje API, nie potrzebuje klucza i nie zmienia żadnego pliku książki; robi te same kontrole co krok, więc błąd w opcjach widać od razu. Koszt ma dwie liczby: bez ponowień (każda grafika udaje się za pierwszym razem) i górną granicę z ponowieniami po odrzuceniu przez QA. Plan pokazuje też, ile książka już wydała, i ostrzega, gdy górna granica przekracza limit. `--json` daje ten sam plan jako JSON (dla UI).
+Zanim zapłacisz, sprawdź plan: `--plan` w `ideas` (nowa książka albo `--redo`), `images`, `belongs-to`, `front-matter`, `cover` i `aplus` wypisuje, co krok zrobi (pomysły z weryfikacją, strony do wygenerowania i dlaczego, strony wstępne, części okładki, teksty i kolumny A+) i ile to może kosztować. Nie wywołuje API, nie potrzebuje klucza i nie zmienia żadnego pliku książki; robi te same kontrole co krok, więc błąd w opcjach widać od razu. Koszt ma dwie liczby: bez ponowień (każda grafika udaje się za pierwszym razem) i górną granicę z ponowieniami po odrzuceniu przez QA. Plan pokazuje też, ile książka już wydała, i ostrzega, gdy górna granica przekracza limit. `--json` daje ten sam plan jako JSON (dla UI).
 
 ```bash
+uv run kdp-studio ideas --theme "Dinozaury" --age przedszkole --style kawaii --plan
 uv run kdp-studio images output/<książka> --redo 7,12 --qa --plan
 uv run kdp-studio cover output/<książka> --plan --json
 ```
@@ -263,7 +265,7 @@ uv run kdp-studio ui --output-dir <katalog>   # lista książek z innego katalog
 uv run kdp-studio ui output/<książka>    # od razu otwarta książka
 ```
 
-Przeglądarka otworzy się sama, a UI zamkniesz przez Ctrl+C w terminalu. Zamknięcie kończy też trwający krok. Na razie UI pokazuje książki, składa je (`finalize`), liczy cenę i generuje ponownie wybrane strony i grafiki kolumn A+. Tylko to ostatnie wywołuje API i kosztuje, i zawsze dopiero po potwierdzeniu planu z kosztem.
+Przeglądarka otworzy się sama, a UI zamkniesz przez Ctrl+C w terminalu. Zamknięcie kończy też trwający krok. UI zrobi nową książkę od tematu do `interior.pdf` i okładki, pokazuje książki, składa je (`finalize`), liczy cenę, poprawia pomysły i opis oraz generuje ponownie wybrane strony i grafiki kolumn A+. Każdy krok, który wywołuje API i kosztuje, rusza dopiero po potwierdzeniu planu z kosztem.
 
 Strona startowa to lista książek. Przy każdej widać profile, rynek, status, liczbę stron gotowych, surowych, czekających i nieudanych, koszt z limitem, okładkę, A+, długość opisu, cenę i datę zmiany. Listę posortujesz według daty zmiany, tematu albo kosztu i przefiltrujesz po statusie. Książka z uszkodzonym manifestem jest na końcu listy z opisem błędu.
 
@@ -277,6 +279,8 @@ Kliknięcie tematu otwiera stronę książki, która pokazuje:
 Na stronie książki są też dwie karty z akcjami:
 - **Składanie** robi to samo co `kdp-studio finalize`, z wyborem druku jedno- albo dwustronnego. Postęp i wynik widać nad kartami, także po odświeżeniu strony. „Stop” przerywa krok: zrobione strony zostają, a następne składanie zrobi resztę. Gdy na książce trwa inny krok, przycisk jest nieaktywny.
 - **Cena** pokazuje to samo co `kdp-studio price`: koszt druku, cenę minimalną i tantiemy na wybranych rynkach. Możesz też wpisać własną cenę.
+
+**Nowa książka:** link „Nowa książka” na liście otwiera formularz: temat, wiek, styl i format (z opisami profili), liczba stron, rynek, druk, limit kosztu, strony wstępne, właściciel praw i okładka. Wartości startowe są z `config/settings.yaml`. „Sprawdź i pokaż plan” robi te same kontrole co `kdp-studio ideas` i pokazuje błędy przy polach, a potem plan z kosztem. „Potwierdź” zapisuje parametry w `ksiazki/<katalog książki>.yaml` (ten sam plik przyjmie `--config-file` w CLI) i wymyśla pomysły. Dalej prowadzi kreator nad kartami książki: grafiki, strony wstępne, składanie i okładka, każdy krok po planie z kosztem. Po każdym kroku wybierasz „Popraw” (karta z poprawkami), „Powtórz” (cały krok albo wybrane strony) albo „Dalej”. Książka otwarta później wraca do pierwszego niedokończonego kroku. Wszystko naraz (`generate`) zostaje w CLI.
 
 Strony do ponownego wygenerowania zaznaczysz w galerii (pole „Wygeneruj ponownie”), a grafiki kolumn A+ na karcie A+ Content. Nad galerią pojawi się wtedy ramka z opcjami QA i jakości. „Pokaż plan i koszt” pokazuje, co powstanie, szacowany koszt oraz wydatki i limit książki, nic jeszcze nie płacąc. Krok rusza dopiero po „Potwierdź”, tak jak `kdp-studio images --redo …` albo `kdp-studio aplus --redo-feature …`. Próby odrzucone przez QA i odłożone grafiki kolumn widać pod każdą stroną i kolumną.
 

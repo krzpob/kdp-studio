@@ -1,7 +1,7 @@
 """Sterownik usług (NFR-14, D11): woła `services/` bezpośrednio, bez CLI i bez konsoli.
 
-Akcje, które nie mają jeszcze usługi (nowa książka), dziedziczy ze sterownika CLI. Nowa
-usługa to kolejna metoda nadpisana tutaj.
+Akcje, które nie mają jeszcze usługi (książka z własnych scen albo z bohaterem), dziedziczy
+ze sterownika CLI. Nowa usługa to kolejna metoda nadpisana tutaj.
 """
 
 from __future__ import annotations
@@ -9,15 +9,21 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
 from kdp_studio import cli
+from kdp_studio.book_input import BookInput, CoverInput, SectionInput
 from kdp_studio.cli import EXIT_CODES, ExitCode
-from kdp_studio.config import load_config
+from kdp_studio.config import AppConfig, load_config
 from kdp_studio.pipeline.listing import DESCRIPTION_FILE
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from kdp_studio.pipeline.plan import CALL_LABELS
+from kdp_studio.services.common import open_book
+from kdp_studio.services.cover import CoverRequest, cover_book
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, finalize_book
+from kdp_studio.services.front_matter import FrontMatterRequest, front_matter_book
 from kdp_studio.services.ideas import (
     RedoIdeasRequest,
     SaveIdeasRequest,
@@ -26,8 +32,10 @@ from kdp_studio.services.ideas import (
     save_ideas,
 )
 from kdp_studio.services.images import ImagesRequest, images_book, images_plan
+from kdp_studio.services.new_book import NewBookRequest, new_book
 from kdp_studio.services.price import PriceRequest, price_book
-from kdp_studio.services.state import book_state
+from kdp_studio.services.providers import ProviderFactory
+from kdp_studio.services.state import WizardKey, book_state, current_step, wizard_steps
 from tests.scenariusze.cli_driver import CliDriver, file_sha256, new_ideas_response, text_of
 from tests.scenariusze.driver import BookState, IdeasPlan, PageState, Plan, Price, Result
 
@@ -65,7 +73,79 @@ class RecordedProgress:
         self.warnings.append(message)
 
 
+Service = Callable[[AppConfig, Path, RecordedProgress, ProviderFactory], Any]
+
+
+# Kroki kreatora (FR-25, UI-6) po pomysłach: te same usługi, które uruchamia UI.
+def _limits(book: Path) -> BookInput:
+    """Limity kosztu z parametrów książki, jak w kreatorze UI."""
+    inp = open_book(book).manifest.input
+    sections = {"front_matter": inp.front_matter, "cover": inp.cover}
+    return BookInput.model_validate(
+        {
+            "max_cost": inp.max_cost,
+            **{
+                name: {"max_cost": section.max_cost}
+                for name, section in sections.items()
+                if section is not None
+            },
+        }
+    )
+
+
+WIZARD: dict[WizardKey, Service] = {
+    "images": lambda c, b, p, f: images_book(c, ImagesRequest(book=b, values=_limits(b)), p, f),
+    "front-matter": lambda c, b, p, f: front_matter_book(
+        c, FrontMatterRequest(book=b, values=_limits(b)), p, f
+    ),
+    "finalize": lambda c, b, p, f: finalize_book(c, FinalizeRequest(book=b), p),
+    "cover": lambda c, b, p, f: cover_book(c, CoverRequest(book=b, values=_limits(b)), p, f),
+}
+
+
 class ServiceDriver(CliDriver):
+    def new_book(
+        self, theme: str, pages: int, *, max_cost: str | None = None, strict: bool = False
+    ) -> Result:
+        """Jak kreator UI: pomysły, potem kolejne kroki z `wizard_steps()` do gotowej książki."""
+        values = BookInput(
+            theme=theme,
+            pages=pages,
+            age="przedszkole",
+            style="kawaii",
+            strict=strict or None,
+        )
+        if max_cost is not None:  # jak pole limitu w formularzu: cała książka
+            values = values.model_copy(
+                update={
+                    "max_cost": float(max_cost),
+                    "front_matter": SectionInput(max_cost=float(max_cost)),
+                    "cover": CoverInput(max_cost=float(max_cost)),
+                }
+            )
+        config = load_config()
+        progress = RecordedProgress()
+        factory = cli._factory()
+
+        def result(code: ExitCode, *lines: str) -> Result:
+            return Result(code, "\n".join([*lines, *progress.infos, *progress.warnings]))
+
+        try:
+            book = new_book(config, NewBookRequest(values=values), progress, factory).book
+            done: set[WizardKey] = set()
+            while True:
+                manifest = open_book(book).manifest
+                step = current_step(wizard_steps(manifest, config.settings.interior.pdf))
+                if step is None:
+                    return result(ExitCode.OK)
+                if step.key in done:  # krok skończył się, ale książka nadal na niego czeka
+                    return result(ExitCode.PARTIAL)
+                done.add(step.key)
+                if not WIZARD[step.key](config, book, progress, factory).complete:
+                    return result(ExitCode.PARTIAL)
+        except AppError as e:
+            return result(EXIT_CODES[type(e)], *e.errors)
+
     def redo_pages(self, pages: list[int]) -> Result:
         progress = RecordedProgress()
         request = ImagesRequest(book=self._book_dir(), redo=[str(page) for page in pages])

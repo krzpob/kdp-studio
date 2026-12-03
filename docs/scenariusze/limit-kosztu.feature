@@ -1,5 +1,5 @@
 # language: pl
-@FR-10 @cli
+@FR-10 @FR-25 @cli @uslugi @ui
 Funkcja: Limit kosztu książki
   Po przekroczeniu limitu program nie zaczyna nowych stron, a to, co już powstało, zostaje.
 

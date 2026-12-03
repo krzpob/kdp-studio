@@ -1,4 +1,5 @@
-"""Lista książek, strona startowa UI (FR-25, UI-1): tylko odczyt, bez wywołań API."""
+"""Lista książek, strona startowa UI (FR-25, UI-1): tylko odczyt, bez wywołań API. Link
+prowadzi do formularza nowej książki (UI-6)."""
 
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from kdp_studio.ui.launch import UiArgs
 from kdp_studio.validation import plural
 
 STATUS_KEY = "books_status"
+NEW_BOOK_KEY = "new_book_link"  # kontener linku do formularza (UI-6), bo link nie ma `key`
 SORT_KEY = "books_sort"
 
 BROKEN = "broken"  # filtr: książki bez manifestu, który da się odczytać
@@ -52,12 +54,15 @@ def _to_open(book: str | None) -> list[str]:
     return [] if book is None else [book]
 
 
-def books_page(args: UiArgs, book: st.Page) -> None:
-    """Lista książek; `book` to strona książki, którą otwierają linki z listy."""
+def books_page(args: UiArgs, book: st.Page, new: st.Page) -> None:
+    """Lista książek; `book` to strona książki, którą otwierają linki z listy, a `new`
+    formularz nowej książki (UI-6)."""
     to_open = _to_open(args.book)
     if to_open:
         st.switch_page(book, query_params={BOOK_PARAM: to_open.pop()})
     st.title("Książki")
+    with st.container(key=NEW_BOOK_KEY):
+        st.page_link(new, label="Nowa książka", icon=":material/add_circle:")
     books = book_list(args.output_dir)
     if not books:
         no_books(args)
