@@ -22,6 +22,7 @@ from kdp_studio.pipeline.ideas import apply_spelling
 from kdp_studio.pipeline.manifest import Manifest
 from kdp_studio.pipeline.qa import belongs_to_instructions
 from kdp_studio.providers.fake import FakeTextProvider
+from kdp_studio.services.fonts import glyph_problems
 from tests.conftest import ConfigDirFactory, approve_all, fake_settings, llm_ideas_response
 from tests.test_belongs_to import FrontAwareProvider
 from tests.test_cli import fake_text_provider  # noqa: F401  (autouse: fałszywi dostawcy)
@@ -227,7 +228,7 @@ def test_polish_book_gets_the_belongs_to_page(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_japanese_needs_a_font_with_its_characters(repo_config: AppConfig) -> None:
-    problems = cli._glyph_problems(repo_config, "JP", "belongs_to")
+    problems = glyph_problems(repo_config, "JP", "belongs_to")
     assert problems and "Baloo2-Variable.ttf" in problems[0]
     assert "albo font rynku JP w markets.yaml" in problems[0]
     assert "rynku JP (Amazon.co.jp (Japonia))" in problems[0]

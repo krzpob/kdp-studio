@@ -7,10 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import typer
 import yaml
 
-from kdp_studio import cli
 from kdp_studio.cli import ExitCode, main
 from kdp_studio.config import AppConfig, ConfigError, load_config
 from kdp_studio.models import BookSpec, PageIdea
@@ -29,6 +27,8 @@ from kdp_studio.pipeline.protected import (
 from kdp_studio.pipeline.qa import QAChecker, qa_instructions
 from kdp_studio.providers.base import ProviderError
 from kdp_studio.providers.fake import FakeTextProvider, FakeVisionProvider
+from kdp_studio.services.errors import DataError
+from kdp_studio.services.fonts import check_glyphs
 from kdp_studio.validation import InputValidationError, validate_book_spec
 from tests.conftest import (
     ConfigDirFactory,
@@ -452,8 +452,8 @@ def test_images_refuses_hand_edited_ideas_with_name(capsys: pytest.CaptureFixtur
 
 
 def test_cover_texts_with_name_exit_1(repo_config: AppConfig) -> None:
-    with pytest.raises(typer.Exit):
-        cli._check_glyphs(repo_config, "US", "cover", "Barbie Coloring Book\nfor Kids")
+    with pytest.raises(DataError):
+        check_glyphs(repo_config, "US", "cover", "Barbie Coloring Book\nfor Kids")
 
 
 def test_old_manifest_keeps_prompts_without_logo_constraints() -> None:

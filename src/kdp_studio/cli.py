@@ -3,22 +3,18 @@
 from __future__ import annotations
 
 import logging
-import os
 import sys
-import tempfile
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import IntEnum
-from functools import partial
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Annotated, Any, Literal, NoReturn, get_args
+from typing import Annotated, Any, NoReturn, get_args
 
 import typer
 from dotenv import load_dotenv
-from PIL import Image
 
 from kdp_studio.book_input import (
     DEFAULT_FORMAT,
@@ -34,22 +30,15 @@ from kdp_studio.book_input import (
     load_scenes,
     parse_character_flags,
     resolve_input,
-    source_errors,
 )
-from kdp_studio.characters import cast_ids, image_anchors, references
 from kdp_studio.config import (
-    CMYK_PROFILE_ENV,
     MAX_CONCURRENCY,
     AppConfig,
     CmykSettings,
-    ConfigError,
-    CopyrightVariant,
-    FirstPage,
     ImageQuality,
 )
 from kdp_studio.models import (
     MAX_CHARACTERS,
-    BookIdeas,
     BookSpec,
     Character,
     KeywordHistory,
@@ -57,8 +46,6 @@ from kdp_studio.models import (
 )
 from kdp_studio.observability import (
     LOG_LEVELS,
-    LoggedImageProvider,
-    LoggedVisionProvider,
     StepTimer,
     format_duration,
     log_event,
@@ -67,98 +54,24 @@ from kdp_studio.observability import (
 from kdp_studio.pipeline import cmyk
 from kdp_studio.pipeline.belongs_to import (
     FRONT_NAME,
-    BelongsToMaker,
-    BelongsToOutcome,
-    belongs_to_prompt,
 )
 from kdp_studio.pipeline.book import (
     BookError,
-    fallback_art,
-    find_page,
-    front_raw_path,
     in_page_order,
     load_ideas,
-    never_generated,
-    plan_front,
     spec_from_manifest,
 )
-from kdp_studio.pipeline.canva import CANVA_FILE, render_canva_md
 from kdp_studio.pipeline.cost import CostTracker, format_usd
-from kdp_studio.pipeline.cover import CoverBuild, CoverError, build_cover, front_crop, preview
-from kdp_studio.pipeline.cover_back import EDGE_STRIP_IN, BackPainter
-from kdp_studio.pipeline.cover_band import choose_band, overlap_problem
-from kdp_studio.pipeline.cover_colors import hex_color
-from kdp_studio.pipeline.cover_front import (
-    CoverBudgetError,
-    CoverColorError,
-    FrontColorizer,
-    book_style,
-    color_prompt,
-)
-from kdp_studio.pipeline.cover_geometry import (
-    CoverGeometry,
-    check_template_name,
-    compare_template,
-    measure_template,
-)
-from kdp_studio.pipeline.cover_vision import (
-    CoverQAResult,
-    FrontScene,
-    analyze_front,
-    check_cover,
-    contact_sheet,
-    png_bytes,
-    propose_pages,
-    select_instructions,
-)
-from kdp_studio.pipeline.cover_vision import qa_instructions as cover_qa_instructions
-from kdp_studio.pipeline.diversity import DiversityLimits, diversity_report
-from kdp_studio.pipeline.fonts import FontError, missing_chars
-from kdp_studio.pipeline.front_matter import (
-    INSTRUCTIONS_NAME,
-    FrontMatterError,
-    copyright_paragraphs,
-    fallback_instructions_art,
-    front_texts,
-    instructions_prompt,
-    title_prompt,
-)
-from kdp_studio.pipeline.idea_review import IdeaReviewer
-from kdp_studio.pipeline.ideas import IdeaGenerator, keyword_support
 from kdp_studio.pipeline.keywords import KeywordWriter
 from kdp_studio.pipeline.manifest import (
     MANIFEST_FILE,
-    CoverBackInfo,
-    CoverCmykInfo,
-    CoverFiles,
-    CoverFrontInfo,
-    CoverInfo,
-    CoverSceneInfo,
-    CoverSeamInfo,
-    CoverSelectionInfo,
-    CoverSpineBandInfo,
-    CoverTemplateInfo,
-    FrontKind,
-    FrontPage,
-    ImageProviderInfo,
     Manifest,
-    ManifestIdeas,
-    ManifestInput,
-    ManifestPage,
-    ManifestProviders,
-    ManifestWriter,
-    ProviderInfo,
 )
 from kdp_studio.pipeline.output import (
     IDEAS_FILE,
-    PROMPTS_FILE,
     RAW_DIR,
-    SVG_DIR,
-    book_dir,
-    write_bytes_atomic,
     write_json_atomic,
 )
-from kdp_studio.pipeline.pdf import write_cmyk_pdf
 from kdp_studio.pipeline.plan import (
     CALL_LABELS,
     CallKind,
@@ -167,22 +80,13 @@ from kdp_studio.pipeline.plan import (
     PlanItem,
     PlannedCall,
     StepPlan,
-    cover_items,
-    front_item,
     total_calls,
-)
-from kdp_studio.pipeline.prompts import PromptBuilder
-from kdp_studio.pipeline.protected import ProtectedNames
-from kdp_studio.pipeline.qa import QAChecker, QAResult
-from kdp_studio.pipeline.worker import (
-    page_jobs,
 )
 from kdp_studio.profiles import PROFILE_KINDS, ProfileKind, format_profiles
 from kdp_studio.providers.base import (
     ImageProvider,
     ProviderError,
     TextProvider,
-    Usage,
     VisionProvider,
 )
 from kdp_studio.providers.registry import (
@@ -192,17 +96,27 @@ from kdp_studio.providers.registry import (
 )
 from kdp_studio.services.aplus import AplusRequest, AplusResult, aplus_book, aplus_plan
 from kdp_studio.services.common import (
-    book_layout,
     book_session,
     check_book_file,
     check_log_level,
     concurrency,
     image_quality,
-    load_book_ideas,
     open_book,
     read_config,
 )
-from kdp_studio.services.description import write_description
+from kdp_studio.services.cover import (
+    CoverRequest,
+    CoverResult,
+    CoverSetup,
+    cover_book,
+    cover_geometry,
+    cover_pages,
+    cover_plan,
+    cover_run,
+    cover_setup,
+    cover_texts,
+    make_cover,
+)
 from kdp_studio.services.errors import (
     AppError,
     BookBusyError,
@@ -216,12 +130,22 @@ from kdp_studio.services.finalize import (
     finalize_book,
     finalize_step,
 )
-from kdp_studio.services.front_pages import (
-    FRONT_KINDS,
-    drop_front,
-    finalize_front,
-    front_renderer,
+from kdp_studio.services.fonts import check_font, check_glyphs, warn_glyphs
+from kdp_studio.services.front_matter import (
+    BelongsToRequest,
+    FrontChoice,
+    FrontMatterRequest,
+    FrontMatterResult,
+    belongs_to_blocker,
+    belongs_to_book,
+    belongs_to_plan,
+    front_choice,
+    front_matter_book,
+    front_matter_plan,
+    front_matter_step,
+    remove_belongs_to,
 )
+from kdp_studio.services.front_matter import first_page as page_one_of
 from kdp_studio.services.ideas import RedoIdeasRequest, redo_ideas, redo_ideas_plan
 from kdp_studio.services.images import (
     ImagesRequest,
@@ -229,6 +153,14 @@ from kdp_studio.services.images import (
     images_book,
     images_plan,
     images_step,
+)
+from kdp_studio.services.new_book import (
+    NewBookRequest,
+    book_spec,
+    ideas_step,
+    new_book,
+    new_book_dir,
+    new_book_plan,
 )
 from kdp_studio.services.price import (
     MarketPrice,
@@ -243,14 +175,11 @@ from kdp_studio.services.providers import (
     cost_limit,
     cost_tracker,
     image_providers,
-    spent_text,
     text_provider,
 )
 from kdp_studio.ui.launch import UiArgs, run_ui
 from kdp_studio.validation import (
-    InputValidationError,
     plural,
-    validate_book_spec,
 )
 
 
@@ -329,6 +258,17 @@ class ConsoleProgress:
 
 
 PROGRESS: Progress = ConsoleProgress()
+
+
+class _PlanProgress(ConsoleProgress):
+    """`--plan --json`: stdout to sam JSON planu, więc komunikaty idą na stderr."""
+
+    def info(self, message: str) -> None:
+        typer.echo(message, err=True)
+
+
+def _plan_progress(as_json: bool) -> Progress:
+    return _PlanProgress() if as_json else PROGRESS
 
 
 def _warn(lines: Sequence[str]) -> None:
@@ -607,214 +547,12 @@ def _check_book_file(resolved: Resolved, manifest: Manifest) -> None:
     _service(lambda: check_book_file(resolved, manifest))
 
 
-def _book_spec(config: AppConfig, resolved: Resolved) -> BookSpec:
-    inp = resolved.input
-    assert inp.format is not None and inp.pages is not None
-    scenes = inp.scenes or []
-    # Domyślne 30 stron nie jest sprzeczne z plikiem scen, podana liczba może być (FR-26).
-    pages = len(scenes) if scenes and not resolved.given("pages") else inp.pages
-    try:
-        result = validate_book_spec(
-            theme=inp.theme,
-            age=inp.age,
-            style=inp.style,
-            format=inp.format,
-            pages=pages,
-            strict=bool(inp.strict),
-            config=config,
-            market=inp.market,
-            instructions=inp.instructions,
-            single_sided=inp.single_sided,
-            scenes=scenes,
-            characters=inp.characters or [],
-        )
-    except InputValidationError as e:
-        raise _fail(source_errors(e.errors, resolved)) from e
-    _warn(result.warnings)
-    spec = result.spec
-    typer.echo(
-        f"Parametry poprawne: '{spec.theme}', wiek {spec.age}, styl {spec.style}, "
-        f"format {spec.format}, {plural(spec.pages, 'grafika', 'grafiki', 'grafik')} "
-        f"({plural(spec.pages_in_book, 'strona', 'strony', 'stron')} książki, "
-        f"druk {'jednostronny' if spec.single_sided else 'dwustronny'})."
-    )
-    if spec.characters:
-        named = zip(cast_ids(spec.characters), references(spec.characters), strict=True)
-        typer.echo(
-            "Bohaterowie (w nawiasie nazwa w scenach i promptach obrazu): "
-            + ", ".join(f"{cast_id} ({reference})" for cast_id, reference in named)
-            + "."
-        )
-    return spec
-
-
-def _new_book_dir(output_dir: Path, spec: BookSpec) -> Path:
-    target = book_dir(output_dir, spec)
-    if (target / IDEAS_FILE).exists():
-        raise _fail(
-            [
-                f"{target / IDEAS_FILE} już istnieje. Kontynuuj krokami "
-                f"`kdp-studio images {target}` i `kdp-studio finalize {target}` "
-                f"(albo `kdp-studio ideas {target} --redo …`), usuń katalog "
-                "albo wybierz inny --output-dir"
-            ]
-        )
-    return target
-
-
 def _workers(config: AppConfig, value: int | None) -> int:
     return _service(lambda: concurrency(config, value))
 
 
 def _quality(config: AppConfig, quality: str | None) -> str:
     return _service(lambda: image_quality(config, quality))
-
-
-@dataclass(frozen=True)
-class _FrontChoice:
-    """Ustawienia stron wstępnych nowej książki (FR-23), sprawdzone przed wywołaniem API."""
-
-    copyright: CopyrightVariant
-    owner: str
-    instructions: bool
-    first_page: FirstPage
-
-
-def _first_page(config: AppConfig, flag: str | None, belongs: bool | None = None) -> FirstPage:
-    if belongs is not None:
-        return "belongs-to" if belongs else "title"
-    page = config.settings.front_matter.first_page if flag is None else flag
-    known: dict[str, FirstPage] = {"title": "title", "belongs-to": "belongs-to"}
-    if page in known:
-        return known[page]
-    raise _fail([f"--first-page: dozwolone {', '.join(get_args(FirstPage))} (podano '{page}')"])
-
-
-def _front_choice(
-    config: AppConfig,
-    market: str,
-    copyright_: str | None,
-    owner: str | None,
-    instructions: bool | None,
-    first_page: FirstPage,
-) -> _FrontChoice:
-    """Wariant praw autorskich, właściciel praw, tłumaczenie dla rynku i znaki czcionek:
-    brak czegokolwiek to kod 1 przed pierwszym wywołaniem API (FR-23)."""
-    settings = config.settings
-    front = settings.front_matter
-    given = front.copyright if copyright_ is None else copyright_
-    errors: list[str] = []
-    variants = get_args(CopyrightVariant)
-    known: dict[str, CopyrightVariant] = {"minimal": "minimal", "short": "short", "full": "full"}
-    variant: CopyrightVariant = known.get(given, "short")
-    if given not in known:
-        errors.append(f"--copyright: dozwolone {', '.join(variants)} (podano '{given}')")
-    who = (settings.publisher.copyright_owner if owner is None else owner) or ""
-    if not who.strip():
-        errors.append(
-            "brak właściciela praw autorskich do strony praw (FR-23): podaj --copyright-owner "
-            '"…" albo publisher.copyright_owner w config/settings.yaml'
-        )
-    try:
-        texts = front_texts(config, market)
-    except FrontMatterError as e:
-        errors.append(str(e))
-    else:
-        if not errors:
-            body = "".join(copyright_paragraphs(texts, variant, 2026, who))
-            body += "".join(texts.instructions.values())
-            font = front.text_font_path
-            missing = missing_chars(font, body) if font.is_file() else ""
-            if missing:
-                errors.append(
-                    f"czcionka {font.name} (front_matter.text_font) nie ma znaków „{missing}” "
-                    f"z tekstów stron wstępnych rynku {market}"
-                )
-            errors += _glyph_problems(config, market, "cover", texts.instructions["heading"])
-    if not front.text_font_path.is_file():
-        errors.append(f"brak czcionki {front.text_font_path} (front_matter.text_font)")
-    if errors:
-        raise _fail(errors)
-    return _FrontChoice(
-        copyright=variant,
-        owner=who.strip(),
-        instructions=front.instructions if instructions is None else instructions,
-        first_page=first_page,
-    )
-
-
-def _glyph_problems(config: AppConfig, market: str, which: str, extra: str = "") -> list[str]:
-    """Znaki tekstów rynku (FR-19) i `extra`, których brakuje w czcionce napisów: `which` to
-    `belongs_to` (strona FR-14) albo `cover` (tytuł okładki). Brak pliku sprawdza kto inny."""
-    profile = config.markets.markets[market]
-    config = config.for_market(market)
-    key_suffix = f" albo font rynku {market} w markets.yaml" if profile.font else ""
-    if which == "belongs_to":
-        path, key = config.settings.belongs_to_page.font_path, "belongs_to_page.font"
-        text = profile.required_chars() + config.belongs_to_text(market) + extra
-    else:
-        path, key = config.settings.cover.title_font_path, "cover.title_font"
-        text = profile.required_chars() + extra
-    if not path.is_file():
-        return []
-    try:
-        missing = missing_chars(path, text)
-    except FontError as e:
-        return [str(e)]
-    if not missing:
-        return []
-    return [
-        f"czcionka {path.name} ({key} w settings.yaml{key_suffix}) nie ma znaków „{missing}” "
-        "potrzebnych "
-        f"dla rynku {market} ({profile.name}); w druku byłyby puste prostokąty. Dodaj do "
-        "assets/fonts/ czcionkę z tymi znakami (licencja OFL) i wskaż ją w settings.yaml"
-    ]
-
-
-def _check_glyphs(config: AppConfig, market: str, which: str, extra: str = "") -> None:
-    """Kontrola znaków czcionki przed pierwszym wywołaniem API (FR-19); brak to kod 1.
-
-    Te same teksty (napis strony FR-14, tytuł, podtytuł i opis okładki) nie mogą zawierać
-    chronionej nazwy (FR-21), np. po ręcznej poprawce `ideas.json`."""
-    problems = _glyph_problems(config, market, which, extra)
-    texts = [extra]
-    if which == "belongs_to":
-        texts.append(config.belongs_to_text(market))
-    names = ProtectedNames.from_config(config)
-    problems += [
-        f"tekst {'strony „This book belongs to…”' if which == 'belongs_to' else 'okładki'} "
-        f"zawiera chronioną nazwę: {', '.join(map(str, hits))}; popraw metadane w {IDEAS_FILE}"
-        for text in texts
-        if (hits := names.find(text))
-    ]
-    if problems:
-        raise _fail(problems)
-
-
-def _warn_glyphs(config: AppConfig, market: str) -> None:
-    """Nowa książka: ostrzeżenie, gdy czcionki napisów nie mają znaków rynku. Strona FR-14
-    i okładka sprawdzą je ponownie i nie wystartują; strony do Canvy powstają normalnie."""
-    _warn(
-        [
-            f"{problem} (strona „This book belongs to…” i okładka nie powstaną bez tego)"
-            for which in ("belongs_to", "cover")
-            for problem in _glyph_problems(config, market, which)
-        ]
-    )
-
-
-def _check_font(config: AppConfig) -> None:
-    """FR-14: czcionka napisu musi istnieć, zanim program wyda pieniądze na grafiki."""
-    settings = config.settings.belongs_to_page
-    if not settings.font_path.is_file():
-        raise _fail([f"brak czcionki {settings.font_path} (belongs_to_page.font w settings.yaml)"])
-
-
-def _new_front(
-    config: AppConfig, spec: BookSpec, ideas: BookIdeas, provider: str, model: str
-) -> FrontPage:
-    prompt, elements = belongs_to_prompt(spec, config, ideas)
-    return FrontPage(provider=provider, model=model, prompt=prompt, elements=elements)
 
 
 def _book_cost(target: Path) -> float:
@@ -942,6 +680,15 @@ def _print_plan(plan: StepPlan) -> None:
         _warn(["górna granica przekracza limit: krok może stanąć na limicie (kod 3)"])
 
 
+def _show_plan(step_plan: StepPlan, as_json: bool) -> NoReturn:
+    """Plan z usługi (#90) na stdout, tekstem albo jako JSON (`--json`), i kod 0."""
+    if as_json:
+        typer.echo(step_plan.model_dump_json(indent=2))
+    else:
+        _print_plan(step_plan)
+    raise typer.Exit(ExitCode.OK)
+
+
 def _text_provider(config: AppConfig) -> TextProvider:
     return _service(lambda: text_provider(config, _factory()))
 
@@ -954,200 +701,6 @@ def _image_providers(
 
 
 # --- Krok 1: pomysły ---------------------------------------------------------------------
-
-
-def _step_ideas(
-    config: AppConfig,
-    spec: BookSpec,
-    target: Path,
-    provider: TextProvider,
-    do_review: bool,
-    costs: CostTracker,
-    front: _FrontChoice,
-    resolved: Resolved,
-) -> BookIdeas:
-    """Pomysły, weryfikacja, prompty i manifest ze stronami `pending` (FR-17 krok 1)."""
-    settings = config.settings
-    if spec.scenes:
-        scenes = plural(len(spec.scenes), "własną scenę", "własne sceny", "własnych scen")
-        typer.echo(
-            f"Tłumaczę {scenes}, dopisuję zapas i metadane ({provider.name}, {provider.model})…"
-        )
-    else:
-        typer.echo(f"Generuję pomysły ({provider.name}, {provider.model})…")
-    generator = IdeaGenerator(provider, config)
-    try:
-        ideas_result = generator.generate(spec)
-    except ProviderError as e:
-        raise _fail([str(e)], ExitCode.PROVIDER_ERROR) from e
-    _warn(ideas_result.warnings)
-    ideas = ideas_result.ideas
-    usage = ideas_result.usage
-    log_event(
-        _log,
-        logging.INFO,
-        "ideas_generated",
-        title=ideas.book.title,
-        count=len(ideas.pages),
-        attempts=ideas_result.attempts,
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-    )
-    typer.echo(
-        f"Tytuł: {ideas.book.title}\n"
-        f"Pomysły: {len(ideas.pages)}, tokeny: {usage.input_tokens} wejście / "
-        f"{usage.output_tokens} wyjście, {plural(ideas_result.attempts, 'próba', 'próby', 'prób')}."
-    )
-    _report_theme_check(ideas)
-
-    ideas_usage = usage
-    if do_review:
-        typer.echo("Weryfikuję pomysły…")
-        try:
-            reviewed = IdeaReviewer(provider, config).review(spec, ideas, generator)
-        except ProviderError as e:
-            raise _fail([str(e)], ExitCode.PROVIDER_ERROR) from e
-        _warn(reviewed.warnings)
-        ideas = reviewed.ideas
-        ideas_usage += reviewed.usage
-        if ideas.review is not None:
-            log_event(
-                _log,
-                logging.INFO,
-                "ideas_reviewed",
-                rejected=len(ideas.review.rejected),
-                revised=len(ideas.review.revised),
-                added=ideas.review.added,
-                rounds=ideas.review.rounds,
-                input_tokens=reviewed.usage.input_tokens,
-                output_tokens=reviewed.usage.output_tokens,
-            )
-        _report_review(ideas, reviewed.usage.input_tokens, reviewed.usage.output_tokens)
-    else:
-        # Bez weryfikacji tylko pomiar: rozkład trafia do ideas.json i do ostrzeżeń (FR-03b).
-        diversity = diversity_report(
-            ideas.pages[: spec.pages],
-            DiversityLimits.from_config(spec, config, ideas.theme_anchors),
-        )
-        ideas = ideas.model_copy(update={"diversity": diversity})
-        _warn([f"różnorodność: {issue}" for issue in diversity.issues])
-    _report_diversity(ideas)
-    _warn_keyword_support(ideas, spec.pages, target)
-
-    write_json_atomic(target / IDEAS_FILE, ideas)
-    reserve = len(ideas.pages) - spec.pages
-    typer.echo(
-        f"Pomysły do książki: {plural(spec.pages, 'strona', 'strony', 'stron')} + "
-        f"{plural(reserve, 'zapasowy', 'zapasowe', 'zapasowych')}. "
-        f"Zapisano: {target / IDEAS_FILE}"
-    )
-    prompts = PromptBuilder(spec, config).build(ideas)
-    write_json_atomic(target / PROMPTS_FILE, prompts)
-    typer.echo(f"Prompty obrazu: {len(prompts.pages)}. Zapisano: {target / PROMPTS_FILE}")
-
-    cost = costs.add("ideas", provider.model, ideas_usage)
-    typer.echo(f"Koszt pomysłów: {format_usd(cost)}.")
-    layout, _ = book_layout(config, spec)
-    fmt = config.formats[spec.format]
-    manifest = ManifestWriter.start(
-        target,
-        jobs=page_jobs(prompts, spec.pages),
-        input=_manifest_input(spec, front, resolved, do_review),
-        providers=ManifestProviders(
-            text=ProviderInfo(provider=provider.name, model=provider.model),
-            image=ImageProviderInfo(
-                provider=settings.providers.image,
-                model=settings.models.image,
-                quality=settings.image_quality,
-                aspect=fmt.aspect,
-            ),
-        ),
-        layout=layout,
-        ideas=ManifestIdeas(
-            count=len(ideas.pages),
-            reserve=reserve,
-            reviewed=do_review,
-            usage=ideas_usage,
-            cost_usd=cost,
-            protected_terms=[] if ideas.theme_check is None else ideas.theme_check.names,
-        ),
-    )
-    typer.echo(f"Manifest: {manifest.path} (status: {manifest.manifest.status})")
-    write_description(config, manifest, target, ideas.book, PROGRESS)
-    log_event(
-        _log,
-        logging.INFO,
-        "ideas_saved",
-        pages=spec.pages,
-        reserve=reserve,
-        cost_usd=cost,
-        diversity_issues=[] if ideas.diversity is None else ideas.diversity.issues,
-    )
-    return ideas
-
-
-def _manifest_input(
-    spec: BookSpec, front: _FrontChoice, resolved: Resolved, do_review: bool
-) -> ManifestInput:
-    """Skuteczne parametry nowej książki do manifestu (FR-20): wszystkie klucze schematu,
-    ścieżki bezwzględne (manifest służy też za plik parametrów), użyty plik i nadpisania."""
-    data = resolved.input.model_dump()
-    if data.get("output_dir"):
-        data["output_dir"] = str(Path(data["output_dir"]).resolve())
-    cover = data.get("cover") or {}
-    if cover.get("template"):
-        cover["template"] = str(Path(cover["template"]).resolve())
-    file = resolved.file
-    data.update(
-        theme=spec.theme,
-        age=spec.age,
-        style=spec.style,
-        format=spec.format,
-        pages=spec.pages,
-        front_matter_pages=spec.front_matter_pages,
-        market=spec.market,
-        single_sided=spec.single_sided,
-        review_ideas=do_review,
-        copyright=front.copyright,
-        copyright_owner=front.owner,
-        first_page=front.first_page,
-        instructions=front.instructions,
-        config_file=None if file is None else file.info().model_dump(),
-        overrides=resolved.overrides,
-        logo_constraints=spec.logo_constraints,
-    )
-    return ManifestInput.model_validate(data)
-
-
-def _report_theme_check(ideas: BookIdeas) -> None:
-    """Chroniona nazwa w temacie (FR-21): ostrzeżenie z tematem ogólnym albo tryb wyjątku."""
-    check = ideas.theme_check
-    if check is None:
-        return
-    names = ", ".join(check.names)
-    if check.mode == "public_domain":
-        typer.echo(
-            f"Temat zawiera postać z domeny publicznej: {names} (rynek {check.market}, styl "
-            f"{check.style}; źródło {check.source}, sprawdzone {check.checked}). Imiona mogą "
-            "być tylko w tytułach stron."
-        )
-        return
-    generic = f": „{check.generic_theme}”" if check.generic_theme else ""
-    _warn(
-        [f"Temat zawiera chronioną nazwę: {names}. Książka powstanie dla tematu ogólnego{generic}"]
-    )
-
-
-def _warn_keyword_support(ideas: BookIdeas, pages: int, target: Path) -> None:
-    """Słowa kluczowe tematu bez pokrycia w stronach (FR-03); metadane zostają bez zmian."""
-    if issues := keyword_support(ideas, pages):
-        _warn(
-            [
-                "słowa kluczowe obiecują motyw, którego strony nie pokazują: "
-                + ", ".join(issues)
-                + f"; popraw je w {target / IDEAS_FILE} albo w KDP"
-            ]
-        )
 
 
 @app.command()
@@ -1187,7 +740,6 @@ def ideas(
     """Krok 1: pomysły, prompty i manifest, bez grafik (FR-17). Tani podgląd książki."""
     planned = _plan_wanted(plan_only, as_json)
     config = read_config()
-    timer = StepTimer()
     if book is not None:
         if config_file is not None:
             raise _fail(["--redo działa na istniejącej książce: nie podawaj --config-file"])
@@ -1213,23 +765,14 @@ def ideas(
             values=_cli_input(review_ideas=review_ideas, max_cost=max_cost, log_level=log_level),
         )
         if planned:
-            step_plan = redo_ideas_plan(config, request)
-            if as_json:
-                typer.echo(step_plan.model_dump_json(indent=2))
-            else:
-                _print_plan(step_plan)
-            raise typer.Exit(ExitCode.OK)
+            _show_plan(redo_ideas_plan(config, request), as_json)
         redo_ideas(config, request, PROGRESS, _factory())
         return
     if redo is not None:
         raise _fail(["--redo wymaga katalogu książki: kdp-studio ideas <katalog> --redo …"])
-    if planned:
-        raise _fail(["--plan działa w ideas tylko z --redo: kdp-studio ideas <katalog> --redo …"])
 
-    resolved = _resolve(
-        config,
-        config_file,
-        _cli_input(
+    new_request = NewBookRequest(
+        values=_cli_input(
             theme=theme,
             age=age,
             style=style,
@@ -1248,25 +791,12 @@ def ideas(
             max_cost=max_cost,
             log_level=log_level,
         ),
+        config_file=config_file,
     )
-    inp = resolved.input
-    level = check_log_level(config, inp.log_level)
-    spec = _book_spec(config, resolved)
-    front = _front_choice(
-        config,
-        spec.market,
-        inp.copyright,
-        inp.copyright_owner,
-        inp.instructions,
-        _first_page(config, inp.first_page),
-    )
-    target = _new_book_dir(Path(inp.output_dir or "output"), spec)
-    _warn_glyphs(config, spec.market)
-    provider = _text_provider(config)
-    costs = _cost_tracker(config, inp.max_cost, [provider.model])
-    do_review = bool(inp.review_ideas)
-    with book_session(target, level), run_step(PROGRESS, timer, "ideas", costs):
-        _step_ideas(config, spec, target, provider, do_review, costs, front, resolved)
+    if planned:
+        _show_plan(new_book_plan(config, new_request, _plan_progress(as_json)), as_json)
+    result = new_book(config, new_request, PROGRESS, _factory())
+    target = result.book
     typer.echo(f"Przejrzyj {target / IDEAS_FILE}, a potem: kdp-studio images {target}")
 
 
@@ -1279,123 +809,6 @@ def _redo_list(option: str, value: str, example: str) -> list[str]:
     if not items:
         raise _fail([f"{option}: podaj {example}"])
     return list(dict.fromkeys(items))
-
-
-def _front_prompt(
-    config: AppConfig, spec: BookSpec, ideas: BookIdeas, kind: FrontKind
-) -> tuple[str, list[str]]:
-    """Prompt grafiki strony wstępnej i elementy motywu (dla instrukcji: główna postać)."""
-    if kind == "title":
-        return title_prompt(spec, config, ideas)
-    if kind == "instructions":
-        prompt, subject = instructions_prompt(spec, config, ideas)
-        return prompt, [subject]
-    return belongs_to_prompt(spec, config, ideas)
-
-
-def _front_qa(
-    checker: QAChecker | None, kind: FrontKind, elements: list[str], title: str
-) -> Callable[[bytes], tuple[QAResult, Usage]] | None:
-    if checker is None or kind == "belongs_to":
-        return None
-    if kind == "title":
-        return lambda png: checker.check_title_page(png, elements, title)
-    return lambda png: checker.check_instructions(png, elements[0] if elements else "character")
-
-
-def _step_front(
-    config: AppConfig,
-    spec: BookSpec,
-    writer: ManifestWriter,
-    target: Path,
-    images: ImageProvider,
-    quality: str,
-    costs: CostTracker,
-    checker: QAChecker | None,
-    prompt: str,
-    reason: str,
-    kind: FrontKind = "belongs_to",
-    title: str = "",
-) -> bool:
-    """Grafika strony wstępnej z modelu albo układ zapasowy (FR-14, FR-23); False, gdy się nie
-    udała. ProviderError z fatal=True przechodzi wyżej (kod 4).
-    """
-    info = FRONT_KINDS[kind]
-    front = writer.front_page(kind)
-    assert front is not None
-    for path in (target / f"{info.name}.png", target / SVG_DIR / f"{info.name}.svg"):
-        path.unlink(missing_ok=True)  # nieaktualna strona nie może trafić do Canvy
-    front_raw_path(target, info.name).unlink(missing_ok=True)
-    typer.echo(f"{info.label} ({reason}): grafika z motywem książki…")
-    maker = BelongsToMaker(
-        provider=images,
-        book_dir=target,
-        aspect=config.formats[spec.format].aspect,
-        quality=quality,
-        renderer=front_renderer(config, spec, target, kind, title),
-        elements=front.elements,
-        qa=checker,
-        over_budget=costs.over_budget,
-        name=info.name,
-        idea=info.idea,
-        qa_check=_front_qa(checker, kind, front.elements, title),
-        box_label=info.box_label,
-    )
-    fallback: tuple[str, Path] | None
-    with tempfile.TemporaryDirectory(prefix="kdp-studio-front-") as tmp:
-        if kind == "instructions":
-            svg = config.settings.instructions.fallback_art_path
-            fallback = (svg.name, fallback_instructions_art(svg, Path(tmp) / "fallback.png"))
-        else:
-            fallback = fallback_art(target, writer.manifest)
-        outcome = maker.make(prompt, fallback)
-    cost = costs.add("images", images.model, outcome.usage)
-    if checker is not None:
-        cost += costs.add("qa", checker.vision.model, outcome.qa_usage)
-    writer.record_front_raw(
-        outcome,
-        provider=images.name,
-        model=images.model,
-        quality=quality,
-        cost_usd=cost,
-        kind=kind,
-    )
-    _report_front(outcome, cost, info.name)
-    return outcome.status == "ok"
-
-
-def _report_front(outcome: BelongsToOutcome, cost: float, name: str = FRONT_NAME) -> None:
-    for rejected in outcome.rejected:
-        issues = "; ".join(f"{i.criterion}: {i.detail}" for i in rejected.issues)
-        typer.echo(f"  odrzucona próba {rejected.attempt}: {issues}")
-    tries = plural(outcome.attempts, "próba", "próby", "prób")
-    if outcome.status == "failed":
-        line = f"nieudana: {outcome.error}"
-    elif outcome.layout == "frame":
-        line = f"ok, ramka ({tries}, {outcome.duration_s:.1f} s)"
-    else:
-        line = (
-            f"ok, układ zapasowy: grafika {outcome.fallback_source} i napis pod nią "
-            f"({tries} bez udanej grafiki z modelu)"
-        )
-    typer.echo(f"{name}: {line}, {format_usd(cost)}")
-    log_event(
-        _log,
-        logging.INFO,
-        "front_raw",
-        name=name,
-        status=outcome.status,
-        layout=outcome.layout,
-        fallback_source=outcome.fallback_source,
-        attempts=outcome.attempts,
-        duration_s=round(outcome.duration_s, 2),
-        error=outcome.error,
-        rejected=[
-            {"attempt": r.attempt, "issues": [f"{i.criterion}: {i.detail}" for i in r.issues]}
-            for r in outcome.rejected
-        ],
-        cost_usd=round(cost, 6),
-    )
 
 
 @app.command()
@@ -1436,12 +849,7 @@ def images(
         config_file=config_file,
     )
     if planned:
-        step_plan = images_plan(config, request)
-        if as_json:
-            typer.echo(step_plan.model_dump_json(indent=2))
-        else:
-            _print_plan(step_plan)
-        raise typer.Exit(ExitCode.OK)
+        _show_plan(images_plan(config, request), as_json)
     result = images_book(config, request, PROGRESS, _factory())
     if not result.complete:
         raise typer.Exit(ExitCode.PARTIAL)
@@ -1468,253 +876,6 @@ def finalize(book: BookArg, single_sided: SidedOpt = None, log_level: LogLevelOp
 # --- Strona „This book belongs to…” (FR-14) ----------------------------------------------------
 
 
-def _belongs_to_blocker(target: Path, manifest: Manifest) -> str | None:
-    """Powód, dla którego strony FR-14 nie da się zrobić: brak gotowych surowych grafik stron
-    (układ zapasowy używa pierwszej z nich)."""
-    if never_generated(manifest) or fallback_art(target, manifest) is None:
-        return f"brak gotowych surowych grafik stron książki: najpierw kdp-studio images {target}"
-    return None
-
-
-def _make_front_page(
-    config: AppConfig,
-    target: Path,
-    writer: ManifestWriter,
-    ideas: BookIdeas,
-    kind: FrontKind,
-    images: ImageProvider,
-    vision: VisionProvider | None,
-    quality: str,
-    costs: CostTracker,
-) -> ExitCode | None:
-    """Grafika strony wstępnej z modelu, gdy jej brakuje albo jest nieaktualna, potem napisy
-    i kontrola druku. None: strona zrobiona albo nieudana (status w manifeście); kod 3 albo 4
-    przerywa dalsze strony."""
-    info = FRONT_KINDS[kind]
-    manifest = writer.manifest
-    spec = spec_from_manifest(manifest)
-    title = ideas.book.title
-    prompt, elements = _front_prompt(config, spec, ideas, kind)
-    front = writer.front_page(kind)
-    if front is None:
-        front = FrontPage(
-            name=info.name,
-            provider=images.name,
-            model=images.model,
-            prompt=prompt,
-            elements=elements,
-        )
-        writer.set_front(front, kind)
-        typer.echo(
-            f"{info.label}: nowy wpis w manifeście (elementy motywu: {', '.join(elements) or '-'})."
-        )
-    front.elements = elements
-    reason = plan_front(target, front, prompt, info.name)
-    if reason is not None:
-        if costs.over_budget():
-            message = (
-                f"przekroczony limit kosztu książki {format_usd(costs.limit_usd)} "
-                f"({spent_text(costs)}), pominięto {info.name}"
-            )
-            writer.update_status(budget_error=message)
-            _fail_lines(
-                [message, f"z wyższym limitem: kdp-studio {info.command} {target} --max-cost …"]
-            )
-            return ExitCode.BUDGET_EXCEEDED
-        checker = None if vision is None else QAChecker(vision, spec, config, ideas)
-        try:
-            _step_front(
-                config,
-                spec,
-                writer,
-                target,
-                images,
-                quality,
-                costs,
-                checker,
-                prompt,
-                reason,
-                kind,
-                title,
-            )
-        except ProviderError as e:
-            writer.update_status(str(e))
-            _fail_lines([str(e), f"po usunięciu przyczyny: kdp-studio {info.command} {target}"])
-            return ExitCode.PROVIDER_ERROR
-    _, geometry = book_layout(config, spec)
-    rendered = finalize_front(config, spec, writer, target, geometry, PROGRESS, kind, title)
-    if reason is None and not rendered:
-        typer.echo(f"{info.name} jest aktualna, nic do zrobienia.")
-    return None
-
-
-def _refresh_canva(target: Path, manifest: Manifest, title: str) -> None:
-    """Po kroku 3 (jest canva.md) instrukcja składania odświeża się z manifestu."""
-    canva = target / CANVA_FILE
-    if canva.is_file():
-        write_bytes_atomic(canva, render_canva_md(manifest, title).encode("utf-8"))
-        typer.echo(f"Odświeżono instrukcję składania w Canvie: {canva}")
-
-
-def _front_result(writer: ManifestWriter, kinds: Sequence[FrontKind]) -> ExitCode:
-    status = writer.update_status()
-    typer.echo(f"Manifest: {writer.path} (status: {status})")
-    failed = [
-        page
-        for kind in kinds
-        if (page := writer.front_page(kind)) is not None and page.status != "ok"
-    ]
-    for page in failed:
-        _warn([f"nieudana strona {page.name}: {page.error}"])
-    return ExitCode.PARTIAL if failed else ExitCode.OK
-
-
-def _step_belongs_to(
-    config: AppConfig,
-    target: Path,
-    images: ImageProvider,
-    vision: VisionProvider | None,
-    quality: str,
-    costs: CostTracker,
-    *,
-    refresh_canva: bool,
-) -> ExitCode:
-    """Cała strona „This book belongs to…” (FR-14): ramka z modelu, gdy jej brakuje albo jest
-    nieaktualna, potem napis i kontrola druku. Zmiana napisu czy czcionki nie kosztuje grafiki.
-    W książce ze stronami FR-23 to strona 1 zamiast tytułowej (`--first-page belongs-to`)."""
-    writer = open_book(target)
-    ideas = load_book_ideas(target)
-    if writer.manifest.input.first_page is not None:
-        _set_first_page(writer, target, "belongs-to")
-    code = _make_front_page(
-        config, target, writer, ideas, "belongs_to", images, vision, quality, costs
-    )
-    if code is not None:
-        return code
-    if refresh_canva:
-        _refresh_canva(target, writer.manifest, ideas.book.title)
-    return _front_result(writer, ["belongs_to"])
-
-
-def _set_first_page(writer: ManifestWriter, target: Path, first_page: FirstPage) -> None:
-    """Strona 1 to tytułowa albo FR-14 (FR-23): druga z nich znika z książki."""
-    writer.manifest.input.first_page = first_page
-    other: FrontKind = "title" if first_page == "belongs-to" else "belongs_to"
-    if drop_front(writer, target, other):
-        typer.echo(f"Strona 1: {first_page}; usunięto {FRONT_KINDS[other].name}.png z książki.")
-    writer.save()
-
-
-def _set_instructions(writer: ManifestWriter, target: Path, instructions: bool) -> None:
-    """Instrukcja z pustą stroną za nią albo bez: 4 albo 2 strony wstępne (FR-23)."""
-    manifest = writer.manifest
-    manifest.input.instructions = instructions
-    pages = 4 if instructions else 2
-    if manifest.input.front_matter_pages != pages:
-        typer.echo(
-            f"Strony wstępne: {pages} (instrukcja {'tak' if instructions else 'nie'}); "
-            "finalize przeliczy marginesy stron, jeśli zmienił się grzbiet."
-        )
-    manifest.input.front_matter_pages = pages
-    if not instructions and drop_front(writer, target, "instructions"):
-        typer.echo(f"Usunięto {INSTRUCTIONS_NAME}.png z książki.")
-    writer.save()
-
-
-def _step_front_matter(
-    config: AppConfig,
-    target: Path,
-    images: ImageProvider,
-    vision: VisionProvider | None,
-    quality: str,
-    costs: CostTracker,
-    *,
-    first_page: FirstPage,
-    instructions: bool,
-    refresh_canva: bool,
-) -> ExitCode:
-    """Strony wstępne z modelem (FR-23): strona 1 (tytułowa albo FR-14) i ilustracja
-    instrukcji. Prawa autorskie i strona bez modelu powstają w finalize."""
-    writer = open_book(target)
-    ideas = load_book_ideas(target)
-    if first_page == "title":  # tytuł znany dopiero po pomysłach; litery przed API
-        _check_glyphs(config, writer.manifest.input.market, "cover", ideas.book.title)
-    _set_first_page(writer, target, first_page)
-    _set_instructions(writer, target, instructions)
-    kinds: list[FrontKind] = ["title" if first_page == "title" else "belongs_to"]
-    if instructions:
-        kinds.append("instructions")
-    for kind in kinds:
-        code = _make_front_page(config, target, writer, ideas, kind, images, vision, quality, costs)
-        if code is not None:
-            return code
-    if refresh_canva:
-        _refresh_canva(target, writer.manifest, ideas.book.title)
-    return _front_result(writer, kinds)
-
-
-def _front_retries(config: AppConfig, kind: FrontKind) -> int:
-    settings = config.settings
-    if kind == "title":
-        return settings.title_page.max_retries
-    if kind == "instructions":
-        return settings.instructions.max_retries
-    return settings.belongs_to_page.max_retries
-
-
-def _show_front_plan(
-    config: AppConfig,
-    step: str,
-    target: Path,
-    writer: ManifestWriter,
-    kinds: Sequence[FrontKind],
-    quality: str,
-    qa: bool,
-    section: SectionInput,
-    as_json: bool,
-) -> NoReturn:
-    """Plan stron wstępnych z modelem (`--plan`): grafika tylko tam, gdzie `plan_front()`
-    mówi, że jej brakuje albo jest nieaktualna; napisy i strony bez modelu nie kosztują."""
-    models = config.settings.models
-    planner = _planner(
-        config, step, target, section.max_cost, [models.image, models.vision if qa else None]
-    )
-    manifest = writer.manifest
-    spec = spec_from_manifest(manifest)
-    ideas = load_book_ideas(target)
-    calls = planner.calls(quality, qa)
-    items: list[PlanItem] = []
-    notes: list[str] = []
-    for kind in kinds:
-        info = FRONT_KINDS[kind]
-        prompt, _ = _front_prompt(config, spec, ideas, kind)
-        front = writer.front_page(kind)
-        reason = "brak grafiki" if front is None else plan_front(target, front, prompt, info.name)
-        if reason is None:
-            notes.append(f"{info.name}: grafika aktualna, napis bez wywołań API")
-        else:
-            items.append(front_item(calls, info.name, reason, _front_retries(config, kind)))
-    if step == "front-matter":  # strona 1 i instrukcja według wyboru, reszta znika
-        dropped = [writer.front_page(k) for k in FRONT_KINDS if k not in kinds]
-        notes += [f"{page.name}.png zniknie z książki" for page in dropped if page is not None]
-    planner.show(manifest, items, notes, as_json)
-
-
-def _remove_front(target: Path) -> None:
-    """`belongs-to --remove`: strona znika z książki i z canva.md, surowa grafika zostaje."""
-    writer = open_book(target)
-    if not drop_front(writer, target, "belongs_to"):
-        typer.echo("Książka nie ma strony „This book belongs to…”, nic do usunięcia.")
-        return
-    typer.echo(
-        f"Usunięto stronę „This book belongs to…” ({FRONT_NAME}.png i wpis w manifeście); "
-        f"surowa grafika zostaje w {front_raw_path(target)}."
-    )
-    _refresh_canva(target, writer.manifest, load_book_ideas(target).book.title)
-    status = writer.update_status()
-    typer.echo(f"Manifest: {writer.path} (status: {status})")
-
-
 @app.command("belongs-to")
 def belongs_to(
     book: Annotated[Path, typer.Argument(help="Katalog książki po kroku kdp-studio images.")],
@@ -1738,48 +899,26 @@ def belongs_to(
     i miejsce na imię wpisuje program. Po kroku images; po finalize odświeża też canva.md."""
     planned = _plan_wanted(plan_only, as_json)
     config = read_config()
-    resolved = _resolve(
-        config,
-        config_file,
-        _cli_input(
+    request = BelongsToRequest(
+        book=book,
+        values=_cli_input(
             log_level=log_level,
             belongs_to=_cli_section(qa=qa, image_quality=image_quality, max_cost=max_cost),
         ),
+        config_file=config_file,
     )
-    section = resolved.input.belongs_to or SectionInput()
-    level = check_log_level(config, resolved.input.log_level)
     if remove:
         if image_quality is not None or qa is not None or max_cost is not None or planned:
             raise _fail(["--remove nie łączy się z --image-quality, --qa, --max-cost ani --plan"])
-        with book_session(book, level):
-            _remove_front(book)
+        remove_belongs_to(config, request, PROGRESS)
         return
-    writer = open_book(book)
-    _check_book_file(resolved, writer.manifest)
-    config = config.for_market(writer.manifest.input.market)  # napis i czcionka rynku (FR-19)
-    _check_font(config)
-    _check_glyphs(config, writer.manifest.input.market, "belongs_to")
-    blocker = _belongs_to_blocker(book, writer.manifest)
-    if blocker is not None:
-        raise _fail([blocker])
-    quality = _quality(config, section.image_quality)
-    do_qa = bool(section.qa)
-    manifest = writer.manifest
     if planned:
-        _show_front_plan(
-            config, "belongs-to", book, writer, ["belongs_to"], quality, do_qa, section, as_json
-        )
-    images_provider, vision = _image_providers(
-        config, manifest.input.format, manifest.providers.image.provider, do_qa
-    )
-    costs = _cost_tracker(
-        config, section.max_cost, _models(images_provider, vision), manifest.cost_usd
-    )
-    with book_session(book, level), run_step(PROGRESS, StepTimer(), "belongs-to", costs):
-        code = _step_belongs_to(
-            config, book, images_provider, vision, quality, costs, refresh_canva=True
-        )
-    raise typer.Exit(code)
+        _show_plan(belongs_to_plan(config, request), as_json)
+    raise typer.Exit(_front_code(belongs_to_book(config, request, PROGRESS, _factory())))
+
+
+def _front_code(result: FrontMatterResult) -> ExitCode:
+    return ExitCode.OK if result.complete else ExitCode.PARTIAL
 
 
 @app.command("front-matter")
@@ -1794,6 +933,14 @@ def front_matter_cmd(
     qa: QaOpt = None,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
+    redo: Annotated[
+        bool,
+        typer.Option(
+            "--redo",
+            help="Nowe grafiki stron wstępnych z modelem, także aktualnych (jak action: "
+            "regenerate w manifeście).",
+        ),
+    ] = False,
     plan_only: PlanOpt = False,
     as_json: JsonOpt = False,
 ) -> None:
@@ -1801,10 +948,10 @@ def front_matter_cmd(
     „This book belongs to…”) i ilustracja instrukcji. Prawa autorskie wpisuje finalize."""
     planned = _plan_wanted(plan_only, as_json)
     config = read_config()
-    resolved = _resolve(
-        config,
-        config_file,
-        _cli_input(
+    request = FrontMatterRequest(
+        book=book,
+        redo=redo,
+        values=_cli_input(
             first_page=first_page,
             instructions=instructions,
             copyright=copyright_,
@@ -1812,76 +959,11 @@ def front_matter_cmd(
             log_level=log_level,
             front_matter=_cli_section(qa=qa, image_quality=image_quality, max_cost=max_cost),
         ),
+        config_file=config_file,
     )
-    inp = resolved.input
-    section = inp.front_matter or SectionInput()
-    level = check_log_level(config, inp.log_level)
-    writer = open_book(book)
-    manifest = writer.manifest
-    _check_book_file(resolved, manifest)
-    market = manifest.input.market
-    config = config.for_market(market)
-
-    def given(key: str, value: Any) -> Any:
-        """Flaga albo plik, potem wartość książki z manifestu, potem settings.yaml."""
-        return value if resolved.given(key) else None
-
-    page_one = _first_page(config, given("first_page", inp.first_page) or manifest.input.first_page)
-    chosen = given("instructions", inp.instructions)
-    if chosen is None:
-        saved = manifest.input.instructions
-        chosen = config.settings.front_matter.instructions if saved is None else saved
-    variant = given("copyright", inp.copyright) or manifest.input.copyright
-    front = _front_choice(
-        config,
-        market,
-        variant,
-        given("copyright_owner", inp.copyright_owner) or manifest.input.copyright_owner,
-        chosen,
-        page_one,
-    )
-    if page_one == "belongs-to":
-        _check_font(config)
-        _check_glyphs(config, market, "belongs_to")
-    else:
-        _check_glyphs(config, market, "cover", load_book_ideas(book).book.title)
-    blocker = _belongs_to_blocker(book, manifest)
-    if blocker is not None:
-        raise _fail([blocker])
-    quality = _quality(config, section.image_quality)
-    do_qa = bool(section.qa)
     if planned:
-        kinds: list[FrontKind] = ["title" if front.first_page == "title" else "belongs_to"]
-        if front.instructions:
-            kinds.append("instructions")
-        _show_front_plan(
-            config, "front-matter", book, writer, kinds, quality, do_qa, section, as_json
-        )
-    images_provider, vision = _image_providers(
-        config, manifest.input.format, manifest.providers.image.provider, do_qa
-    )
-    costs = _cost_tracker(
-        config, section.max_cost, _models(images_provider, vision), manifest.cost_usd
-    )
-    with book_session(book, level), run_step(PROGRESS, StepTimer(), "front-matter", costs):
-        writer = open_book(book)
-        writer.manifest.input.copyright = front.copyright
-        writer.manifest.input.copyright_owner = front.owner
-        writer.save()
-        code = _step_front_matter(
-            config,
-            book,
-            images_provider,
-            vision,
-            quality,
-            costs,
-            first_page=front.first_page,
-            instructions=front.instructions,
-            refresh_canva=True,
-        )
-    if (book / CANVA_FILE).is_file():
-        typer.echo(f"Prawa autorskie i strony bez modelu: kdp-studio finalize {book}")
-    raise typer.Exit(code)
+        _show_plan(front_matter_plan(config, request), as_json)
+    raise typer.Exit(_front_code(front_matter_book(config, request, PROGRESS, _factory())))
 
 
 # --- Wszystkie kroki -----------------------------------------------------------------------
@@ -1955,20 +1037,22 @@ def generate(
     )
     inp = resolved.input
     level = check_log_level(config, inp.log_level)
-    spec = _book_spec(config, resolved)
+    spec = _service(lambda: book_spec(config, resolved, PROGRESS))
     config = config.for_market(spec.market)  # napis FR-14 i czcionki napisów rynku (FR-19)
     front_in = inp.front_matter or SectionInput()
     belongs_in = inp.belongs_to or SectionInput()
     cover_in = inp.cover or CoverInput()
-    page_one = _first_page(config, inp.first_page, belongs_in.enabled)
-    front = _front_choice(
-        config, spec.market, inp.copyright, inp.copyright_owner, inp.instructions, page_one
+    page_one = _service(lambda: page_one_of(config, inp.first_page, belongs_in.enabled))
+    front = _service(
+        lambda: front_choice(
+            config, spec.market, inp.copyright, inp.copyright_owner, inp.instructions, page_one
+        )
     )
     explicit = resolved.given("first_page") or resolved.given("belongs_to.enabled")
     do_front = bool(front_in.enabled) or explicit
     workers = _workers(config, inp.concurrency)
     quality = _quality(config, inp.image_quality)
-    target = _new_book_dir(Path(inp.output_dir or "output"), spec)
+    target = _service(lambda: new_book_dir(Path(inp.output_dir or DEFAULT_OUTPUT_DIR), spec))
     do_qa = bool(inp.qa)
     do_review = bool(inp.review_ideas)
     do_cover = bool(cover_in.enabled)
@@ -1976,10 +1060,10 @@ def generate(
         _warn(["--spine-band działa tylko z okładką (--cover)"])
     cover_setup = _generate_cover_setup(config, spec, cover_in) if do_cover else None
     if do_front and page_one == "belongs-to":
-        _check_font(config)
-        _check_glyphs(config, spec.market, "belongs_to")
+        _service(lambda: check_font(config))
+        _service(lambda: check_glyphs(config, spec.market, "belongs_to"))
     if not do_cover:
-        _warn_glyphs(config, spec.market)
+        warn_glyphs(config, spec.market, PROGRESS)
     # Wszyscy dostawcy przed pierwszym wywołaniem API: zły klucz albo proporcja wychodzą od razu.
     provider = _text_provider(config)
     need_vision = do_qa or (cover_setup is not None and cover_setup.needs_vision)
@@ -1989,12 +1073,12 @@ def generate(
     with book_session(target, level):
         log_event(_log, logging.INFO, "run_start", command="generate", book=str(target))
         with run_step(PROGRESS, timer, "ideas", costs):
-            _step_ideas(config, spec, target, provider, do_review, costs, front, resolved)
+            ideas_step(config, spec, target, provider, do_review, costs, front, resolved, PROGRESS)
         if costs.over_budget():
             code = _stop_after_ideas(target, costs)
         else:
             with run_step(PROGRESS, timer, "images", costs):
-                code = _images_code(
+                code = _step_code(
                     images_step(
                         config,
                         target,
@@ -2042,25 +1126,18 @@ def _generate_front_matter(
     quality: str,
     costs: CostTracker,
     timer: StepTimer,
-    front: _FrontChoice,
+    front: FrontChoice,
 ) -> ExitCode:
     """Krok `generate` między images a finalize (FR-23); canva.md pisze finalize."""
-    blocker = _belongs_to_blocker(target, open_book(target).manifest)
+    blocker = belongs_to_blocker(target, open_book(target).manifest)
     if blocker is not None:
         _warn([f"strony wstępne z modelem pominięte: {blocker}"])
         return ExitCode.PARTIAL
     with run_step(PROGRESS, timer, "front-matter", costs):
-        return _step_front_matter(
-            config,
-            target,
-            images,
-            vision,
-            quality,
-            costs,
-            first_page=front.first_page,
-            instructions=front.instructions,
-            refresh_canva=False,
+        result = front_matter_step(
+            config, target, images, vision, quality, costs, PROGRESS, choice=front, refresh=False
         )
+    return _step_code(result)
 
 
 GENERATE_FLAGS = {
@@ -2070,30 +1147,33 @@ GENERATE_FLAGS = {
 }
 
 
-def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) -> _CoverSetup:
+def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) -> CoverSetup:
     """`generate --cover`: kontrole okładki przed pierwszym wywołaniem API. Strony wybiera
     model z wizją (cover.select_pages), więc nie ma tu --cover-page ani --thumbnails."""
     count = config.settings.cover.thumbnails
-    _check_glyphs(config, spec.market, "cover")
+    _service(lambda: check_glyphs(config, spec.market, "cover"))
     if spec.pages <= count:
         raise _fail(
             [f"--cover: okładka potrzebuje co najmniej {count + 1} stron (przód i miniatury)"]
         )
-    return _cover_setup(
-        config,
-        cover.color,
-        cover.select_pages,
-        cover.qa,
-        cover.back_text,
-        cover.spine_band,
-        _quality(config, cover.image_quality),
+    return _service(
+        lambda: cover_setup(
+            config,
+            cover.color,
+            cover.select_pages,
+            cover.qa,
+            cover.back_text,
+            cover.spine_band,
+            _quality(config, cover.image_quality),
+            _converter,
+        )
     )
 
 
 def _step_cover(
     config: AppConfig,
     target: Path,
-    setup: _CoverSetup,
+    setup: CoverSetup,
     images: ImageProvider,
     vision: VisionProvider | None,
     costs: CostTracker,
@@ -2115,27 +1195,30 @@ def _step_cover(
         return None
     try:
         # Tytuł książki jest znany dopiero po pomysłach: znaki czcionki tytułu tu, przed API.
-        texts = _cover_texts(target, setup.back_text)
-        _check_glyphs(config, manifest.input.market, "cover", texts)
-        pick = _cover_pages(target, manifest, None, None, config.settings.cover.thumbnails)
-        run = _cover_run(
+        texts = cover_texts(target, setup.back_text)
+        check_glyphs(config, manifest.input.market, "cover", texts)
+        pick = cover_pages(target, manifest, None, None, config.settings.cover.thumbnails)
+        run = cover_run(
             target,
             writer,
             config,
-            _cover_geometry(config, manifest),
+            cover_geometry(config, manifest),
             setup,
             pick,
             images if setup.color else None,
             vision if setup.needs_vision else None,
             costs,
+            PROGRESS,
         )
         with run_step(PROGRESS, timer, "cover", costs):
-            return _make_cover(run)
-    except typer.Exit as e:  # błąd okładki już wypisany; podsumowanie generate i tak powstaje
-        return ExitCode(e.exit_code)
+            return _cover_code(make_cover(run))
+    except AppError as e:  # podsumowanie generate i tak powstaje
+        _fail_lines(e.errors)
+        return EXIT_CODES[type(e)]
 
 
-def _images_code(result: ImagesResult) -> ExitCode:
+def _step_code(result: ImagesResult | FrontMatterResult) -> ExitCode:
+    """Kod wyjścia kroku z wynikiem usługi, który nie rzuca wyjątku (generate)."""
     if result.errors:
         _fail_lines(result.errors)
     if result.fatal:
@@ -2143,6 +1226,17 @@ def _images_code(result: ImagesResult) -> ExitCode:
     if result.budget_exceeded:
         return ExitCode.BUDGET_EXCEEDED
     return ExitCode.OK if result.complete else ExitCode.PARTIAL
+
+
+def _cover_code(result: CoverResult) -> ExitCode:
+    """Kod okładki: błąd krytyczny 4, limit 3, nieudana albo odrzucona przez QA 2."""
+    if result.errors:
+        _fail_lines(result.errors)
+    if result.fatal:
+        return ExitCode.PROVIDER_ERROR
+    if result.budget_exceeded:
+        return ExitCode.BUDGET_EXCEEDED
+    return ExitCode.OK if result.status == "ok" else ExitCode.PARTIAL
 
 
 def _models(images: ImageProvider, vision: VisionProvider | None) -> list[str]:
@@ -2195,327 +1289,14 @@ def _report_summary(target: Path, timer: StepTimer, costs: CostTracker, code: Ex
     )
 
 
-def _counts(values: dict[str, int], suffix: str = " ") -> str:
-    return ", ".join(f"{value}{suffix}{count}" for value, count in values.items()) or "-"
-
-
-def _report_diversity(ideas: BookIdeas) -> None:
-    report = ideas.diversity
-    if report is None:
-        return
-    fixes = ""
-    if report.moved_from_reserve or report.revised:
-        fixes = (
-            f" Wyrównanie: zamieniono z zapasem {report.moved_from_reserve}, "
-            f"poprawiono {report.revised}."
-        )
-    typer.echo(
-        f"Różnorodność ({plural(report.pages, 'strona', 'strony', 'stron')}): "
-        f"postacie {_counts(report.characters, '×')}; "
-        f"czynności {_counts(report.actions)}; miejsca {_counts(report.settings)}; "
-        f"przedmioty {_counts(report.elements)}.{fixes}"
-    )
-    if report.cast:
-        typer.echo(f"  strony z bohaterami: {_counts(report.cast)}")
-    if ideas.theme_anchors:
-        typer.echo(f"  motywy tematu bez limitu: {', '.join(ideas.theme_anchors)}")
-
-
-def _report_review(ideas: BookIdeas, input_tokens: int, output_tokens: int) -> None:
-    review = ideas.review
-    if review is None:
-        return
-    typer.echo(
-        f"Weryfikacja: odrzucono {len(review.rejected)}, poprawiono {len(review.revised)}, "
-        f"dogenerowano {review.added} ({plural(review.rounds, 'runda', 'rundy', 'rund')}), "
-        f"tokeny: {input_tokens} wejście / {output_tokens} wyjście."
-    )
-    for rejected in review.rejected:
-        typer.echo(f"  odrzucony: {rejected.title} ({rejected.reason})")
-    if review.flagged:
-        typer.echo(f"  uwagi do Twoich scen: {len(review.flagged)} (sceny zostają bez zmian)")
-    for revised in review.revised:
-        typer.echo(f"  poprawiony: {revised.original_title} → {revised.id} ({revised.reason})")
-
-
 # --- Okładka (FR-15) ---------------------------------------------------------------------------
 
-COVER_DIR = "cover"
 cmyk_converter = cmyk.converter_from  # testy podmieniają na konwerter bez profilu ICC
 
 
-def _page_ref(value: str, manifest: Manifest) -> ManifestPage:
-    """`7`, `07` albo `page_07` → strona książki."""
-    page = find_page(manifest, value)
-    if page is None:
-        raise _fail(
-            [
-                f"nie ma strony {value!r}: książka ma strony 1–{len(manifest.pages)} "
-                "(podaj numer, np. 07 albo page_07)"
-            ]
-        )
-    return page
-
-
-@dataclass
-class _CoverPick:
-    """Strony okładki: przód i miniatury tyłu (tylko gotowe strony)."""
-
-    front: ManifestPage
-    thumbs: list[ManifestPage]
-    selection: Literal["manual", "default", "vision"]
-    available: list[ManifestPage]
-    manual_front: bool
-    manual_thumbs: bool
-
-
-def _cover_pages(
-    target: Path,
-    manifest: Manifest,
-    cover_page: str | None,
-    thumbnails: str | None,
-    count: int,
-) -> _CoverPick:
-    """Strona na przód i miniatury tyłu; tylko gotowe strony (`ok` z plikiem PNG)."""
-
-    def ready(page: ManifestPage) -> bool:
-        return page.status == "ok" and (target / f"{page.name}.png").is_file()
-
-    available = [p for p in manifest.pages if ready(p)]
-    errors = []
-    if cover_page:
-        front = _page_ref(cover_page, manifest)
-    elif available:
-        front = available[0]
-    else:
-        raise _fail([f"brak gotowych stron: najpierw kdp-studio finalize {target}"])
-    if not ready(front):
-        errors.append(f"{front.name} nie jest gotowa (status {front.status})")
-    if thumbnails:
-        thumbs = [_page_ref(v, manifest) for v in thumbnails.split(",") if v.strip()]
-        if not 3 <= len(thumbs) <= 4:
-            errors.append("--thumbnails: podaj 3 albo 4 strony, np. 03,12,21")
-        names = [p.name for p in thumbs]
-        if len(set(names)) != len(names) or front.name in names:
-            errors.append("--thumbnails: strony muszą być różne i inne niż przód")
-        errors += [f"{p.name} nie jest gotowa (status {p.status})" for p in thumbs if not ready(p)]
-    else:
-        rest = [p for p in available if p.name != front.name]
-        if len(rest) < count:
-            errors.append(f"za mało gotowych stron na {count} miniatury")
-        step = len(rest) / max(count, 1)
-        thumbs = [rest[int(step * i + step / 2)] for i in range(count)] if rest else []
-    if errors:
-        raise _fail(errors)
-    selection: Literal["manual", "default"] = "manual" if cover_page or thumbnails else "default"
-    return _CoverPick(front, thumbs, selection, available, bool(cover_page), bool(thumbnails))
-
-
-def _cover_template(
-    template: Path, geometry: CoverGeometry, config: AppConfig
-) -> CoverTemplateInfo:
-    """Kontrola szablonu KDP; rozbieżność to błąd walidacji (kod 1)."""
-    if not template.is_file():
-        raise _fail([f"brak pliku szablonu {template}"])
-    settings = config.settings.cover
-    problems = check_template_name(template, geometry)
-    if not problems:  # nazwa już mówi, że szablon jest dla innej książki: bez pomiaru
-        try:
-            measure = measure_template(template, geometry, settings.template_colors)
-        except OSError as e:
-            raise _fail([f"nie można odczytać szablonu {template}: {e}"]) from e
-        problems = compare_template(measure, geometry, settings.template_tolerance_in)
-    if problems:
-        raise _fail([f"szablon KDP {template.name} nie pasuje do książki:", *problems])
-    return CoverTemplateInfo(file=str(template))
-
-
-@dataclass
-class _CoverRun:
-    """Wszystko, czego potrzebuje `_make_cover`; dostawcy tworzeni przed pierwszym wywołaniem."""
-
-    target: Path
-    writer: ManifestWriter
-    geometry: CoverGeometry
-    config: AppConfig
-    converter: cmyk.CmykConverter
-    pick: _CoverPick
-    ideas: BookIdeas
-    spec: BookSpec
-    template: Path | None = None
-    template_info: CoverTemplateInfo | None = None
-    colorizer: FrontColorizer | None = None
-    painter: BackPainter | None = None
-    vision: VisionProvider | None = None
-    select: bool = False  # propozycja stron modelem z wizją
-    qa: bool = False
-    back_text: bool = False
-    costs: CostTracker | None = None
-    cost_start: float = 0.0  # wydatki uruchomienia przed okładką (generate --cover)
-
-
-@dataclass
-class _CoverSetup:
-    """Ustawienia okładki sprawdzane przed pierwszym wywołaniem API (czcionka, profil CMYK)."""
-
-    converter: cmyk.CmykConverter
-    color: bool
-    select: bool
-    qa: bool
-    back_text: bool
-    spine_band: bool
-    quality: str
-
-    @property
-    def needs_vision(self) -> bool:
-        """Model z wizją: ocena przodu do tła tyłu (przy kolorze), wybór stron, QA."""
-        return self.color or self.select or self.qa
-
-
-def _cover_setup(
-    config: AppConfig,
-    color: bool | None,
-    select_pages: bool | None,
-    qa: bool | None,
-    back_text: bool | None,
-    spine_band: bool | None,
-    quality: str,
-    manual: bool = False,
-) -> _CoverSetup:
-    """Flagi okładki (domyślnie z settings.yaml) i kontrole bez wywołań API."""
-    settings = config.settings.cover
-    if not settings.title_font_path.is_file():
-        raise _fail([f"brak czcionki tytułu {settings.title_font_path} (cover.title_font)"])
-    band = settings.spine_band.enabled if spine_band is None else spine_band
-    problem = overlap_problem(config.settings.kdp_cover, settings) if band else None
-    if problem is not None:
-        raise _fail([problem])
-    try:
-        converter = cmyk_converter(_cmyk_settings(settings.cmyk))
-    except cmyk.CmykError as e:
-        raise _fail([str(e)]) from e
-    return _CoverSetup(
-        converter=converter,
-        color=settings.colorize if color is None else color,
-        select=(settings.select_pages if select_pages is None else select_pages) and not manual,
-        qa=settings.qa if qa is None else qa,
-        back_text=settings.back_text if back_text is None else back_text,
-        spine_band=band,
-        quality=quality,
-    )
-
-
-def _cmyk_settings(settings: CmykSettings) -> CmykSettings:
-    """Profil ICC z KDP_STUDIO_CMYK_PROFILE (.env) ma pierwszeństwo przed settings.yaml.
-
-    Własny profil (np. Adobe SWOP v2, którego nie wolno dołączyć do repozytorium) ma inną
-    ścieżkę na każdym komputerze, więc trzyma się go poza konfiguracją w repozytorium.
-    """
-    path = os.environ.get(CMYK_PROFILE_ENV, "").strip()
-    if not path:
-        return settings
-    return settings.model_copy(update={"profile": path})
-
-
-def _cover_geometry(config: AppConfig, manifest: Manifest) -> CoverGeometry:
-    """Geometria okładki; liczba stron do grzbietu z `interior.pdf` (FR-22), jeśli powstał."""
-    layout = manifest.layout
-    interior = manifest.interior
-    return CoverGeometry(
-        trim_in=layout.trim_in,
-        pages_in_book=layout.pages_in_book if interior is None else interior.pages,
-        kdp=config.settings.kdp_cover,
-        key_margin_in=config.settings.cover.key_margin_in,
-        dpi=layout.dpi,
-    )
-
-
-def _cover_texts(target: Path, back_text: bool) -> str:
-    """Teksty okładki z metadanych (tytuł, podtytuł i opis na tyle) do kontroli znaków."""
-    try:
-        book = load_ideas(target).book
-    except BookError as e:
-        raise _fail(e.errors) from e
-    return "\n".join([book.title, book.subtitle, book.description if back_text else ""])
-
-
-def _cover_run(
-    target: Path,
-    writer: ManifestWriter,
-    config: AppConfig,
-    geometry: CoverGeometry,
-    setup: _CoverSetup,
-    pick: _CoverPick,
-    images: ImageProvider | None,
-    vision: VisionProvider | None,
-    costs: CostTracker | None,
-    template: Path | None = None,
-    template_info: CoverTemplateInfo | None = None,
-) -> _CoverRun:
-    """Złożenie okładki z gotowymi (opakowanymi w log) dostawcami; bez wywołań API."""
-    settings = config.settings
-    try:
-        ideas = load_ideas(target)
-    except BookError as e:
-        raise _fail(e.errors) from e
-    spec = spec_from_manifest(writer.manifest)
-    run = _CoverRun(
-        target=target,
-        writer=writer,
-        geometry=geometry,
-        config=config,
-        converter=setup.converter,
-        pick=pick,
-        ideas=ideas,
-        spec=spec,
-        template=template,
-        template_info=template_info,
-        vision=vision,
-        select=setup.select,
-        qa=setup.qa,
-        back_text=setup.back_text,
-        costs=costs,
-        cost_start=costs.spent if costs is not None else 0.0,
-    )
-    if images is not None and costs is not None:
-        raw_dir = target / COVER_DIR / RAW_DIR
-        spend = partial(_spend, costs, images.model)
-        run.colorizer = FrontColorizer(
-            provider=images,
-            quality=setup.quality,
-            prompt=color_prompt(spec, config),
-            settings=settings.cover,
-            raw_dir=raw_dir,
-            over_budget=costs.over_budget,
-            spend=spend,
-        )
-        assert vision is not None
-        run.painter = BackPainter(
-            provider=images,
-            quality=setup.quality,
-            style=book_style(spec, config),
-            theme=image_anchors(ideas.theme_anchors, run.spec.characters),
-            settings=settings.cover,
-            geometry=geometry,
-            raw_dir=raw_dir,
-            analyze=partial(_analyze_front, vision, settings.cover.seam_bands, costs),
-            choose_band=partial(
-                choose_band,
-                rect=geometry.spine_band_px(settings.cover.spine_band.overlap_in),
-                strip_px=max(2, round(EDGE_STRIP_IN * geometry.dpi)),
-                settings=settings.cover,
-                print_delta=partial(
-                    cmyk.print_delta_e,
-                    converter=setup.converter,
-                    max_ink_pct=settings.cover.cmyk.max_total_ink_pct,
-                ),
-            )
-            if setup.spine_band
-            else None,
-            over_budget=costs.over_budget,
-            spend=spend,
-        )
-    return run
+def _converter(settings: CmykSettings) -> cmyk.CmykConverter:
+    """Konwerter z `cmyk_converter` w chwili wywołania: testy CLI go podmieniają."""
+    return cmyk_converter(settings)
 
 
 SelectPagesOpt = Annotated[
@@ -2584,10 +1365,9 @@ def cover(
     """Okładka paperback do KDP: cover.pdf w CMYK, podglądy i strefy (FR-15)."""
     planned = _plan_wanted(plan_only, as_json)
     config = read_config()
-    resolved = _resolve(
-        config,
-        config_file,
-        _cli_input(
+    request = CoverRequest(
+        book=book,
+        values=_cli_input(
             image_provider=image_provider,
             log_level=log_level,
             cover=_cli_cover(
@@ -2603,574 +1383,12 @@ def cover(
                 max_cost=max_cost,
             ),
         ),
-        {"cover.page": "--cover-page"},
+        names={"cover.page": "--cover-page"},
+        config_file=config_file,
     )
-    inp = resolved.input
-    section = inp.cover or CoverInput()
-    level = check_log_level(config, inp.log_level)
-    cover_page = None if section.page is None else str(section.page)
-    thumbnails = None if section.thumbnails is None else ",".join(map(str, section.thumbnails))
-    template = None if section.template is None else Path(section.template)
-    writer = open_book(book)
-    manifest = writer.manifest
-    _check_book_file(resolved, manifest)
-    config = config.for_market(manifest.input.market)  # czcionka tytułu rynku (FR-19)
-    settings = config.settings
-    geometry = _cover_geometry(config, manifest)
-    previous = manifest.cover
-    pages_in_book = geometry.pages_in_book
-    if previous is not None and previous.geometry.get("pages_in_book") != pages_in_book:
-        _warn(
-            [
-                f"poprzednia okładka była dla {previous.geometry.get('pages_in_book')} stron, "
-                f"a książka ma {pages_in_book}: powstaje nowa"
-            ]
-        )
-    pick = _cover_pages(book, manifest, cover_page, thumbnails, settings.cover.thumbnails)
-    template_info = _cover_template(template, geometry, config) if template else None
-    setup = _cover_setup(
-        config,
-        section.color,
-        section.select_pages,
-        section.qa,
-        section.back_text,
-        section.spine_band,
-        _quality(config, section.image_quality),
-        manual=bool(cover_page and thumbnails),
-    )
-    _check_glyphs(config, manifest.input.market, "cover", _cover_texts(book, setup.back_text))
-    if manifest.status != "completed":
-        _warn([f"książka nie jest gotowa (status {manifest.status}); okładka z gotowych stron"])
     if planned:
-        _show_cover_plan(config, book, manifest, setup, pick, section.max_cost, as_json)
-
-    images: ImageProvider | None = None
-    vision: VisionProvider | None = None
-    try:
-        if setup.color:
-            images = create_image_provider(
-                inp.image_provider or settings.providers.image, settings.models.image
-            )
-        if setup.needs_vision:
-            vision = create_vision_provider(settings.providers.vision, settings.models.vision)
-    except ConfigError as e:
-        raise _fail([str(e)]) from e
-    models = [p.model for p in (images, vision) if p is not None]
-    costs = _cost_tracker(config, section.max_cost, models, manifest.cost_usd) if models else None
-    prices = settings.api_pricing.models
-    run = _cover_run(
-        book,
-        writer,
-        config,
-        geometry,
-        setup,
-        pick,
-        None if images is None else LoggedImageProvider(images, prices.get(images.model)),
-        None if vision is None else LoggedVisionProvider(vision, prices.get(vision.model)),
-        costs,
-        template,
-        template_info,
-    )
-
-    with book_session(book, level), run_step(PROGRESS, StepTimer(), "cover", run.costs):
-        code = _make_cover(run)
-    raise typer.Exit(code)
-
-
-def _show_cover_plan(
-    config: AppConfig,
-    target: Path,
-    manifest: Manifest,
-    setup: _CoverSetup,
-    pick: _CoverPick,
-    max_cost: float | None,
-    as_json: bool,
-) -> NoReturn:
-    """Plan okładki (`--plan`): okładka powstaje od nowa przy każdym uruchomieniu."""
-    settings = config.settings
-    image = settings.models.image if setup.color else None
-    vision = settings.models.vision if setup.needs_vision else None
-    planner = _planner(config, "cover", target, max_cost, [image, vision])
-    items = cover_items(
-        planner.estimator,
-        image=image,
-        vision=vision,
-        quality=setup.quality,
-        select=setup.select,
-        qa=setup.qa,
-        outpaint=settings.cover.outpaint,
-        max_retries=settings.cover.max_retries,
-    )
-    thumbs = ", ".join(p.name for p in pick.thumbs)
-    pages = f"przód {pick.front.name}, miniatury {thumbs}"
-    notes = [
-        f"Strony: {pages}"
-        + (" (wstępnie; ostateczne wybierze model z wizją)." if setup.select else ".")
-    ]
-    if not setup.color:
-        notes.append("Bez koloru: szkic okładki bez modelu obrazu.")
-    notes.append("Okładka powstaje od nowa: cover.pdf, podglądy i wpis w manifeście.")
-    planner.show(manifest, items, notes, as_json)
-
-
-def _analyze_front(
-    vision: VisionProvider, bands: int, costs: CostTracker, front: Image.Image
-) -> FrontScene:
-    scene = analyze_front(vision, front, bands)
-    costs.add("qa", vision.model, scene.usage)
-    return scene
-
-
-def _propose_cover_pages(run: _CoverRun) -> CoverSelectionInfo | None:
-    """Propozycja stron modelem z wizją; strony podane ręcznie zostają. Błąd niekrytyczny:
-    wybór domyślny z ostrzeżeniem (None)."""
-    assert run.vision is not None and run.costs is not None
-    pick, target = run.pick, run.target
-    numbers = {p.name: i for i, p in enumerate(run.writer.manifest.pages, start=1)}
-    by_number = {i: p for i, p in enumerate(run.writer.manifest.pages, start=1)}
-    excluded = {p.name for p in pick.thumbs} if pick.manual_thumbs else set()
-    on_sheet = [p for p in pick.available if p.name not in excluded]
-    settings = run.config.settings.cover
-    sheet = contact_sheet(
-        [(numbers[p.name], target / f"{p.name}.png") for p in on_sheet], settings.title_font_path
-    )
-    path = target / COVER_DIR / RAW_DIR / "contact_sheet.png"
-    write_bytes_atomic(path, png_bytes(sheet))
-    if run.costs.over_budget():
-        raise CoverBudgetError("przekroczony limit kosztu przed wyborem stron okładki")
-    count = 0 if pick.manual_thumbs else len(pick.thumbs)
-    fixed_front = numbers[pick.front.name] if pick.manual_front else None
-    typer.echo(f"Wybieram strony okładki ({run.vision.name}, {run.vision.model})…")
-    try:
-        choice = propose_pages(
-            run.vision,
-            sheet,
-            select_instructions(run.spec, run.config, run.ideas.book.title, count, fixed_front),
-            [numbers[p.name] for p in on_sheet],
-            count,
-            fixed_front,
-            numbers[pick.front.name],
-            [] if pick.manual_thumbs else [numbers[p.name] for p in pick.thumbs],
-        )
-    except ProviderError as e:
-        if e.fatal:
-            raise
-        _warn([f"propozycja stron modelem z wizją nie powiodła się ({e}); wybór domyślny"])
-        return None
-    run.costs.add("qa", run.vision.model, choice.usage)
-    pick.front = by_number[choice.front]
-    if not pick.manual_thumbs:
-        pick.thumbs = [by_number[n] for n in choice.thumbnails]
-    pick.selection = "vision"
-    return CoverSelectionInfo(
-        model=run.vision.model,
-        reason=choice.reason,
-        contact_sheet=path.relative_to(target).as_posix(),
-        usage=choice.usage,
-        warnings=choice.warnings,
-    )
-
-
-def _cover_qa(
-    run: _CoverRun, rgb: Image.Image, build: CoverBuild
-) -> tuple[CoverQAResult | None, str | None, Usage | None, ExitCode]:
-    """QA gotowej okładki (`--qa`): (wynik, błąd, zużycie, kod wyjścia)."""
-    assert run.vision is not None and run.costs is not None
-    if run.costs.over_budget():
-        return None, "przekroczony limit kosztu przed QA okładki", None, ExitCode.BUDGET_EXCEEDED
-    ideas = {idea.id: idea for idea in run.ideas.pages}
-    book = run.ideas.book
-    instructions = cover_qa_instructions(
-        book.title,
-        book.subtitle,
-        build.spine_text,
-        build.back_text,
-        ideas.get(run.pick.front.idea_id),
-        spine_band=build.spine_band is not None,
-    )
-    typer.echo("Sprawdzam okładkę (QA)…")
-    try:
-        result, usage = check_cover(run.vision, rgb, instructions)
-    except ProviderError as e:
-        return None, str(e), None, ExitCode.PROVIDER_ERROR if e.fatal else ExitCode.PARTIAL
-    run.costs.add("qa", run.vision.model, usage)
-    return result, None, usage, ExitCode.OK if result.passed else ExitCode.PARTIAL
-
-
-def _cover_cost_text(run: _CoverRun, cost: float) -> str:
-    """Koszt okładki i, przy osobnym `cover`, koszt całej książki względem limitu (FR-10)."""
-    costs = run.costs
-    text = f"Koszt okładki: {format_usd(cost)}"
-    if costs is not None:
-        text += f"; książka: {format_usd(costs.total)} z limitu {format_usd(costs.limit_usd)}"
-    return f"{text}."
-
-
-def _record_failed_cover(
-    run: _CoverRun, error: Exception, selection_info: CoverSelectionInfo | None
-) -> None:
-    """Nieudana okładka w manifeście, z kosztem wywołań modeli doliczonym do książki."""
-    costs, pick = run.costs, run.pick
-    cost = costs.spent - run.cost_start if costs is not None else 0.0
-    run.writer.manifest.cover = CoverInfo(
-        status="failed",
-        error=str(error),
-        geometry=run.geometry.summary(),
-        front_page=pick.front.name,
-        thumbnails=[p.name for p in pick.thumbs],
-        selection=pick.selection,
-        selection_info=selection_info,
-        title=run.ideas.book.title,
-        subtitle=run.ideas.book.subtitle,
-        spine_text=False,
-        front=_front_info(run.target, run.colorizer, None),
-        back=_back_info(run.target, run.painter, None),
-        cost_usd=round(cost, 6),
-    )
-    run.writer.manifest.cost_usd = round(run.writer.manifest.cost_usd + cost, 6)
-    run.writer.save()
-    if costs is not None:
-        typer.echo(_cover_cost_text(run, cost))
-
-
-def _make_cover(run: _CoverRun) -> ExitCode:
-    target, writer, geometry, config = run.target, run.writer, run.geometry, run.config
-    colorizer, painter, costs, pick = run.colorizer, run.painter, run.costs, run.pick
-    settings = config.settings.cover
-    title, subtitle = run.ideas.book.title, run.ideas.book.subtitle
-    width_in, height_in = geometry.size_in
-    width_px, height_px = geometry.size_px
-    typer.echo(
-        f'Okładka: {width_in:.3f}" × {height_in:.3f}" ({width_px} × {height_px} px, '
-        f'{geometry.dpi} DPI), grzbiet {geometry.spine_in:.4f}" '
-        f"({plural(geometry.pages_in_book, 'strona', 'strony', 'stron')})."
-    )
-    selection_info = None
-    try:
-        if run.select:
-            selection_info = _propose_cover_pages(run)
-        if colorizer is not None:
-            # Scena strony na przód znana dopiero po wyborze stron (model z wizją albo ręcznie).
-            ideas = {idea.id: idea for idea in run.ideas.pages}
-            front_idea = ideas.get(pick.front.idea_id)
-            colorizer.prompt = color_prompt(
-                run.spec, config, front_idea.scene if front_idea is not None else None
-            )
-            limit = (
-                f"limit książki {format_usd(costs.limit_usd)}, wydano dotąd "
-                f"{format_usd(costs.total)}"
-                if costs is not None
-                else "bez limitu"
-            )
-            typer.echo(
-                f"Koloruję przód ({colorizer.provider.name}, {colorizer.provider.model}, jakość "
-                f"{colorizer.quality}, {limit})…"
-            )
-        build = build_cover(
-            geometry,
-            settings,
-            target / f"{pick.front.name}.png",
-            [target / f"{p.name}.png" for p in pick.thumbs],
-            title,
-            subtitle,
-            colorize=colorizer,
-            paint_back=painter,
-            back_text=run.ideas.book.description if run.back_text else None,
-            spine_band=None if painter is None else lambda: painter.band,
-        )
-    except (CoverColorError, CoverBudgetError, ProviderError) as e:
-        code = (
-            ExitCode.BUDGET_EXCEEDED
-            if isinstance(e, CoverBudgetError)
-            else ExitCode.PROVIDER_ERROR
-            if isinstance(e, ProviderError)
-            else ExitCode.PARTIAL
-        )
-        _record_failed_cover(run, e, selection_info)
-        _fail_lines([f"okładka: {e}", f"spróbuj ponownie: kdp-studio cover {target}"])
-        return code
-    except (CoverError, FontError) as e:
-        # Błąd układu może przyjść już po kolorowaniu i wyborze stron: wydane pieniądze
-        # muszą trafić do kosztu książki (FR-10), inaczej następne uruchomienie liczy za mało.
-        if costs is not None and costs.spent > run.cost_start:
-            _record_failed_cover(run, e, selection_info)
-        raise _fail([f"okładka: {e}"]) from e
-    out = target / COVER_DIR
-    out.mkdir(exist_ok=True)
-    rgb = cmyk.rgb_preview(build.layers.color, build.layers.black, build.layers.paper)
-    qa_result, qa_error, qa_usage, code = None, None, None, ExitCode.OK
-    if run.qa:
-        qa_result, qa_error, qa_usage, code = _cover_qa(run, rgb, build)
-    result = cmyk.compose_cmyk(
-        build.layers.color,
-        build.layers.black,
-        build.layers.paper,
-        run.converter,
-        settings.cmyk.max_total_ink_pct,
-    )
-    proof = run.converter.to_rgb(result.image)
-    gamut, changed = cmyk.gamut_map(rgb, proof, settings.cmyk.gamut_warn_delta_e)
-    area_pct = round(float(changed.mean() * 100), 2)
-    left, top, right, bottom = build.placements["title"]
-    title_changed = float(changed[top:bottom, left:right].mean() * 100) if right > left else 0.0
-    warnings = list(build.warnings)
-    if selection_info is not None:
-        warnings += selection_info.warnings
-    if colorizer is not None:
-        warnings += colorizer.warnings
-    if painter is not None:
-        warnings += painter.warnings
-    if area_pct > settings.cmyk.gamut_warn_area_pct:
-        warnings.append(
-            f"kolory zmienią się w druku na {area_pct:g}% powierzchni "
-            f"(ΔE > {settings.cmyk.gamut_warn_delta_e:g}); obejrzyj {COVER_DIR}/cover_gamut.png"
-        )
-    if title_changed > 1.0:
-        warnings.append("kolory tytułu zmienią się w druku; obejrzyj cover_gamut.png")
-    if qa_result is not None and not qa_result.passed:
-        warnings.append(f"QA odrzuciła okładkę: {qa_result.summary()}")
-    if qa_error is not None:
-        warnings.append(f"QA okładki nie powiodła się: {qa_error}")
-
-    files = CoverFiles(
-        pdf=f"{COVER_DIR}/cover.pdf",
-        png=f"{COVER_DIR}/cover.png",
-        front=f"{COVER_DIR}/front.png",
-        proof=f"{COVER_DIR}/cover_proof.png",
-        gamut=f"{COVER_DIR}/cover_gamut.png",
-        preview=f"{COVER_DIR}/cover_preview.png",
-    )
-    dpi = (geometry.dpi, geometry.dpi)
-    write_cmyk_pdf(target / files.pdf, result.image, geometry.size_in, geometry.bleed)
-    rgb.save(target / files.png, dpi=dpi)
-    front_crop(rgb, geometry).save(target / files.front, dpi=dpi)
-    proof.save(target / files.proof, dpi=dpi)
-    gamut.save(target / files.gamut, dpi=dpi)
-    preview(rgb, geometry, run.template).save(target / files.preview, dpi=dpi)
-
-    cmyk_settings = settings.cmyk
-    profile_path = cmyk_settings.profile_path
-    info = CoverInfo(
-        status="ok" if code == ExitCode.OK else "qa_failed",
-        geometry=geometry.summary(),
-        front_page=pick.front.name,
-        thumbnails=[p.name for p in pick.thumbs],
-        selection=pick.selection,
-        selection_info=selection_info,
-        title=title,
-        subtitle=subtitle,
-        spine_text=build.spine_text,
-        placements=build.placements,
-        template=run.template_info,
-        front=_front_info(target, colorizer, build),
-        back=_back_info(target, painter, build),
-        spine_band=_spine_band_info(run, build),
-        back_text=build.back_text,
-        qa=qa_result,
-        qa_error=qa_error,
-        qa_usage=qa_usage,
-        cmyk=CoverCmykInfo(
-            profile=run.converter.name,
-            profile_file=str(profile_path) if profile_path is not None else None,
-            profile_sha256=run.converter.sha256,
-            rendering_intent=cmyk_settings.rendering_intent,
-            black_point_compensation=cmyk_settings.black_point_compensation,
-            max_total_ink_limit_pct=cmyk_settings.max_total_ink_pct,
-            max_total_ink_pct=result.max_total_ink_pct,
-            ink_limited_pct=result.ink_limited_pct,
-            gamut_warn_delta_e=cmyk_settings.gamut_warn_delta_e,
-            gamut_area_pct=area_pct,
-            title_gamut_warning=title_changed > 1.0,
-        ),
-        files=files,
-        warnings=warnings,
-        cost_usd=round(costs.spent - run.cost_start, 6) if costs is not None else 0.0,
-    )
-    writer.manifest.cover = info
-    writer.manifest.cost_usd = round(writer.manifest.cost_usd + info.cost_usd, 6)
-    writer.save()
-    log_event(
-        _log,
-        logging.INFO,
-        "cover_done",
-        front_page=pick.front.name,
-        thumbnails=info.thumbnails,
-        selection=pick.selection,
-        spine_text=build.spine_text,
-        geometry=info.geometry,
-        max_total_ink_pct=result.max_total_ink_pct,
-        gamut_area_pct=area_pct,
-        warnings=warnings,
-        colorized=build.colorized,
-        contour_match=build.contour_match,
-        back_painted=build.back_painted,
-        seam_passed=info.back.seam_passed if info.back is not None else None,
-        spine_band=None if info.spine_band is None else info.spine_band.rgb,
-        qa_pass=qa_result.passed if qa_result is not None else None,
-        cost_usd=info.cost_usd,
-    )
-
-    how = {
-        "default": "domyślny wybór; inne strony: --cover-page i --thumbnails",
-        "manual": "wybór ręczny",
-        "vision": "propozycja modelu z wizją"
-        + (f": {selection_info.reason}" if selection_info and selection_info.reason else ""),
-    }[pick.selection]
-    typer.echo(f"Przód: {pick.front.name}; miniatury: {', '.join(info.thumbnails)} ({how}).")
-    minimum = max(settings.spine_text_min_pages, geometry.kdp.spine_text_kdp_min_pages)
-    spine = "tak" if build.spine_text else f"nie (od {minimum} stron)"
-    typer.echo(f"Tekst na grzbiecie: {spine}.")
-    if build.colorized and colorizer is not None:
-        contours = "nałożone kontury 300 DPI" if build.contours_overlay else "kontury z modelu"
-        if build.register_cc is not None:
-            contours = f"obraz dopasowany do szkicu, {contours}"
-        typer.echo(
-            f"Przód pokolorowany ({plural(colorizer.attempts, 'próba', 'próby', 'prób')}, "
-            f"zgodność konturów {build.contour_match:.0%}, {contours})."
-        )
-    else:
-        typer.echo("Przód: szkic bez koloru (--no-color).")
-    if build.back_painted and painter is not None and painter.chosen is not None:
-        seam = painter.seams[-1] if painter.seams else None
-        used = next((s for s in painter.seams if s.passed), seam)
-        seam_text = (
-            f", styk z przodem ΔE {used.max_delta_e:g} (próg {settings.seam_max_delta_e:g})"
-            if used is not None
-            else ""
-        )
-        how = "dorysowane do przodu" if painter.mode == "outpaint" else "z przodem jako wzorem"
-        typer.echo(
-            f"Tył i grzbiet z modelu, {how} ({plural(painter.attempts, 'próba', 'próby', 'prób')}"
-            f"{seam_text})."
-        )
-    if info.spine_band is not None:
-        band = info.spine_band
-        origin = (
-            f"kolor z przodu, {band.share:.1%} okładki"
-            if band.source == "palette"
-            else "kolor z cover.spine_band.color_rgb"
-        )
-        typer.echo(
-            f'Pas na grzbiecie: {hex_color(band.rgb)} ({origin}), szerokość {band.width_in:.3f}" '
-            f'(zakładka {band.overlap_in:g}" z każdej strony), ΔE od tła {band.delta_e:g}.'
-        )
-    if costs is not None:
-        typer.echo(_cover_cost_text(run, info.cost_usd))
-    typer.echo(
-        f"Tytuł w miniaturze {settings.thumbnail_check_px} px: litery {build.title_thumb_px:g} px, "
-        f"kontrast {build.title_contrast:g}:1."
-    )
-    if run.template_info is not None:
-        typer.echo(f"Szablon KDP {run.template.name if run.template else ''}: zgodny z geometrią.")
-    typer.echo(
-        f"CMYK: {run.converter.name} ({cmyk_settings.rendering_intent}), suma farb maks. "
-        f"{result.max_total_ink_pct:g}% (limit {cmyk_settings.max_total_ink_pct}%), "
-        f"zmiana koloru w druku na {area_pct:g}% powierzchni."
-    )
-    if qa_result is not None and qa_result.passed:
-        typer.echo("QA okładki: zaakceptowana.")
-    _warn(warnings)
-    typer.echo(f"Okładka do KDP: {target / files.pdf}")
-    typer.echo(
-        f"Podglądy: {target / files.preview} (strefy), {target / files.proof} (symulacja druku), "
-        f"{target / files.gamut} (zmiany kolorów), {target / files.front} (przód)."
-    )
-    typer.echo(
-        "Pamiętaj: druk różni się od ekranu, więc ostateczną kontrolą kolorów jest egzemplarz "
-        "próbny zamówiony w KDP."
-    )
-    return code
-
-
-def _spend(costs: CostTracker, model: str, usage: Usage) -> None:
-    costs.add("images", model, usage)
-
-
-def _front_info(
-    target: Path, colorizer: FrontColorizer | None, build: CoverBuild | None
-) -> CoverFrontInfo:
-    info = CoverFrontInfo(colorized=build.colorized if build is not None else False)
-    if colorizer is not None:
-        info.provider, info.model = colorizer.provider.name, colorizer.provider.model
-        info.quality, info.aspect, info.prompt = (
-            colorizer.quality,
-            colorizer.aspect,
-            colorizer.prompt,
-        )
-        info.attempts, info.errors, info.usage = (
-            colorizer.attempts,
-            colorizer.errors,
-            colorizer.usage,
-        )
-        info.raw_files = [p.relative_to(target).as_posix() for p in colorizer.raw_files]
-        info.title_band_edges = colorizer.band_edges
-    if build is not None:
-        info.contour_match, info.contours_overlay = build.contour_match, build.contours_overlay
-        info.register_cc = build.register_cc
-        info.title_thumb_px, info.title_contrast = build.title_thumb_px, build.title_contrast
-    return info
-
-
-def _spine_band_info(run: _CoverRun, build: CoverBuild) -> CoverSpineBandInfo | None:
-    band = build.spine_band
-    if band is None:
-        return None
-    overlap = run.config.settings.cover.spine_band.overlap_in
-    return CoverSpineBandInfo(
-        rgb=band.rgb,
-        source=band.source,
-        share=band.share,
-        delta_e=band.delta_e,
-        print_delta_e=band.print_delta_e,
-        width_in=round(run.geometry.spine_in + 2 * overlap, 6),
-        overlap_in=overlap,
-        text_contrast=build.spine_contrast,
-    )
-
-
-def _back_info(
-    target: Path, painter: BackPainter | None, build: CoverBuild | None
-) -> CoverBackInfo | None:
-    if painter is None:
-        return None
-    scene = painter.scene
-    return CoverBackInfo(
-        painted=build.back_painted if build is not None else False,
-        provider=painter.provider.name,
-        model=painter.provider.model,
-        quality=painter.quality,
-        aspect=painter.aspect,
-        mode=painter.mode,
-        overlap_px=painter.overlap_px,
-        prompt=painter.prompt,
-        attempts=painter.attempts,
-        chosen_attempt=painter.chosen,
-        raw_files=[p.relative_to(target).as_posix() for p in painter.raw_files],
-        errors=painter.errors,
-        usage=painter.usage,
-        scene=CoverSceneInfo(
-            horizon=scene.horizon,
-            band_colors=scene.band_colors,
-            background=scene.background,
-            usage=scene.usage,
-        )
-        if scene is not None
-        else None,
-        scene_error=painter.scene_error,
-        edge_colors=painter.edge_colors,
-        seams=[
-            CoverSeamInfo(
-                max_delta_e=s.max_delta_e,
-                horizon_front=s.horizon_front,
-                horizon_back=s.horizon_back,
-                align_shift=s.align_shift,
-                register_cc=s.register_cc,
-                passed=s.passed,
-            )
-            for s in painter.seams
-        ],
-        seam_passed=any(s.passed for s in painter.seams) if painter.seams else None,
-    )
+        _show_plan(cover_plan(config, request, _plan_progress(as_json), _converter), as_json)
+    raise typer.Exit(_cover_code(cover_book(config, request, PROGRESS, _factory(), _converter)))
 
 
 # --- Koszt druku, cena minimalna i tantiemy (FR-16) --------------------------------------------
@@ -3416,12 +1634,7 @@ def aplus(
         config_file=config_file,
     )
     if planned:
-        step_plan = aplus_plan(config, request, PROGRESS)
-        if as_json:
-            typer.echo(step_plan.model_dump_json(indent=2))
-        else:
-            _print_plan(step_plan)
-        raise typer.Exit(ExitCode.OK)
+        _show_plan(aplus_plan(config, request, _plan_progress(as_json)), as_json)
     raise typer.Exit(_aplus_code(aplus_book(config, request, PROGRESS, _factory())))
 
 

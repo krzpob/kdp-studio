@@ -237,6 +237,18 @@ def test_cli_redo_plan_as_json(
     assert len(fake_text_provider.calls) == calls
 
 
-def test_cli_plan_needs_redo(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main([*IDEAS, "--plan"]) == ExitCode.VALIDATION_ERROR
-    assert "--plan działa w ideas tylko z --redo" in capsys.readouterr().err
+def test_cli_plan_of_a_new_book_writes_nothing(
+    fake_text_provider: FakeTextProvider,  # noqa: F811
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """FR-25 UI-6: plan kroku 1 nowej książki, bez wywołań API i bez katalogu książki."""
+    capsys.readouterr()
+    assert main([*IDEAS, "--plan", "--json"]) == ExitCode.OK
+    plan = json.loads(capsys.readouterr().out)  # komunikaty idą na stderr, stdout to JSON
+    assert plan["step"] == "ideas"
+    assert [item["name"] for item in plan["items"]] == ["pomysły", "weryfikacja"]
+    assert plan["book_cost_usd"] == 0
+    assert main([*IDEAS, "--plan", "--no-review-ideas"]) == ExitCode.OK
+    assert "weryfikacja" not in capsys.readouterr().out
+    assert not fake_text_provider.calls
+    assert not Path("output").exists()

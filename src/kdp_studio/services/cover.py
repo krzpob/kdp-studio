@@ -1,0 +1,1092 @@
+"""Usługa okładki (FR-15, FR-25 UI-6): `cover.pdf` w CMYK, podglądy i wpis w manifeście.
+
+`cover_book()` to `kdp-studio cover`: kontrole bez wywołań API (czcionka tytułu, profil
+CMYK, strony, szablon KDP), potem wybór stron modelem z wizją, kolorowanie przodu, tył
+z grzbietem, QA i pliki. `cover_plan()` mówi to samo bez wywołań API i bez zmian w plikach
+(`--plan`, #90). Okładka powstaje od nowa przy każdym uruchomieniu. Części (`cover_setup()`,
+`cover_run()`, `make_cover()`) woła też `generate --cover` pod swoją blokadą.
+
+Profil ICC daje `converter` (domyślnie `cmyk.converter_from`); CLI podaje swój, bo testy
+podmieniają go na konwerter bez profilu.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import partial
+from pathlib import Path
+from typing import Literal
+
+from PIL import Image
+
+from kdp_studio.book_input import CoverInput
+from kdp_studio.characters import image_anchors
+from kdp_studio.config import CMYK_PROFILE_ENV, AppConfig, CmykSettings, ConfigError
+from kdp_studio.models import BookIdeas, BookSpec
+from kdp_studio.observability import (
+    LoggedImageProvider,
+    LoggedVisionProvider,
+    StepTimer,
+    log_event,
+)
+from kdp_studio.pipeline import cmyk
+from kdp_studio.pipeline.book import BookError, find_page, load_ideas, spec_from_manifest
+from kdp_studio.pipeline.cost import CostTracker, format_usd
+from kdp_studio.pipeline.cover import CoverBuild, CoverError, build_cover, front_crop, preview
+from kdp_studio.pipeline.cover_back import EDGE_STRIP_IN, BackPainter
+from kdp_studio.pipeline.cover_band import choose_band, overlap_problem
+from kdp_studio.pipeline.cover_colors import hex_color
+from kdp_studio.pipeline.cover_front import (
+    CoverBudgetError,
+    CoverColorError,
+    FrontColorizer,
+    book_style,
+    color_prompt,
+)
+from kdp_studio.pipeline.cover_geometry import (
+    CoverGeometry,
+    check_template_name,
+    compare_template,
+    measure_template,
+)
+from kdp_studio.pipeline.cover_vision import (
+    CoverQAResult,
+    FrontScene,
+    analyze_front,
+    check_cover,
+    contact_sheet,
+    png_bytes,
+    propose_pages,
+    select_instructions,
+)
+from kdp_studio.pipeline.cover_vision import qa_instructions as cover_qa_instructions
+from kdp_studio.pipeline.fonts import FontError
+from kdp_studio.pipeline.manifest import (
+    CoverBackInfo,
+    CoverCmykInfo,
+    CoverFiles,
+    CoverFrontInfo,
+    CoverInfo,
+    CoverSceneInfo,
+    CoverSeamInfo,
+    CoverSelectionInfo,
+    CoverSpineBandInfo,
+    CoverTemplateInfo,
+    Manifest,
+    ManifestPage,
+    ManifestWriter,
+)
+from kdp_studio.pipeline.output import RAW_DIR, write_bytes_atomic
+from kdp_studio.pipeline.pdf import write_cmyk_pdf
+from kdp_studio.pipeline.plan import Estimator, StepPlan, cover_items
+from kdp_studio.providers.base import ImageProvider, ProviderError, Usage, VisionProvider
+from kdp_studio.services.common import (
+    Request,
+    book_session,
+    check_book_file,
+    check_log_level,
+    image_quality,
+    open_book,
+)
+from kdp_studio.services.errors import BudgetExceededError, DataError, ProviderFailedError
+from kdp_studio.services.fonts import check_glyphs
+from kdp_studio.services.progress import Progress, run_step, warn
+from kdp_studio.services.providers import REGISTRY, ProviderFactory, cost_limit, cost_tracker
+from kdp_studio.validation import plural
+
+_log = logging.getLogger(__name__)
+
+COVER_DIR = "cover"
+
+Converter = Callable[[CmykSettings], cmyk.CmykConverter]
+
+
+# --- Kontrole bez wywołań API --------------------------------------------------------------------
+
+
+def page_ref(value: str, manifest: Manifest) -> ManifestPage:
+    """`7`, `07` albo `page_07` → strona książki."""
+    page = find_page(manifest, value)
+    if page is None:
+        raise DataError(
+            [
+                f"nie ma strony {value!r}: książka ma strony 1–{len(manifest.pages)} "
+                "(podaj numer, np. 07 albo page_07)"
+            ]
+        )
+    return page
+
+
+@dataclass
+class CoverPick:
+    """Strony okładki: przód i miniatury tyłu (tylko gotowe strony)."""
+
+    front: ManifestPage
+    thumbs: list[ManifestPage]
+    selection: Literal["manual", "default", "vision"]
+    available: list[ManifestPage]
+    manual_front: bool
+    manual_thumbs: bool
+
+
+def cover_pages(
+    target: Path,
+    manifest: Manifest,
+    cover_page: str | None,
+    thumbnails: str | None,
+    count: int,
+) -> CoverPick:
+    """Strona na przód i miniatury tyłu; tylko gotowe strony (`ok` z plikiem PNG)."""
+
+    def ready(page: ManifestPage) -> bool:
+        return page.status == "ok" and (target / f"{page.name}.png").is_file()
+
+    available = [p for p in manifest.pages if ready(p)]
+    errors = []
+    if cover_page:
+        front = page_ref(cover_page, manifest)
+    elif available:
+        front = available[0]
+    else:
+        raise DataError([f"brak gotowych stron: najpierw kdp-studio finalize {target}"])
+    if not ready(front):
+        errors.append(f"{front.name} nie jest gotowa (status {front.status})")
+    if thumbnails:
+        thumbs = [page_ref(v, manifest) for v in thumbnails.split(",") if v.strip()]
+        if not 3 <= len(thumbs) <= 4:
+            errors.append("--thumbnails: podaj 3 albo 4 strony, np. 03,12,21")
+        names = [p.name for p in thumbs]
+        if len(set(names)) != len(names) or front.name in names:
+            errors.append("--thumbnails: strony muszą być różne i inne niż przód")
+        errors += [f"{p.name} nie jest gotowa (status {p.status})" for p in thumbs if not ready(p)]
+    else:
+        rest = [p for p in available if p.name != front.name]
+        if len(rest) < count:
+            errors.append(f"za mało gotowych stron na {count} miniatury")
+        step = len(rest) / max(count, 1)
+        thumbs = [rest[int(step * i + step / 2)] for i in range(count)] if rest else []
+    if errors:
+        raise DataError(errors)
+    selection: Literal["manual", "default"] = "manual" if cover_page or thumbnails else "default"
+    return CoverPick(front, thumbs, selection, available, bool(cover_page), bool(thumbnails))
+
+
+def cover_template(template: Path, geometry: CoverGeometry, config: AppConfig) -> CoverTemplateInfo:
+    """Kontrola szablonu KDP; rozbieżność to błąd danych."""
+    if not template.is_file():
+        raise DataError([f"brak pliku szablonu {template}"])
+    settings = config.settings.cover
+    problems = check_template_name(template, geometry)
+    if not problems:  # nazwa już mówi, że szablon jest dla innej książki: bez pomiaru
+        try:
+            measure = measure_template(template, geometry, settings.template_colors)
+        except OSError as e:
+            raise DataError([f"nie można odczytać szablonu {template}: {e}"]) from e
+        problems = compare_template(measure, geometry, settings.template_tolerance_in)
+    if problems:
+        raise DataError([f"szablon KDP {template.name} nie pasuje do książki:", *problems])
+    return CoverTemplateInfo(file=str(template))
+
+
+@dataclass
+class CoverSetup:
+    """Ustawienia okładki sprawdzane przed pierwszym wywołaniem API (czcionka, profil CMYK)."""
+
+    converter: cmyk.CmykConverter
+    color: bool
+    select: bool
+    qa: bool
+    back_text: bool
+    spine_band: bool
+    quality: str
+
+    @property
+    def needs_vision(self) -> bool:
+        """Model z wizją: ocena przodu do tła tyłu (przy kolorze), wybór stron, QA."""
+        return self.color or self.select or self.qa
+
+
+def cmyk_settings(settings: CmykSettings) -> CmykSettings:
+    """Profil ICC z KDP_STUDIO_CMYK_PROFILE (.env) ma pierwszeństwo przed settings.yaml.
+
+    Własny profil (np. Adobe SWOP v2, którego nie wolno dołączyć do repozytorium) ma inną
+    ścieżkę na każdym komputerze, więc trzyma się go poza konfiguracją w repozytorium.
+    """
+    path = os.environ.get(CMYK_PROFILE_ENV, "").strip()
+    if not path:
+        return settings
+    return settings.model_copy(update={"profile": path})
+
+
+def cover_setup(
+    config: AppConfig,
+    color: bool | None,
+    select_pages: bool | None,
+    qa: bool | None,
+    back_text: bool | None,
+    spine_band: bool | None,
+    quality: str,
+    converter: Converter = cmyk.converter_from,
+    manual: bool = False,
+) -> CoverSetup:
+    """Flagi okładki (domyślnie z settings.yaml) i kontrole bez wywołań API."""
+    settings = config.settings.cover
+    if not settings.title_font_path.is_file():
+        raise DataError([f"brak czcionki tytułu {settings.title_font_path} (cover.title_font)"])
+    band = settings.spine_band.enabled if spine_band is None else spine_band
+    problem = overlap_problem(config.settings.kdp_cover, settings) if band else None
+    if problem is not None:
+        raise DataError([problem])
+    try:
+        converted = converter(cmyk_settings(settings.cmyk))
+    except cmyk.CmykError as e:
+        raise DataError([str(e)]) from e
+    return CoverSetup(
+        converter=converted,
+        color=settings.colorize if color is None else color,
+        select=(settings.select_pages if select_pages is None else select_pages) and not manual,
+        qa=settings.qa if qa is None else qa,
+        back_text=settings.back_text if back_text is None else back_text,
+        spine_band=band,
+        quality=quality,
+    )
+
+
+def cover_geometry(config: AppConfig, manifest: Manifest) -> CoverGeometry:
+    """Geometria okładki; liczba stron do grzbietu z `interior.pdf` (FR-22), jeśli powstał."""
+    layout = manifest.layout
+    interior = manifest.interior
+    return CoverGeometry(
+        trim_in=layout.trim_in,
+        pages_in_book=layout.pages_in_book if interior is None else interior.pages,
+        kdp=config.settings.kdp_cover,
+        key_margin_in=config.settings.cover.key_margin_in,
+        dpi=layout.dpi,
+    )
+
+
+def cover_texts(target: Path, back_text: bool) -> str:
+    """Teksty okładki z metadanych (tytuł, podtytuł i opis na tyle) do kontroli znaków."""
+    try:
+        book = load_ideas(target).book
+    except BookError as e:
+        raise DataError(e.errors) from e
+    return "\n".join([book.title, book.subtitle, book.description if back_text else ""])
+
+
+# --- Przebieg ----------------------------------------------------------------------------------
+
+
+@dataclass
+class CoverRun:
+    """Wszystko, czego potrzebuje `make_cover`; dostawcy tworzeni przed pierwszym wywołaniem."""
+
+    target: Path
+    writer: ManifestWriter
+    geometry: CoverGeometry
+    config: AppConfig
+    converter: cmyk.CmykConverter
+    pick: CoverPick
+    ideas: BookIdeas
+    spec: BookSpec
+    progress: Progress
+    template: Path | None = None
+    template_info: CoverTemplateInfo | None = None
+    colorizer: FrontColorizer | None = None
+    painter: BackPainter | None = None
+    vision: VisionProvider | None = None
+    select: bool = False  # propozycja stron modelem z wizją
+    qa: bool = False
+    back_text: bool = False
+    costs: CostTracker | None = None
+    cost_start: float = 0.0  # wydatki uruchomienia przed okładką (generate --cover)
+
+
+def _spend(costs: CostTracker, model: str, usage: Usage) -> None:
+    costs.add("images", model, usage)
+
+
+def _analyze_front(
+    vision: VisionProvider, bands: int, costs: CostTracker, front: Image.Image
+) -> FrontScene:
+    scene = analyze_front(vision, front, bands)
+    costs.add("qa", vision.model, scene.usage)
+    return scene
+
+
+def cover_run(
+    target: Path,
+    writer: ManifestWriter,
+    config: AppConfig,
+    geometry: CoverGeometry,
+    setup: CoverSetup,
+    pick: CoverPick,
+    images: ImageProvider | None,
+    vision: VisionProvider | None,
+    costs: CostTracker | None,
+    progress: Progress,
+    template: Path | None = None,
+    template_info: CoverTemplateInfo | None = None,
+) -> CoverRun:
+    """Złożenie okładki z gotowymi (opakowanymi w log) dostawcami; bez wywołań API."""
+    settings = config.settings
+    try:
+        ideas = load_ideas(target)
+    except BookError as e:
+        raise DataError(e.errors) from e
+    spec = spec_from_manifest(writer.manifest)
+    run = CoverRun(
+        target=target,
+        writer=writer,
+        geometry=geometry,
+        config=config,
+        converter=setup.converter,
+        pick=pick,
+        ideas=ideas,
+        spec=spec,
+        progress=progress,
+        template=template,
+        template_info=template_info,
+        vision=vision,
+        select=setup.select,
+        qa=setup.qa,
+        back_text=setup.back_text,
+        costs=costs,
+        cost_start=costs.spent if costs is not None else 0.0,
+    )
+    if images is not None and costs is not None:
+        raw_dir = target / COVER_DIR / RAW_DIR
+        spend = partial(_spend, costs, images.model)
+        run.colorizer = FrontColorizer(
+            provider=images,
+            quality=setup.quality,
+            prompt=color_prompt(spec, config),
+            settings=settings.cover,
+            raw_dir=raw_dir,
+            over_budget=costs.over_budget,
+            spend=spend,
+        )
+        assert vision is not None
+        run.painter = BackPainter(
+            provider=images,
+            quality=setup.quality,
+            style=book_style(spec, config),
+            theme=image_anchors(ideas.theme_anchors, run.spec.characters),
+            settings=settings.cover,
+            geometry=geometry,
+            raw_dir=raw_dir,
+            analyze=partial(_analyze_front, vision, settings.cover.seam_bands, costs),
+            choose_band=partial(
+                choose_band,
+                rect=geometry.spine_band_px(settings.cover.spine_band.overlap_in),
+                strip_px=max(2, round(EDGE_STRIP_IN * geometry.dpi)),
+                settings=settings.cover,
+                print_delta=partial(
+                    cmyk.print_delta_e,
+                    converter=setup.converter,
+                    max_ink_pct=settings.cover.cmyk.max_total_ink_pct,
+                ),
+            )
+            if setup.spine_band
+            else None,
+            over_budget=costs.over_budget,
+            spend=spend,
+        )
+    return run
+
+
+@dataclass(frozen=True)
+class CoverResult:
+    status: Literal["ok", "qa_failed", "failed"]
+    pdf: str | None  # ścieżka cover.pdf względem książki; None: okładka nie powstała
+    front_page: str
+    thumbnails: list[str]
+    cost_usd: float  # koszt okładki
+    warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)  # nieudana okładka albo QA, z podpowiedzią
+    fatal: bool = False  # błąd krytyczny dostawcy (w CLI kod 4)
+    budget_exceeded: bool = False  # limit kosztu książki (kod 3)
+
+    @property
+    def complete(self) -> bool:
+        return self.status == "ok" and not self.errors
+
+
+def _propose_cover_pages(run: CoverRun) -> CoverSelectionInfo | None:
+    """Propozycja stron modelem z wizją; strony podane ręcznie zostają. Błąd niekrytyczny:
+    wybór domyślny z ostrzeżeniem (None)."""
+    assert run.vision is not None and run.costs is not None
+    pick, target = run.pick, run.target
+    numbers = {p.name: i for i, p in enumerate(run.writer.manifest.pages, start=1)}
+    by_number = {i: p for i, p in enumerate(run.writer.manifest.pages, start=1)}
+    excluded = {p.name for p in pick.thumbs} if pick.manual_thumbs else set()
+    on_sheet = [p for p in pick.available if p.name not in excluded]
+    settings = run.config.settings.cover
+    sheet = contact_sheet(
+        [(numbers[p.name], target / f"{p.name}.png") for p in on_sheet], settings.title_font_path
+    )
+    path = target / COVER_DIR / RAW_DIR / "contact_sheet.png"
+    write_bytes_atomic(path, png_bytes(sheet))
+    if run.costs.over_budget():
+        raise CoverBudgetError("przekroczony limit kosztu przed wyborem stron okładki")
+    count = 0 if pick.manual_thumbs else len(pick.thumbs)
+    fixed_front = numbers[pick.front.name] if pick.manual_front else None
+    run.progress.info(f"Wybieram strony okładki ({run.vision.name}, {run.vision.model})…")
+    try:
+        choice = propose_pages(
+            run.vision,
+            sheet,
+            select_instructions(run.spec, run.config, run.ideas.book.title, count, fixed_front),
+            [numbers[p.name] for p in on_sheet],
+            count,
+            fixed_front,
+            numbers[pick.front.name],
+            [] if pick.manual_thumbs else [numbers[p.name] for p in pick.thumbs],
+        )
+    except ProviderError as e:
+        if e.fatal:
+            raise
+        warn(
+            run.progress,
+            [f"propozycja stron modelem z wizją nie powiodła się ({e}); wybór domyślny"],
+        )
+        return None
+    run.costs.add("qa", run.vision.model, choice.usage)
+    pick.front = by_number[choice.front]
+    if not pick.manual_thumbs:
+        pick.thumbs = [by_number[n] for n in choice.thumbnails]
+    pick.selection = "vision"
+    return CoverSelectionInfo(
+        model=run.vision.model,
+        reason=choice.reason,
+        contact_sheet=path.relative_to(target).as_posix(),
+        usage=choice.usage,
+        warnings=choice.warnings,
+    )
+
+
+@dataclass(frozen=True)
+class _QaOutcome:
+    result: CoverQAResult | None
+    error: str | None
+    usage: Usage | None
+    fatal: bool = False
+    budget: bool = False
+
+    @property
+    def passed(self) -> bool:
+        return self.error is None and (self.result is None or self.result.passed)
+
+
+def _cover_qa(run: CoverRun, rgb: Image.Image, build: CoverBuild) -> _QaOutcome:
+    """QA gotowej okładki (`--qa`)."""
+    assert run.vision is not None and run.costs is not None
+    if run.costs.over_budget():
+        return _QaOutcome(None, "przekroczony limit kosztu przed QA okładki", None, budget=True)
+    ideas = {idea.id: idea for idea in run.ideas.pages}
+    book = run.ideas.book
+    instructions = cover_qa_instructions(
+        book.title,
+        book.subtitle,
+        build.spine_text,
+        build.back_text,
+        ideas.get(run.pick.front.idea_id),
+        spine_band=build.spine_band is not None,
+    )
+    run.progress.info("Sprawdzam okładkę (QA)…")
+    try:
+        result, usage = check_cover(run.vision, rgb, instructions)
+    except ProviderError as e:
+        return _QaOutcome(None, str(e), None, fatal=e.fatal)
+    run.costs.add("qa", run.vision.model, usage)
+    return _QaOutcome(result, None, usage)
+
+
+def _cover_cost_text(run: CoverRun, cost: float) -> str:
+    """Koszt okładki i, przy osobnym `cover`, koszt całej książki względem limitu (FR-10)."""
+    costs = run.costs
+    text = f"Koszt okładki: {format_usd(cost)}"
+    if costs is not None:
+        text += f"; książka: {format_usd(costs.total)} z limitu {format_usd(costs.limit_usd)}"
+    return f"{text}."
+
+
+def _record_failed_cover(
+    run: CoverRun, error: Exception, selection_info: CoverSelectionInfo | None
+) -> float:
+    """Nieudana okładka w manifeście, z kosztem wywołań modeli doliczonym do książki."""
+    costs, pick = run.costs, run.pick
+    cost = costs.spent - run.cost_start if costs is not None else 0.0
+    run.writer.manifest.cover = CoverInfo(
+        status="failed",
+        error=str(error),
+        geometry=run.geometry.summary(),
+        front_page=pick.front.name,
+        thumbnails=[p.name for p in pick.thumbs],
+        selection=pick.selection,
+        selection_info=selection_info,
+        title=run.ideas.book.title,
+        subtitle=run.ideas.book.subtitle,
+        spine_text=False,
+        front=_front_info(run.target, run.colorizer, None),
+        back=_back_info(run.target, run.painter, None),
+        cost_usd=round(cost, 6),
+    )
+    run.writer.manifest.cost_usd = round(run.writer.manifest.cost_usd + cost, 6)
+    run.writer.save()
+    if costs is not None:
+        run.progress.info(_cover_cost_text(run, cost))
+    return cost
+
+
+def make_cover(run: CoverRun) -> CoverResult:
+    """Okładka z przygotowanego przebiegu, bez blokady (w `generate` pod wspólną).
+
+    Błąd układu albo czcionki to DataError (po zapisaniu kosztu, jeśli już coś wydano)."""
+    target, writer, geometry, config = run.target, run.writer, run.geometry, run.config
+    colorizer, painter, costs, pick = run.colorizer, run.painter, run.costs, run.pick
+    progress = run.progress
+    settings = config.settings.cover
+    title, subtitle = run.ideas.book.title, run.ideas.book.subtitle
+    width_in, height_in = geometry.size_in
+    width_px, height_px = geometry.size_px
+    progress.info(
+        f'Okładka: {width_in:.3f}" × {height_in:.3f}" ({width_px} × {height_px} px, '
+        f'{geometry.dpi} DPI), grzbiet {geometry.spine_in:.4f}" '
+        f"({plural(geometry.pages_in_book, 'strona', 'strony', 'stron')})."
+    )
+    selection_info = None
+    try:
+        if run.select:
+            selection_info = _propose_cover_pages(run)
+        if colorizer is not None:
+            # Scena strony na przód znana dopiero po wyborze stron (model z wizją albo ręcznie).
+            ideas = {idea.id: idea for idea in run.ideas.pages}
+            front_idea = ideas.get(pick.front.idea_id)
+            colorizer.prompt = color_prompt(
+                run.spec, config, front_idea.scene if front_idea is not None else None
+            )
+            limit = (
+                f"limit książki {format_usd(costs.limit_usd)}, wydano dotąd "
+                f"{format_usd(costs.total)}"
+                if costs is not None
+                else "bez limitu"
+            )
+            progress.info(
+                f"Koloruję przód ({colorizer.provider.name}, {colorizer.provider.model}, jakość "
+                f"{colorizer.quality}, {limit})…"
+            )
+        build = build_cover(
+            geometry,
+            settings,
+            target / f"{pick.front.name}.png",
+            [target / f"{p.name}.png" for p in pick.thumbs],
+            title,
+            subtitle,
+            colorize=colorizer,
+            paint_back=painter,
+            back_text=run.ideas.book.description if run.back_text else None,
+            spine_band=None if painter is None else lambda: painter.band,
+        )
+    except (CoverColorError, CoverBudgetError, ProviderError) as e:
+        cost = _record_failed_cover(run, e, selection_info)
+        return CoverResult(
+            status="failed",
+            pdf=None,
+            front_page=pick.front.name,
+            thumbnails=[p.name for p in pick.thumbs],
+            cost_usd=cost,
+            errors=[f"okładka: {e}", f"spróbuj ponownie: kdp-studio cover {target}"],
+            fatal=isinstance(e, ProviderError),
+            budget_exceeded=isinstance(e, CoverBudgetError),
+        )
+    except (CoverError, FontError) as e:
+        # Błąd układu może przyjść już po kolorowaniu i wyborze stron: wydane pieniądze
+        # muszą trafić do kosztu książki (FR-10), inaczej następne uruchomienie liczy za mało.
+        if costs is not None and costs.spent > run.cost_start:
+            _record_failed_cover(run, e, selection_info)
+        raise DataError([f"okładka: {e}"]) from e
+    out = target / COVER_DIR
+    out.mkdir(exist_ok=True)
+    rgb = cmyk.rgb_preview(build.layers.color, build.layers.black, build.layers.paper)
+    qa = _cover_qa(run, rgb, build) if run.qa else _QaOutcome(None, None, None)
+    result = cmyk.compose_cmyk(
+        build.layers.color,
+        build.layers.black,
+        build.layers.paper,
+        run.converter,
+        settings.cmyk.max_total_ink_pct,
+    )
+    proof = run.converter.to_rgb(result.image)
+    gamut, changed = cmyk.gamut_map(rgb, proof, settings.cmyk.gamut_warn_delta_e)
+    area_pct = round(float(changed.mean() * 100), 2)
+    left, top, right, bottom = build.placements["title"]
+    title_changed = float(changed[top:bottom, left:right].mean() * 100) if right > left else 0.0
+    warnings = list(build.warnings)
+    if selection_info is not None:
+        warnings += selection_info.warnings
+    if colorizer is not None:
+        warnings += colorizer.warnings
+    if painter is not None:
+        warnings += painter.warnings
+    if area_pct > settings.cmyk.gamut_warn_area_pct:
+        warnings.append(
+            f"kolory zmienią się w druku na {area_pct:g}% powierzchni "
+            f"(ΔE > {settings.cmyk.gamut_warn_delta_e:g}); obejrzyj {COVER_DIR}/cover_gamut.png"
+        )
+    if title_changed > 1.0:
+        warnings.append("kolory tytułu zmienią się w druku; obejrzyj cover_gamut.png")
+    if qa.result is not None and not qa.result.passed:
+        warnings.append(f"QA odrzuciła okładkę: {qa.result.summary()}")
+    if qa.error is not None:
+        warnings.append(f"QA okładki nie powiodła się: {qa.error}")
+
+    files = CoverFiles(
+        pdf=f"{COVER_DIR}/cover.pdf",
+        png=f"{COVER_DIR}/cover.png",
+        front=f"{COVER_DIR}/front.png",
+        proof=f"{COVER_DIR}/cover_proof.png",
+        gamut=f"{COVER_DIR}/cover_gamut.png",
+        preview=f"{COVER_DIR}/cover_preview.png",
+    )
+    dpi = (geometry.dpi, geometry.dpi)
+    write_cmyk_pdf(target / files.pdf, result.image, geometry.size_in, geometry.bleed)
+    rgb.save(target / files.png, dpi=dpi)
+    front_crop(rgb, geometry).save(target / files.front, dpi=dpi)
+    proof.save(target / files.proof, dpi=dpi)
+    gamut.save(target / files.gamut, dpi=dpi)
+    preview(rgb, geometry, run.template).save(target / files.preview, dpi=dpi)
+
+    cmyk_config = settings.cmyk
+    profile_path = cmyk_config.profile_path
+    info = CoverInfo(
+        status="ok" if qa.passed else "qa_failed",
+        geometry=geometry.summary(),
+        front_page=pick.front.name,
+        thumbnails=[p.name for p in pick.thumbs],
+        selection=pick.selection,
+        selection_info=selection_info,
+        title=title,
+        subtitle=subtitle,
+        spine_text=build.spine_text,
+        placements=build.placements,
+        template=run.template_info,
+        front=_front_info(target, colorizer, build),
+        back=_back_info(target, painter, build),
+        spine_band=_spine_band_info(run, build),
+        back_text=build.back_text,
+        qa=qa.result,
+        qa_error=qa.error,
+        qa_usage=qa.usage,
+        cmyk=CoverCmykInfo(
+            profile=run.converter.name,
+            profile_file=str(profile_path) if profile_path is not None else None,
+            profile_sha256=run.converter.sha256,
+            rendering_intent=cmyk_config.rendering_intent,
+            black_point_compensation=cmyk_config.black_point_compensation,
+            max_total_ink_limit_pct=cmyk_config.max_total_ink_pct,
+            max_total_ink_pct=result.max_total_ink_pct,
+            ink_limited_pct=result.ink_limited_pct,
+            gamut_warn_delta_e=cmyk_config.gamut_warn_delta_e,
+            gamut_area_pct=area_pct,
+            title_gamut_warning=title_changed > 1.0,
+        ),
+        files=files,
+        warnings=warnings,
+        cost_usd=round(costs.spent - run.cost_start, 6) if costs is not None else 0.0,
+    )
+    writer.manifest.cover = info
+    writer.manifest.cost_usd = round(writer.manifest.cost_usd + info.cost_usd, 6)
+    writer.save()
+    log_event(
+        _log,
+        logging.INFO,
+        "cover_done",
+        front_page=pick.front.name,
+        thumbnails=info.thumbnails,
+        selection=pick.selection,
+        spine_text=build.spine_text,
+        geometry=info.geometry,
+        max_total_ink_pct=result.max_total_ink_pct,
+        gamut_area_pct=area_pct,
+        warnings=warnings,
+        colorized=build.colorized,
+        contour_match=build.contour_match,
+        back_painted=build.back_painted,
+        seam_passed=info.back.seam_passed if info.back is not None else None,
+        spine_band=None if info.spine_band is None else info.spine_band.rgb,
+        qa_pass=qa.result.passed if qa.result is not None else None,
+        cost_usd=info.cost_usd,
+    )
+    _report(run, info, build, selection_info, result, area_pct, qa.result)
+    warn(progress, warnings)
+    progress.info(f"Okładka do KDP: {target / files.pdf}")
+    progress.info(
+        f"Podglądy: {target / files.preview} (strefy), {target / files.proof} (symulacja druku), "
+        f"{target / files.gamut} (zmiany kolorów), {target / files.front} (przód)."
+    )
+    progress.info(
+        "Pamiętaj: druk różni się od ekranu, więc ostateczną kontrolą kolorów jest egzemplarz "
+        "próbny zamówiony w KDP."
+    )
+    errors = [] if not (qa.fatal or qa.budget) else [f"QA okładki: {qa.error}"]
+    return CoverResult(
+        status=info.status,
+        pdf=files.pdf,
+        front_page=info.front_page,
+        thumbnails=info.thumbnails,
+        cost_usd=info.cost_usd,
+        warnings=warnings,
+        errors=errors,
+        fatal=qa.fatal,
+        budget_exceeded=qa.budget,
+    )
+
+
+def _report(
+    run: CoverRun,
+    info: CoverInfo,
+    build: CoverBuild,
+    selection_info: CoverSelectionInfo | None,
+    result: cmyk.CmykResult,
+    area_pct: float,
+    qa_result: CoverQAResult | None,
+) -> None:
+    progress, pick, settings = run.progress, run.pick, run.config.settings.cover
+    colorizer, painter, geometry = run.colorizer, run.painter, run.geometry
+    how = {
+        "default": "domyślny wybór; inne strony: --cover-page i --thumbnails",
+        "manual": "wybór ręczny",
+        "vision": "propozycja modelu z wizją"
+        + (f": {selection_info.reason}" if selection_info and selection_info.reason else ""),
+    }[pick.selection]
+    progress.info(f"Przód: {pick.front.name}; miniatury: {', '.join(info.thumbnails)} ({how}).")
+    minimum = max(settings.spine_text_min_pages, geometry.kdp.spine_text_kdp_min_pages)
+    spine = "tak" if build.spine_text else f"nie (od {minimum} stron)"
+    progress.info(f"Tekst na grzbiecie: {spine}.")
+    if build.colorized and colorizer is not None:
+        contours = "nałożone kontury 300 DPI" if build.contours_overlay else "kontury z modelu"
+        if build.register_cc is not None:
+            contours = f"obraz dopasowany do szkicu, {contours}"
+        progress.info(
+            f"Przód pokolorowany ({plural(colorizer.attempts, 'próba', 'próby', 'prób')}, "
+            f"zgodność konturów {build.contour_match:.0%}, {contours})."
+        )
+    else:
+        progress.info("Przód: szkic bez koloru (--no-color).")
+    if build.back_painted and painter is not None and painter.chosen is not None:
+        seam = painter.seams[-1] if painter.seams else None
+        used = next((s for s in painter.seams if s.passed), seam)
+        seam_text = (
+            f", styk z przodem ΔE {used.max_delta_e:g} (próg {settings.seam_max_delta_e:g})"
+            if used is not None
+            else ""
+        )
+        how = "dorysowane do przodu" if painter.mode == "outpaint" else "z przodem jako wzorem"
+        progress.info(
+            f"Tył i grzbiet z modelu, {how} ({plural(painter.attempts, 'próba', 'próby', 'prób')}"
+            f"{seam_text})."
+        )
+    if info.spine_band is not None:
+        band = info.spine_band
+        origin = (
+            f"kolor z przodu, {band.share:.1%} okładki"
+            if band.source == "palette"
+            else "kolor z cover.spine_band.color_rgb"
+        )
+        progress.info(
+            f'Pas na grzbiecie: {hex_color(band.rgb)} ({origin}), szerokość {band.width_in:.3f}" '
+            f'(zakładka {band.overlap_in:g}" z każdej strony), ΔE od tła {band.delta_e:g}.'
+        )
+    if run.costs is not None:
+        progress.info(_cover_cost_text(run, info.cost_usd))
+    progress.info(
+        f"Tytuł w miniaturze {settings.thumbnail_check_px} px: litery {build.title_thumb_px:g} px, "
+        f"kontrast {build.title_contrast:g}:1."
+    )
+    if run.template_info is not None:
+        name = run.template.name if run.template else ""
+        progress.info(f"Szablon KDP {name}: zgodny z geometrią.")
+    cmyk_config = settings.cmyk
+    progress.info(
+        f"CMYK: {run.converter.name} ({cmyk_config.rendering_intent}), suma farb maks. "
+        f"{result.max_total_ink_pct:g}% (limit {cmyk_config.max_total_ink_pct}%), "
+        f"zmiana koloru w druku na {area_pct:g}% powierzchni."
+    )
+    if qa_result is not None and qa_result.passed:
+        progress.info("QA okładki: zaakceptowana.")
+
+
+def _front_info(
+    target: Path, colorizer: FrontColorizer | None, build: CoverBuild | None
+) -> CoverFrontInfo:
+    info = CoverFrontInfo(colorized=build.colorized if build is not None else False)
+    if colorizer is not None:
+        info.provider, info.model = colorizer.provider.name, colorizer.provider.model
+        info.quality, info.aspect, info.prompt = (
+            colorizer.quality,
+            colorizer.aspect,
+            colorizer.prompt,
+        )
+        info.attempts, info.errors, info.usage = (
+            colorizer.attempts,
+            colorizer.errors,
+            colorizer.usage,
+        )
+        info.raw_files = [p.relative_to(target).as_posix() for p in colorizer.raw_files]
+        info.title_band_edges = colorizer.band_edges
+    if build is not None:
+        info.contour_match, info.contours_overlay = build.contour_match, build.contours_overlay
+        info.register_cc = build.register_cc
+        info.title_thumb_px, info.title_contrast = build.title_thumb_px, build.title_contrast
+    return info
+
+
+def _spine_band_info(run: CoverRun, build: CoverBuild) -> CoverSpineBandInfo | None:
+    band = build.spine_band
+    if band is None:
+        return None
+    overlap = run.config.settings.cover.spine_band.overlap_in
+    return CoverSpineBandInfo(
+        rgb=band.rgb,
+        source=band.source,
+        share=band.share,
+        delta_e=band.delta_e,
+        print_delta_e=band.print_delta_e,
+        width_in=round(run.geometry.spine_in + 2 * overlap, 6),
+        overlap_in=overlap,
+        text_contrast=build.spine_contrast,
+    )
+
+
+def _back_info(
+    target: Path, painter: BackPainter | None, build: CoverBuild | None
+) -> CoverBackInfo | None:
+    if painter is None:
+        return None
+    scene = painter.scene
+    return CoverBackInfo(
+        painted=build.back_painted if build is not None else False,
+        provider=painter.provider.name,
+        model=painter.provider.model,
+        quality=painter.quality,
+        aspect=painter.aspect,
+        mode=painter.mode,
+        overlap_px=painter.overlap_px,
+        prompt=painter.prompt,
+        attempts=painter.attempts,
+        chosen_attempt=painter.chosen,
+        raw_files=[p.relative_to(target).as_posix() for p in painter.raw_files],
+        errors=painter.errors,
+        usage=painter.usage,
+        scene=CoverSceneInfo(
+            horizon=scene.horizon,
+            band_colors=scene.band_colors,
+            background=scene.background,
+            usage=scene.usage,
+        )
+        if scene is not None
+        else None,
+        scene_error=painter.scene_error,
+        edge_colors=painter.edge_colors,
+        seams=[
+            CoverSeamInfo(
+                max_delta_e=s.max_delta_e,
+                horizon_front=s.horizon_front,
+                horizon_back=s.horizon_back,
+                align_shift=s.align_shift,
+                register_cc=s.register_cc,
+                passed=s.passed,
+            )
+            for s in painter.seams
+        ],
+        seam_passed=any(s.passed for s in painter.seams) if painter.seams else None,
+    )
+
+
+# --- Usługa dla CLI i UI ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class CoverRequest(Request):
+    """Z `values` liczą się `image_provider`, `log_level` i sekcja `cover` (strony, szablon,
+    kolor, wybór stron, tekst na tyle, pas na grzbiecie, QA, jakość, limit kosztu)."""
+
+    book: Path
+
+
+@dataclass
+class _Setup:
+    config: AppConfig  # już dla rynku książki (czcionka tytułu, FR-19)
+    writer: ManifestWriter
+    section: CoverInput
+    image_provider: str | None
+    geometry: CoverGeometry
+    pick: CoverPick
+    setup: CoverSetup
+    template: Path | None
+    template_info: CoverTemplateInfo | None
+
+
+def _setup(
+    config: AppConfig, request: CoverRequest, progress: Progress, converter: Converter
+) -> _Setup:
+    """Kontrole bez wywołań API, wspólne dla kroku i planu."""
+    resolved = request.resolve(config)
+    if resolved.file is not None:
+        progress.info(f"Plik parametrów książki: {resolved.file.path}")
+    inp = resolved.input
+    section = inp.cover or CoverInput()
+    check_log_level(config, inp.log_level)
+    book = request.book
+    cover_page = None if section.page is None else str(section.page)
+    thumbnails = None if section.thumbnails is None else ",".join(map(str, section.thumbnails))
+    template = None if section.template is None else Path(section.template)
+    writer = open_book(book)
+    manifest = writer.manifest
+    check_book_file(resolved, manifest)
+    config = config.for_market(manifest.input.market)  # czcionka tytułu rynku (FR-19)
+    settings = config.settings
+    geometry = cover_geometry(config, manifest)
+    previous = manifest.cover
+    pages_in_book = geometry.pages_in_book
+    if previous is not None and previous.geometry.get("pages_in_book") != pages_in_book:
+        warn(
+            progress,
+            [
+                f"poprzednia okładka była dla {previous.geometry.get('pages_in_book')} stron, "
+                f"a książka ma {pages_in_book}: powstaje nowa"
+            ],
+        )
+    pick = cover_pages(book, manifest, cover_page, thumbnails, settings.cover.thumbnails)
+    template_info = cover_template(template, geometry, config) if template else None
+    setup = cover_setup(
+        config,
+        section.color,
+        section.select_pages,
+        section.qa,
+        section.back_text,
+        section.spine_band,
+        image_quality(config, section.image_quality),
+        converter,
+        manual=bool(cover_page and thumbnails),
+    )
+    check_glyphs(config, manifest.input.market, "cover", cover_texts(book, setup.back_text))
+    if manifest.status != "completed":
+        warn(
+            progress,
+            [f"książka nie jest gotowa (status {manifest.status}); okładka z gotowych stron"],
+        )
+    return _Setup(
+        config,
+        writer,
+        section,
+        inp.image_provider,
+        geometry,
+        pick,
+        setup,
+        template,
+        template_info,
+    )
+
+
+def cover_book(
+    config: AppConfig,
+    request: CoverRequest,
+    progress: Progress,
+    factory: ProviderFactory = REGISTRY,
+    converter: Converter = cmyk.converter_from,
+) -> CoverResult:
+    """Cała okładka pod blokadą książki. Błąd krytyczny dostawcy i limit kosztu to wyjątki
+    po zapisaniu manifestu; nieudane kolorowanie albo odrzucenie przez QA to wynik
+    z `complete` False."""
+    resolved = request.resolve(config)
+    level = check_log_level(config, resolved.input.log_level)
+    s = _setup(config, request, progress, converter)
+    settings = s.config.settings
+    images: ImageProvider | None = None
+    vision: VisionProvider | None = None
+    try:
+        if s.setup.color:
+            images = factory.image(
+                s.image_provider or settings.providers.image, settings.models.image
+            )
+        if s.setup.needs_vision:
+            vision = factory.vision(settings.providers.vision, settings.models.vision)
+    except ConfigError as e:
+        raise DataError([str(e)]) from e
+    manifest = s.writer.manifest
+    models = [p.model for p in (images, vision) if p is not None]
+    costs = (
+        cost_tracker(s.config, s.section.max_cost, models, manifest.cost_usd) if models else None
+    )
+    prices = settings.api_pricing.models
+    run = cover_run(
+        request.book,
+        s.writer,
+        s.config,
+        s.geometry,
+        s.setup,
+        s.pick,
+        None if images is None else LoggedImageProvider(images, prices.get(images.model)),
+        None if vision is None else LoggedVisionProvider(vision, prices.get(vision.model)),
+        costs,
+        progress,
+        s.template,
+        s.template_info,
+    )
+    with book_session(request.book, level):
+        with run_step(progress, StepTimer(), "cover", run.costs):
+            result = make_cover(run)
+        if result.fatal:
+            raise ProviderFailedError(result.errors)
+        if result.budget_exceeded:
+            raise BudgetExceededError(result.errors)
+    return result
+
+
+def cover_plan(
+    config: AppConfig,
+    request: CoverRequest,
+    progress: Progress,
+    converter: Converter = cmyk.converter_from,
+) -> StepPlan:
+    """Plan okładki (#90): te same kontrole co krok, bez wywołań API i bez zapisu. Okładka
+    powstaje od nowa przy każdym uruchomieniu."""
+    s = _setup(config, request, progress, converter)
+    setup, pick = s.setup, s.pick
+    settings = s.config.settings
+    image = settings.models.image if setup.color else None
+    vision = settings.models.vision if setup.needs_vision else None
+    limit = cost_limit(s.config, s.section.max_cost, [m for m in (image, vision) if m is not None])
+    estimator = Estimator(settings.api_pricing, settings.cost_estimate)
+    items = cover_items(
+        estimator,
+        image=image,
+        vision=vision,
+        quality=setup.quality,
+        select=setup.select,
+        qa=setup.qa,
+        outpaint=settings.cover.outpaint,
+        max_retries=settings.cover.max_retries,
+    )
+    thumbs = ", ".join(p.name for p in pick.thumbs)
+    pages = f"przód {pick.front.name}, miniatury {thumbs}"
+    notes = [
+        f"Strony: {pages}"
+        + (" (wstępnie; ostateczne wybierze model z wizją)." if setup.select else ".")
+    ]
+    if not setup.color:
+        notes.append("Bez koloru: szkic okładki bez modelu obrazu.")
+    notes.append("Okładka powstaje od nowa: cover.pdf, podglądy i wpis w manifeście.")
+    return StepPlan(
+        step="cover",
+        book=str(request.book),
+        items=items,
+        notes=notes,
+        book_cost_usd=s.writer.manifest.cost_usd,
+        limit_usd=limit,
+    )
