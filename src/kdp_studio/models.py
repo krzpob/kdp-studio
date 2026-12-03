@@ -222,6 +222,16 @@ class ThemeCheck(BaseModel):
         return [term.name for term in self.protected_terms]
 
 
+class KeywordHistory(BaseModel):
+    """Słowa kluczowe zastąpione przez `kdp-studio keywords` (FR-03), od najstarszych."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    keywords: list[str]
+    keyword_plan: list[KeywordPlan] = Field(default_factory=list)
+    replaced_at: str
+
+
 class BookIdeas(BaseModel):
     """Zawartość `ideas.json`: pierwsze `pages` pomysłów to strony, reszta to zapas."""
 
@@ -235,6 +245,8 @@ class BookIdeas(BaseModel):
     theme_anchors: list[str] = []
     diversity: DiversityReport | None = None  # FR-03b
     theme_check: ThemeCheck | None = None  # FR-21; None: temat bez chronionej nazwy
+
+    keyword_history: list[KeywordHistory] = []  # `kdp-studio keywords`
 
 
 class PagePrompt(BaseModel):

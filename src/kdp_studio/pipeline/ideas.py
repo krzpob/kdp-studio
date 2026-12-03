@@ -225,6 +225,10 @@ characters.
   In these texts use only <b>, <i> and <u>, sparingly and without attributes; no other HTML, no \
 emojis, no URLs or contact details, no prices or words like "free" or "sale", no requests for \
 reviews, no "buy now", no claims like "bestseller", no keyword lists, no mention of AI.
+"""
+
+# Zasady słów kluczowych (FR-03): wspólne dla metadanych nowej książki i `kdp-studio keywords`.
+KEYWORD_RULES = """\
 - Keywords: exactly {max_keywords} search phrases, each at most {keyword_chars} characters. A \
 keyword is not a description of the book: it is what a buyer types into Amazon search when \
 looking for a book like this one, in common words, as a whole query; repeating \
@@ -242,13 +246,15 @@ for adults, e.g. teens and adults or seniors;
 relaxation);
   - theme, the rest: the words buyers search for the theme and its motifs (synonyms, \
 sub-themes). A theme keyword must match the inside of the book: it names a motif that is drawn \
-on several of the pages above, never one that is missing or only in the background. Give its \
+on several pages of this book, never one that is missing or only in the background. Give its \
 motifs with the words the page scenes use for them, so the program can check them.
   Every keyword adds at least one word that is not in the title or subtitle. No keyword may \
 differ from another only in spacing, punctuation, capitalization, word order or plural. No \
 trademarks, brand or character names, quality claims ("best"), time-limited words ("new", "on \
 sale") or Amazon program names.
 """
+
+METADATA_RULES += KEYWORD_RULES
 
 SYSTEM_PROMPT = IDEA_RULES + METADATA_RULES
 
@@ -382,9 +388,10 @@ def style_words_rule(words: list[str]) -> str:
     )
 
 
-def _metadata_rules(spec: BookSpec, config: AppConfig) -> str:
+def metadata_rule_args(spec: BookSpec, config: AppConfig) -> dict[str, object]:
+    """Wartości wstawiane do METADATA_RULES i KEYWORD_RULES (rynek, odbiorcy, styl, limity)."""
     market = config.markets.markets[spec.market]
-    return METADATA_RULES.format(
+    return dict(
         domain=market.domain,
         locale=market.locale,
         language=market.language,
@@ -401,6 +408,10 @@ def _metadata_rules(spec: BookSpec, config: AppConfig) -> str:
         benefit_chars=BENEFIT_CHARS,
         closing_chars=CLOSING_CHARS,
     )
+
+
+def _metadata_rules(spec: BookSpec, config: AppConfig) -> str:
+    return METADATA_RULES.format(**metadata_rule_args(spec, config))
 
 
 def build_prompts(spec: BookSpec, config: AppConfig) -> tuple[str, str]:
@@ -564,6 +575,15 @@ def _unique_pages(pages: list[_LLMPage]) -> list[_LLMPage]:
     return result
 
 
+def keyword_plan(raw: Sequence[_LLMKeyword]) -> tuple[list[str], list[KeywordPlan]]:
+    """Słowa kluczowe od modelu: frazy bez powtórzeń (najwyżej 7) i ich role (FR-03)."""
+    keywords = _clean_list([k.phrase for k in raw])[:KDP_MAX_KEYWORDS]
+    roles: dict[str, _LLMKeyword] = {}
+    for k in raw:
+        roles.setdefault(k.phrase.strip().casefold(), k)
+    return keywords, [_plan(phrase, roles[phrase.casefold()]) for phrase in keywords]
+
+
 def _plan(phrase: str, keyword: _LLMKeyword) -> KeywordPlan:
     motifs = _clean_list([m.casefold() for m in keyword.motifs]) if keyword.role == "theme" else []
     return KeywordPlan(phrase=phrase, role=keyword.role, motifs=motifs)
@@ -587,11 +607,7 @@ def _metadata(book: _LLMBook) -> tuple[BookMetadata, list[str]]:
     benefits = [b for b in (clean(item) for item in book.benefits) if plain_text(b)]
     closing = clean(book.closing)
     description = " ".join(t for t in (plain_text(headline), plain_text(about)) if t)
-    keywords = _clean_list([k.phrase for k in book.keywords])[:KDP_MAX_KEYWORDS]
-    roles: dict[str, _LLMKeyword] = {}
-    for k in book.keywords:
-        roles.setdefault(k.phrase.strip().casefold(), k)
-    plan = [_plan(phrase, roles[phrase.casefold()]) for phrase in keywords]
+    keywords, plan = keyword_plan(book.keywords)
     metadata = BookMetadata(
         title=book.title,
         subtitle=book.subtitle,

@@ -48,6 +48,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-5 ✅ | Edycja pomysłów (`ideas.json`), `ideas --redo`, metadane i części opisu KDP (PR #123) | #92 | tak (`--redo`) |
 | UI-6 | Nowa książka jako kreator (zasada 7): formularz → plik FR-20 → krok pomysłów → podsumowanie → popraw / powtórz / dalej → grafiki → … → `finalize`; bez `generate` | #93 | tak |
 | UI-7 | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
+| UI-8 | Opublikowana książka (FR-28): przycisk „Opublikowano” z formularzem ASIN i ISBN, znacznik „w sprzedaży”, blokady tytułu, podtytułu, okładki i druku na stronach UI; po usłudze i poleceniu `published` | #119 | nie |
 
 ### UI-2: podgląd książki (zrobione)
 
@@ -97,6 +98,13 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 - **Nowe pomysły od modelu:** lista pomysłów do wymiany (tylko od modelu, bez scen użytkownika), przełącznik weryfikacji (domyślnie jak w kroku 1), „Pokaż plan i koszt” i „Potwierdź: wymień za $…”, jak w UI-4. Krok biegnie w osobnym procesie (`ideas` w `STEPS`). Strona z grafiką zachowuje starą grafikę, a panel kroku podpowiada, że nową da zaznaczenie strony w galerii.
 - **Metadane i opis:** na karcie „Metadane i opis” rozwijany formularz: tytuł, podtytuł, słowa kluczowe (po jednym w wierszu, najwyżej 7), hasło, akapit, korzyści (po jednej w wierszu) i zdanie na koniec. Części opisu przechodzą przez `sanitize_inline()` (tylko `<b>`, `<i>`, `<u>`; inny znacznik to błąd), zwykły opis (tylna okładka) to znów hasło z akapitem, plan słów kluczowych (FR-03) zostaje tylko dla słów, które zostały, a tytuł z podtytułem ponad 200 znaków to błąd. Ostrzeżenia FR-03 (odbiorcy w podtytule, długość, słowa kluczowe, treści niezgodne z zasadami KDP) są przy formularzu. Zmienione metadane od razu składają nowy `description.html` tą samą funkcją co `finalize` (bez wywołań API); `finalize` składa go jeszcze raz z aktualnymi faktami. Okładka i strony wstępne z tytułem powstają od nowa dopiero w swoich krokach.
 - **Klucze widżetów (NFR-14):** karta `Pomysły`, tabele `ideas_locked` i `ideas_free`, przycisk `ideas_save` i wynik `ideas_save_result`; wymiana pomysłów `redo_ideas_select`, ramka `redo_ideas` z `redo_ideas_review`, `redo_ideas_plan`, `redo_ideas_cost`, `redo_ideas_confirm`, `redo_ideas_cancel`; formularz `metadata_edit` (rozwijany), `metadata_form`, pola `meta_title`, `meta_subtitle`, `meta_keywords`, `meta_headline`, `meta_about`, `meta_benefits`, `meta_closing`, przycisk `meta_save` i wynik `meta_save_result`. Scenariusze `@ui` tego etapu: plan wymiany pomysłu, nowy pomysł z nową grafiką i poprawiony tytuł w opisie KDP (`poprawki-pomyslow.feature`). Edycji komórek tabeli scenariusze nie obejmują (siatka rysowana na `canvas`); sprawdzają ją testy `AppTest`.
+
+### UI-8: opublikowana książka (plan)
+
+- **Kolejność (zasada 1):** najpierw usługa `services/published.py` i polecenie `kdp-studio published`, potem przycisk. Szczegóły w `requirements.md`, FR-28.
+- **Formularz:** przycisk „Opublikowano” w nagłówku książki otwiera okno z polami ASIN (obowiązkowy), ISBN i data. Zapis woła `mark_published()` w procesie strony, jak zapis pomysłów w UI-5, a błąd danych zostaje przy polu. Po zapisie nagłówek pokazuje „w sprzedaży” z linkiem do produktu i przyciski „Popraw” i „Cofnij oznaczenie”.
+- **Blokady:** tytuł i podtytuł w formularzu metadanych są tylko do odczytu; składanie z innym drukiem i nowa okładka wymagają zaznaczenia „Zmieniam mimo publikacji” (`--force`).
+- **Klucze widżetów (NFR-14):** `published_open`, `published_asin`, `published_isbn`, `published_date`, `published_save`, `published_result`, `published_badge`, `published_edit`, `published_remove`, `published_force` (przy składaniu i okładce z przedrostkiem karty).
 
 **Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala. UI-7 dokłada resztę poleceń.
 
