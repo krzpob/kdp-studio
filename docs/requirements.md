@@ -1708,6 +1708,15 @@ Zgłoszenie: #119. Pomysł i decyzje z 02.12.2026. Po publikacji w KDP część 
 - **A+ (FR-24):** w `aplus.comparison.books` wystarczy katalog opublikowanej książki, ASIN program bierze z jej manifestu; w UI (FR-25) tabela porównawcza to wybór z listy opublikowanych książek zamiast wpisywania ASIN-ów.
 - **UI (FR-25):** znacznik „w sprzedaży” na liście i link do strony produktu (`https://<domena rynku>/dp/<ASIN>`).
 
+**Usługa (D11).** Polecenie i UI wołają tę samą usługę `services/published.py`: `mark_published()` (zapis albo poprawka wpisu) i `unmark_published()` (`--remove`). Walidacja ASIN i ISBN, sumy plików i zapis manifestu są w usłudze, pod blokadą książki (`book_session()`), z wpisem `published` / `unpublished` w `kdp-studio.log`. Błędne dane to `DataError` (kod 1 w CLI, komunikat przy polu w UI), zajęta książka `BookBusyError`. Blokady z innych kroków czytają ten sam wpis z manifestu (funkcja w `pipeline/`, bez Streamlita), więc działają tak samo z terminala i z UI.
+
+**UI (FR-25, etap UI-8 w [`ui.md`](ui.md)):**
+- **Przycisk „Opublikowano”** w nagłówku strony książki otwiera formularz (`st.dialog`): ASIN (obowiązkowy), ISBN (opcjonalny), data publikacji (domyślnie dzisiejsza). Formularz pokazuje też, co zostanie zablokowane: tytuł i podtytuł, które trafią do wpisu, oraz czy `interior.pdf` i `cover.pdf` są gotowe (brak pliku nie blokuje zapisu, bo wnętrze mogło powstać w Canvie, D9). „Zapisz” woła `mark_published()` w procesie strony, jak zapis pomysłów w UI-5: to krótki zapis bez wywołań API. Błąd danych zostaje w formularzu przy polu.
+- **Opublikowana książka:** w nagłówku znacznik „w sprzedaży” z ASIN-em jako linkiem do strony produktu, data i przyciski „Popraw” (ten sam formularz z wartościami z manifestu) i „Cofnij oznaczenie” (z potwierdzeniem, `unmark_published()`).
+- **Blokady w UI to te same blokady usług:** w formularzu metadanych (UI-5) tytuł i podtytuł są tylko do odczytu, z wyjaśnieniem; wybór druku przy składaniu (UI-3) i okładka (UI-7) mają pole „Zmieniam mimo publikacji” (odpowiednik `--force`), bez którego przycisk jest nieaktywny; po zmianie wnętrza panel kroku przypomina o wgraniu nowego `interior.pdf`. Słowa kluczowe, opis, cena i A+ działają jak przed publikacją.
+- **Lista książek (UI-1):** znacznik „w sprzedaży” i filtr „opublikowane / w przygotowaniu”.
+- **Scenariusz (NFR-14):** `opublikowana-ksiazka.feature` z tagami `@cli @uslugi @ui`: oznaczenie książki z ASIN-em, odmowa nowej okładki bez `--force` i działające słowa kluczowe.
+
 ## 7. Profile (konfiguracja YAML)
 
 Profile są danymi, nie kodem: strojenie jakości nie może wymagać zmian w Pythonie.
