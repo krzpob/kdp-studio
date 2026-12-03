@@ -233,13 +233,17 @@ def plan_box(
         st.caption(plain(help_text))
         values = options(config)
         wanted = (str(state.path), selection, *values)
+        if st.session_state.get(asked_key) == _ASKED:
+            # Plan dla tego, co jest wybrane teraz: kliknięcie mogło przyjść w trakcie
+            # odświeżania po zmianie wyboru, a wtedy wartości z jego rysowania są stare.
+            st.session_state[asked_key] = wanted
         if st.session_state.get(asked_key) != wanted:
             st.button(
                 "Pokaż plan i koszt",
                 key=kind.key("plan"),
                 icon=":material/request_quote:",
                 on_click=_ask,
-                args=(asked_key, wanted),
+                args=(asked_key,),
                 disabled=busy,
             )
             return
@@ -273,8 +277,11 @@ def plan_box(
             st.caption("Książka jest zajęta: poczekaj na koniec trwającego kroku.")
 
 
-def _ask(asked_key: str, wanted: tuple[object, ...]) -> None:
-    st.session_state[asked_key] = wanted
+_ASKED = "asked"  # plan zamówiony; wybór, którego dotyczy, ustala następne rysowanie
+
+
+def _ask(asked_key: str) -> None:
+    st.session_state[asked_key] = _ASKED
 
 
 def _forget(asked_key: str) -> None:
