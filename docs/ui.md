@@ -45,7 +45,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | CLI ✅ | `images --redo page_07,…`, `aplus --redo-feature N` | #89 | tak |
 | CLI ✅ | `--plan` (i `--json`): co zostanie zrobione i szacowany koszt, bez wywołań API (`requirements.md`, FR-10, PR #120) | #90 | — |
 | UI-4 ✅ | Wygeneruj ponownie: zaznaczone strony i kolumny A+, plan i koszt, potwierdzenie (PR #121) | #91 | tak |
-| UI-5 ✅ | Edycja pomysłów (`ideas.json`), `ideas --redo`, metadane i części opisu KDP | #92 | tak (`--redo`) |
+| UI-5 ✅ | Edycja pomysłów (`ideas.json`), `ideas --redo`, metadane i części opisu KDP (PR #123) | #92 | tak (`--redo`) |
 | UI-6 | Nowa książka jako kreator (zasada 7): formularz → plik FR-20 → krok pomysłów → podsumowanie → popraw / powtórz / dalej → grafiki → … → `finalize`; bez `generate` | #93 | tak |
 | UI-7 | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
 
