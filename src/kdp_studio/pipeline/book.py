@@ -207,6 +207,21 @@ def assigned_manifest(manifest: Manifest, ideas: BookIdeas) -> Manifest:
     return check
 
 
+def in_page_order(manifest: Manifest, ideas: BookIdeas) -> BookIdeas:
+    """Pomysły z `pages` w kolejności stron książki, potem zapas.
+
+    Po pierwszej grafice o przypisaniu decyduje manifest, a kontrola jakości mogła dać
+    stronie pomysł z zapasu, więc pierwsze pomysły w `ideas.json` nie muszą być stronami.
+    """
+    if never_generated(manifest):
+        return ideas
+    by_id = {idea.id: idea for idea in ideas.pages}
+    pages = [by_id[p.idea_id] for p in manifest.pages if p.idea_id in by_id]
+    used = {idea.id for idea in pages}
+    rest = [idea for idea in ideas.pages if idea.id not in used]
+    return ideas.model_copy(update={"pages": pages + rest})
+
+
 # --- Krok 2: plan grafik --------------------------------------------------------------
 
 
