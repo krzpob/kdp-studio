@@ -61,6 +61,9 @@ class RedoKind:
     step: str  # krok z `step_process.STEPS`
     item_key: str  # klucz pola wyboru jednej pozycji: `<item_key>_<pozycja>`
     noun: tuple[str, str, str]  # strona, strony, stron
+    title: str = "Wygeneruj ponownie"  # nagłówek ramki
+    retries: str = "z ponowieniami QA"  # skąd górna granica kosztu
+    purpose: str = "do ponownego wygenerowania"  # podpowiedź, gdy nic nie jest zaznaczone
 
     def key(self, suffix: str) -> str:
         return f"{self.prefix}_{suffix}"
@@ -88,21 +91,24 @@ def pages_box(state: BookState, busy: bool) -> None:
     manifest = state.manifest
     image = manifest.providers.image
 
-    def request(qa: bool, quality: str) -> ImagesRequest:
-        values = BookInput.model_validate({"qa": qa, "image_quality": quality})
-        return ImagesRequest(book=state.path, redo=chosen, values=values)
+    def request(values: tuple[Any, ...]) -> ImagesRequest:
+        qa, quality = values
+        inp = BookInput.model_validate({"qa": qa, "image_quality": quality})
+        return ImagesRequest(book=state.path, redo=chosen, values=inp)
 
-    _box(
+    box(
         PAGES,
         state,
         chosen,
         busy,
-        qa=manifest.input.qa,
-        quality=None if image is None else image.quality,
+        options=lambda config: image_options(
+            PAGES, config, manifest.input.qa, None if image is None else image.quality, busy
+        ),
         request=request,
         plan=lambda config, req: images_plan(config, req),
         help_text="Nowa grafika z tego samego pomysłu zastępuje obecną w raw/. Próby "
         "odrzucone przez QA zostają w rejected/.",
+        clear=lambda: _uncheck(PAGES, chosen),
     )
 
 
@@ -112,7 +118,8 @@ def features_box(state: BookState, busy: bool) -> None:
     entries = state.features
     old_qa = any(f.info.qa is not None for f in entries)
 
-    def request(qa: bool, quality: str) -> AplusRequest:
+    def request(values: tuple[Any, ...]) -> AplusRequest:
+        qa, quality = values
         options = previous_options(state.manifest).model_copy(
             update={"qa": qa, "image_quality": quality}
         )
@@ -122,35 +129,60 @@ def features_box(state: BookState, busy: bool) -> None:
             values=BookInput(aplus=options),
         )
 
-    _box(
+    box(
         FEATURES,
         state,
         chosen,
         busy,
-        qa=old_qa if entries else None,
-        quality=entries[0].info.quality if entries else None,
+        options=lambda config: image_options(
+            FEATURES,
+            config,
+            old_qa if entries else None,
+            entries[0].info.quality if entries else None,
+            busy,
+        ),
         request=request,
         plan=lambda config, req: aplus_plan(config, req, NoteProgress()),
         help_text="Stara grafika kolumny trafia do aplus/rejected/, pozostałe kolumny zostają.",
+        clear=lambda: _uncheck(FEATURES, chosen),
     )
 
 
-def _box(
+def image_options(
+    kind: RedoKind, config: AppConfig, qa: bool | None, quality: str | None, busy: bool
+) -> tuple[Any, ...]:
+    """QA i jakość grafiki; domyślnie jak poprzednio (manifest), a bez tego settings.yaml."""
+    settings = config.settings
+    qa_key, quality_key = kind.key("qa"), kind.key("quality")
+    st.session_state.setdefault(qa_key, settings.qa if qa is None else qa)
+    st.session_state.setdefault(quality_key, quality or settings.image_quality)
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        st.toggle("Kontrola jakości (QA)", key=qa_key, disabled=busy)
+        st.segmented_control(
+            "Jakość grafiki", QUALITIES, key=quality_key, required=True, disabled=busy
+        )
+    return bool(st.session_state[qa_key]), str(st.session_state[quality_key])
+
+
+def box(
     kind: RedoKind,
     state: BookState,
     chosen: list[str],
     busy: bool,
     *,
-    qa: bool | None,
-    quality: str | None,
-    request: Callable[[bool, str], Any],
+    options: Callable[[AppConfig], tuple[Any, ...]],
+    request: Callable[[tuple[Any, ...]], Any],
     plan: Callable[[AppConfig, Any], StepPlan],
     help_text: str,
+    clear: Callable[[], None],
+    confirm: str = "wygeneruj",
 ) -> None:
+    """Ramka płatnego kroku: wybór, opcje (`options` rysuje widżety i zwraca wartości), plan
+    z kosztem i potwierdzenie. Zmiana wyboru albo opcji chowa plan."""
     if not chosen:
         st.caption(
             plain(
-                f"Zaznacz {kind.noun[1]} do ponownego wygenerowania, a pokażę plan i szacowany "
+                f"Zaznacz {kind.noun[1]} {kind.purpose}, a pokażę plan i szacowany "
                 "koszt. Nic płatnego nie startuje bez potwierdzenia."
             )
         )
@@ -161,29 +193,15 @@ def _box(
         for line in e.errors:
             st.error(plain(line))
         return
-    settings = config.settings
-    qa_key, quality_key = kind.key("qa"), kind.key("quality")
-    # Domyślnie jak poprzednio: QA i jakość z manifestu, a bez nich z settings.yaml.
-    st.session_state.setdefault(qa_key, settings.qa if qa is None else qa)
-    st.session_state.setdefault(quality_key, quality or settings.image_quality)
     asked_key = kind.key("asked")
     with st.container(border=True, key=kind.prefix):
         st.markdown(
-            f"**Wygeneruj ponownie: {plural(len(chosen), *kind.noun)}** "
+            f"**{kind.title}: {plural(len(chosen), *kind.noun)}** "
             + plain(f"({', '.join(chosen)})")
         )
         st.caption(plain(help_text))
-        with st.container(horizontal=True, vertical_alignment="bottom"):
-            st.toggle("Kontrola jakości (QA)", key=qa_key, disabled=busy)
-            st.segmented_control(
-                "Jakość grafiki", QUALITIES, key=quality_key, required=True, disabled=busy
-            )
-        wanted = (
-            str(state.path),
-            tuple(chosen),
-            st.session_state[qa_key],
-            st.session_state[quality_key],
-        )
+        values = options(config)
+        wanted = (str(state.path), tuple(chosen), *values)
         if st.session_state.get(asked_key) != wanted:
             st.button(
                 "Pokaż plan i koszt",
@@ -195,7 +213,7 @@ def _box(
             )
             return
         try:
-            req = request(bool(st.session_state[qa_key]), str(st.session_state[quality_key]))
+            req = request(values)
             step_plan = plan(config, req)
         except AppError as e:
             for line in e.errors:
@@ -206,12 +224,13 @@ def _box(
 
         def start() -> None:
             step_runner().start(state.path, kind.step, req)
-            _clear(kind, chosen, asked_key)
+            clear()
+            _forget(asked_key)
 
         blocked = busy or step_plan.limit_reached or not step_plan.api_calls
         with st.container(horizontal=True):
             st.button(
-                f"Potwierdź: wygeneruj za {format_usd(step_plan.cost_usd)}",
+                f"Potwierdź: {confirm} za {format_usd(step_plan.cost_usd)}",
                 key=kind.key("confirm"),
                 type="primary",
                 icon=":material/check:",
@@ -231,10 +250,9 @@ def _forget(asked_key: str) -> None:
     st.session_state.pop(asked_key, None)
 
 
-def _clear(kind: RedoKind, chosen: Sequence[str], asked_key: str) -> None:
+def _uncheck(kind: RedoKind, chosen: Sequence[str]) -> None:
     for item in chosen:
         st.session_state[kind.item(item)] = False
-    _forget(asked_key)
 
 
 def _show_plan(kind: RedoKind, step_plan: StepPlan) -> None:
@@ -258,7 +276,7 @@ def _show_plan(kind: RedoKind, step_plan: StepPlan) -> None:
             st.metric(
                 "Szacowany koszt",
                 format_usd(step_plan.cost_usd),
-                help=f"Najwyżej {format_usd(step_plan.max_cost_usd)} z ponowieniami QA.",
+                help=f"Najwyżej {format_usd(step_plan.max_cost_usd)} {kind.retries}.",
             )
             st.metric("Wydano dotąd", format_usd(spent))
             st.metric("Limit książki", format_usd(step_plan.limit_usd))
@@ -266,7 +284,7 @@ def _show_plan(kind: RedoKind, step_plan: StepPlan) -> None:
         st.caption(
             plain(
                 f"Książka po kroku: {after} z limitu {format_usd(step_plan.limit_usd)}; ten krok "
-                f"najwyżej {format_usd(step_plan.max_cost_usd)} z ponowieniami QA."
+                f"najwyżej {format_usd(step_plan.max_cost_usd)} {kind.retries}."
             )
         )
         for note in step_plan.notes:

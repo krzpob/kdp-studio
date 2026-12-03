@@ -1,4 +1,5 @@
-"""Strona jednej książki (FR-25): podgląd (UI-2), składanie i cena (UI-3), bez wywołań API.
+"""Strona jednej książki (FR-25): podgląd (UI-2), składanie i cena (UI-3), ponowne generowanie
+(UI-4), poprawki pomysłów i opisu (UI-5).
 
 Książkę wskazuje parametr adresu `?book=<katalog>`. Musi to być nazwa z listy książek w
 `UiArgs.output_dir`: link z innej strony nie może otworzyć dowolnego katalogu na dysku,
@@ -30,6 +31,7 @@ from kdp_studio.services.state import (
     book_state,
     recent_events,
 )
+from kdp_studio.ui.ideas_tab import IDEAS_TAB, ideas_tab, metadata_editor
 from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, plain
 from kdp_studio.ui.launch import UiArgs
 from kdp_studio.ui.media import inline_images, thumbnail
@@ -43,6 +45,7 @@ BOOK_KEY = "book_choice"
 TABS_KEY = "book_tabs"
 FINALIZE_TAB, PRICE_TAB = "Składanie", "Cena"
 PAGES_TAB, APLUS_TAB = "Strony", "A+ Content"
+METADATA_TAB = "Metadane i opis"
 PAGE_PX = 800  # z zapasem na widok pełnoekranowy miniatury
 COVER_PX = 2000
 LOG_EVENTS = 200
@@ -73,9 +76,10 @@ def book_page(args: UiArgs, books: st.Page) -> None:
     busy = state.busy or running
     views: dict[str, Callable[[BookState], None]] = {
         PAGES_TAB: lambda state: _pages(state, busy),
+        IDEAS_TAB: lambda state: ideas_tab(state, busy),
         "Strony wstępne": _front_pages,
         "Okładka": _cover,
-        "Metadane i opis": _metadata,
+        METADATA_TAB: lambda state: _metadata(state, busy),
         APLUS_TAB: lambda state: _aplus(state, busy),
         "Canva": _canva,
         FINALIZE_TAB: lambda state: finalize_tab(state, busy),
@@ -280,7 +284,8 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def _metadata(state: BookState) -> None:
+def _metadata(state: BookState, busy: bool) -> None:
+    metadata_editor(state, busy)  # UI-5
     if state.ideas is not None:
         book = state.ideas.book
         _copyable("Tytuł", book.title)

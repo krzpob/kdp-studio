@@ -17,8 +17,17 @@ import pytest
 from pytest_bdd import given, parsers, then, when
 
 from kdp_studio.cli import ExitCode
+from kdp_studio.pipeline.plan import CALL_LABELS
 from tests.conftest import FAKE_IMAGE_COST
-from tests.scenariusze.driver import BookState, Driver, Plan, Price, Result
+from tests.scenariusze.driver import (
+    NEW_IDEA_SCENE,
+    BookState,
+    Driver,
+    IdeasPlan,
+    Plan,
+    Price,
+    Result,
+)
 
 # Słowa, którymi UI pokazuje kody wyjścia z §9.3 (docs/ui.md, „Wynik”).
 OUTCOMES = {
@@ -145,6 +154,21 @@ def plan_redo(driver: Driver, pages: str) -> Plan:
     return driver.plan_redo_pages([int(page) for page in pages.split(" i ")])
 
 
+@when(parsers.parse("wymieniam pomysł strony {page:d}"))
+def redo_idea(driver: Driver, page: int) -> None:
+    _require_ok(driver.redo_ideas([page]))
+
+
+@when(parsers.parse("sprawdzam plan wymiany pomysłu strony {page:d}"), target_fixture="ideas_plan")
+def plan_redo_idea(driver: Driver, page: int) -> IdeasPlan:
+    return driver.plan_redo_ideas([page])
+
+
+@when(parsers.parse("zmieniam tytuł książki na „{title}”"))
+def rename_book(driver: Driver, title: str) -> None:
+    _require_ok(driver.rename_book(title))
+
+
 @when("składam książkę", target_fixture="result")
 def finish_book(driver: Driver) -> Result:
     return driver.finish_book()
@@ -208,6 +232,12 @@ def page_is_new(driver: Driver, before: Before, page: int) -> None:
     old, new = before.book.pages[page], _book(driver).pages[page]
     assert new.raw is not None and new.raw != old.raw
     assert new.final is not None and new.final != old.final
+
+
+@then(parsers.parse("strona {page:d} ma nową grafikę z nowego pomysłu"))
+def page_has_new_idea(driver: Driver, before: Before, page: int) -> None:
+    page_is_new(driver, before, page)
+    assert f"Scene: {NEW_IDEA_SCENE}." in _book(driver).pages[page].prompt
 
 
 @then("pozostałe strony są bez zmian")
@@ -284,5 +314,28 @@ def saved_min_price_is(driver: Driver, price: Price, amount: str, currency: str)
 
 @then("sprawdzenie nic nie kosztowało")
 def check_was_free(driver: Driver, before: Before) -> None:
+    assert driver.api_calls() == before.api_calls
+    assert _book(driver).cost_usd == before.book.cost_usd
+
+
+@then(parsers.parse("plan wymienia pomysł strony {page:d}"))
+def ideas_plan_lists_page(ideas_plan: IdeasPlan, page: int) -> None:
+    assert ideas_plan.pages == [page]
+
+
+@then("plan szacuje koszt samych wywołań modelu tekstowego")
+def ideas_plan_costs_text_calls(ideas_plan: IdeasPlan) -> None:
+    assert ideas_plan.call_kinds == {CALL_LABELS["text"]}
+    assert ideas_plan.cost_usd > 0
+
+
+@then(parsers.parse("opis KDP zaczyna się od tytułu „{title}”"))
+def description_starts_with_title(driver: Driver, title: str) -> None:
+    description = _book(driver).description
+    assert description is not None and description.startswith(f"<b>{title}</b>")
+
+
+@then("poprawka nic nie kosztowała")
+def edit_was_free(driver: Driver, before: Before) -> None:
     assert driver.api_calls() == before.api_calls
     assert _book(driver).cost_usd == before.book.cost_usd

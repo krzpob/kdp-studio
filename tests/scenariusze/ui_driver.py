@@ -25,20 +25,30 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.chrome.webdriver import WebDriver
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support.ui import WebDriverWait
 
 from kdp_studio.cli import EXIT_CODES, ExitCode
 from kdp_studio.pipeline.book import find_page
+from kdp_studio.pipeline.plan import CALL_LABELS
 from kdp_studio.services.common import open_book
-from kdp_studio.ui.book_page import FINALIZE_TAB, PAGES_TAB, PRICE_TAB, TABS_KEY
+from kdp_studio.ui.book_page import FINALIZE_TAB, METADATA_TAB, PAGES_TAB, PRICE_TAB, TABS_KEY
 from kdp_studio.ui.books_page import book_key
+from kdp_studio.ui.ideas_tab import (
+    IDEAS,
+    IDEAS_TAB,
+    META_KEYS,
+    METADATA_EDIT,
+    METADATA_SAVE,
+    REDO_SELECT_KEY,
+)
 from kdp_studio.ui.labels import STEP_DONE, STEP_ERRORS, STEP_PARTIAL
 from kdp_studio.ui.price_tab import MARKETS_KEY, market_key
 from kdp_studio.ui.redo import PAGES
 from kdp_studio.ui.step_panel import CLOSE_KEY, FINALIZE_KEY, OUTCOME_KEY, PANEL_KEY
-from tests.scenariusze.cli_driver import CliDriver
-from tests.scenariusze.driver import Plan, Price, Result
+from tests.scenariusze.cli_driver import CliDriver, new_ideas_response
+from tests.scenariusze.driver import IdeasPlan, Plan, Price, Result
 from tests.scenariusze.fakes import Fakes
 
 PAGE_TIMEOUT_S = 30
@@ -127,6 +137,69 @@ class UiDriver(CliDriver):
             cost_usd=float(total[1]),
             unit_cost_usd=units.pop(),
         )
+
+    def redo_ideas(self, pages: list[int]) -> Result:
+        """UI-5: pomysły wybrane na karcie „Pomysły”, plan z kosztem, potwierdzenie."""
+        ids = self._idea_ids(pages)
+        self._fakes.answer("_LLMMoreIdeas", new_ideas_response(len(ids)))
+        self._plan_ideas(ids)
+        self._click(f"{_css(IDEAS.key('confirm'))} button")
+        return self._outcome()
+
+    def plan_redo_ideas(self, pages: list[int]) -> IdeasPlan:
+        self._plan_ideas(self._idea_ids(pages))
+        box = _css(IDEAS.key("cost"))
+        self._find(f"{box} tbody tr")
+        rows = [
+            [cell.text for cell in row.find_elements(By.CSS_SELECTOR, "td, th")]
+            for row in self._all(f"{box} tbody tr")
+        ]
+        total = re.search(r"Szacowany koszt\s+\$([\d.]+)", self._text(box))
+        if total is None:
+            raise RuntimeError(f"plan bez szacowanego kosztu:\n{self._text(box)}")
+        labels = [label for label in CALL_LABELS.values() if any(label in r[2] for r in rows)]
+        return IdeasPlan(
+            pages=self._pages_of([i for row in rows for i in row[0].split(", ")]),
+            call_kinds=set(labels),
+            cost_usd=float(total[1]),
+        )
+
+    def rename_book(self, title: str) -> Result:
+        """UI-5: formularz metadanych na karcie „Metadane i opis”."""
+        self._open_book()
+        self._open_tab(METADATA_TAB)
+        self._click(f"{_css(METADATA_EDIT)} summary")
+        field = self._find(f"{_css(META_KEYS['title'])} input")
+        self._replace_text(field, title)
+        self._click(f"{_css(METADATA_SAVE)} button")
+        result = self._find(_css(f"{METADATA_SAVE}_result"))
+        text = result.text
+        code = ExitCode.OK if "Zapisano" in text else ExitCode.VALIDATION_ERROR
+        return Result(code, text)
+
+    def _plan_ideas(self, ids: list[str]) -> None:
+        self._open_book()
+        self._open_tab(IDEAS_TAB)
+        self._close_old_result()
+        select = _css(REDO_SELECT_KEY)
+        for idea_id in ids:
+            self._choose(select, f"{idea_id} ·")
+        self._click(f"{_css(IDEAS.key('plan'))} button")
+        self._find(f"{_css(IDEAS.key('confirm'))} button")
+
+    def _choose(self, select: str, prefix: str) -> None:
+        """Pozycja listy wielokrotnego wyboru, której tekst zaczyna się od `prefix`."""
+        self._click(f"{select} [role=combobox]")
+        self._click("[role=option]", lambda option: option.text.startswith(prefix))
+        self._wait(lambda: prefix in self._now(select).text or None, f"wybrane: {prefix}")
+
+    def _replace_text(self, field: WebElement, text: str) -> None:
+        """Nowa treść pola tekstowego; Ctrl+A działa różnie na systemach, Backspace wszędzie."""
+        self._browser.execute_script("arguments[0].scrollIntoView({block: 'center'})", field)
+        field.click()
+        field.send_keys(Keys.END, Keys.BACKSPACE * len(field.get_attribute("value") or ""))
+        field.send_keys(text)
+        self._wait(lambda: field.get_attribute("value") == text or None, f"pole z „{text}”")
 
     def _plan_pages(self, pages: list[int]) -> None:
         manifest = open_book(self._book_dir()).manifest

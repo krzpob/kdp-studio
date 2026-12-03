@@ -128,12 +128,16 @@ def load_ideas(book_dir: Path) -> BookIdeas:
     path = book_dir / IDEAS_FILE
     if not path.is_file():
         raise BookError([f"brak {path}"])
+    return parse_ideas(path.read_bytes(), path.name)
+
+
+def parse_ideas(data: bytes, name: str = IDEAS_FILE) -> BookIdeas:
+    """Treść `ideas.json`; błąd schematu to BookError z miejscem błędu w pliku."""
     try:
-        return BookIdeas.model_validate_json(path.read_bytes())
+        return BookIdeas.model_validate_json(data)
     except ValidationError as e:
         problems = [
-            f"{path.name}: {'.'.join(str(x) for x in err['loc'])}: {err['msg']}"
-            for err in e.errors()
+            f"{name}: {'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()
         ]
         raise BookError(problems) from e
 
@@ -192,6 +196,15 @@ def sync_order(manifest: Manifest, ideas: BookIdeas) -> None:
     zmiana kolejności albo usunięcie pomysłu w ideas.json zmienia przypisanie (FR-17)."""
     for page, idea in zip(manifest.pages, ideas.pages, strict=False):
         page.idea_id = idea.id
+
+
+def assigned_manifest(manifest: Manifest, ideas: BookIdeas) -> Manifest:
+    """Kopia manifestu z przypisaniem pomysłów, które użyje krok 2: przed pierwszą grafiką
+    według kolejności w ideas.json (`sync_order()`), potem według manifestu."""
+    check = manifest.model_copy(deep=True)
+    if never_generated(check):
+        sync_order(check, ideas)
+    return check
 
 
 # --- Krok 2: plan grafik --------------------------------------------------------------
