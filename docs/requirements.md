@@ -58,7 +58,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | NFR-08 | ✅ | Manifest zapisuje prompt, model i jakość. OpenAI nie obsługuje seeda. |
 | NFR-09 | ✅ | Logi JSON w `kdp-studio.log` (`--log-level info\|debug`), pasek postępu w krokach 2 i 3, czas i koszt każdego kroku oraz podsumowanie `generate` (#28, FR-10). |
 | NFR-10 | ✅ | |
-| NFR-11 | ✅ | CI na Linux, macOS i Windows (Python 3.12 i 3.14). |
+| NFR-11 | ✅ | CI na Linux, macOS i Windows (Python 3.12 i 3.14); macOS tylko po scaleniu do `main`, w PR testy na macOS uruchamia się lokalnie (zmiana z 03.12.2026). PR z samą dokumentacją (poza `docs/scenariusze/`) nie uruchamia CI. |
 | NFR-12 | ✅ | |
 | NFR-13 | ✅ | `ruff`, `mypy --strict`, CI i pre-commit (`.pre-commit-config.yaml`: `uv lock --check`, `ruff check --fix`, `ruff format`, `mypy`; wersje z `uv.lock`). |
 | NFR-14 | 🟡 | Etap 1 (#99): `pytest-bdd`, interfejs `Driver`, sterownik CLI i 5 scenariuszy w zwykłym `uv run pytest` (scenariusz FR-21 miał tag `@planowane` do wdrożenia FR-21). Sterownik usług (`@uslugi`, D11, #105) woła `services/` bez CLI. Sterownik Selenium (`@ui`, #100, PR #113) klika w prawdziwe `kdp-studio ui` z dostawcą `fake` z pliku, w osobnym zadaniu CI na Linuksie; ma scenariusze składania i ceny. Zostają scenariusze kolejnych etapów UI. [`scenariusze/README.md`](scenariusze/README.md). |
