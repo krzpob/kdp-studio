@@ -59,6 +59,8 @@ META_KEYS = {
 }
 _FOR = "ideas_edit_for"  # książka i suma ideas.json, z których są poprawki w tabelach i formularzu
 _RESULT = "ideas_save_result"
+SAVED = "Zapisano"
+NOT_SAVED = "Nie zapisano: popraw i zapisz jeszcze raz"
 RESERVE = "zapas"
 LIST_COLUMNS = ("elements", "cast")
 TEXT_COLUMNS = ("subject", "action", "setting")
@@ -414,9 +416,9 @@ def _show_result(state: BookState, where: str) -> None:
         if result.errors:
             st.error(
                 "\n".join(f"- {plain(line)}" for line in result.errors),
-                title="Nie zapisano: popraw i zapisz jeszcze raz",
+                title=NOT_SAVED,
             )
             return
-        st.success("\n".join(f"- {plain(line)}" for line in result.notes.infos), title="Zapisano")
+        st.success("\n".join(f"- {plain(line)}" for line in result.notes.infos), title=SAVED)
         if result.notes.warnings:
             st.warning("\n".join(f"- {plain(line)}" for line in result.notes.warnings))
