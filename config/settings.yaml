@@ -51,8 +51,12 @@ title_page:
 # ({subject}). Po max_retries nieudanych próbach: grafika zapasowa bez postaci (fallback_art, SVG).
 instructions:
   composition: >-
-    {subject} slips a blank sheet of thick paper behind a page of an open coloring book lying on
-    a table, two big curved arrows show how the sheet slides under the page
+    an open coloring book lying flat, seen from slightly above and filling most of the picture;
+    the left-hand page is blank; the right-hand page shows a very simple outline drawing of {motif}
+    made of a few big shapes; a blank sheet of thicker paper is slipped under the right-hand page
+    and sticks out a little beyond its outer edges, drawn with a dashed outline; two big arrows
+    point at the slipped-in sheet; nothing else is drawn: no hands, no people, no characters
+    outside the book, no table and no background
   art_box: {x: 0.0, y: 0.45, width: 1.0, height: 0.55}
   max_retries: 2
   heading_pt: 30

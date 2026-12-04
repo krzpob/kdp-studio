@@ -49,7 +49,7 @@ from kdp_studio.pipeline.postprocess import (
     save_page_png,
     verify_page,
 )
-from kdp_studio.pipeline.prompts import PromptBuilder
+from kdp_studio.pipeline.prompts import PromptBuilder, instructions_composition
 
 TITLE_NAME = "front_title"
 COPYRIGHT_NAME = "front_copyright"
@@ -350,10 +350,9 @@ def main_subject(spec: BookSpec, ideas: BookIdeas) -> str:
 
 
 def instructions_prompt(spec: BookSpec, config: AppConfig, ideas: BookIdeas) -> tuple[str, str]:
-    """Prompt ilustracji instrukcji i główna postać, z blokiem stylu stron (FR-04)."""
+    """Prompt ilustracji instrukcji i główny motyw, z blokiem stylu stron (FR-04)."""
     subject = main_subject(spec, ideas)
-    composition = " ".join(config.settings.instructions.composition.split()).rstrip(" .")
-    scene = f"Scene: {composition.format(subject=f'a friendly {subject}')}.\n"
+    scene = f"Scene: {instructions_composition(config, subject)}.\n"
     return scene + PromptBuilder(spec, config).style_block, subject
 
 

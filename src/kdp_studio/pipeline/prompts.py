@@ -103,3 +103,16 @@ def _sentence(text: str) -> str:
     """Jedna linia zakończona kropką: składa białe znaki z YAML i nie dubluje kropki."""
     flat = " ".join(text.split()).rstrip(" .")
     return f"{flat}."
+
+
+def with_article(noun: str) -> str:
+    """„monster truck” → „a monster truck”; z przedimkiem zostaje bez zmian."""
+    if noun.lower().startswith(("a ", "an ", "the ")):
+        return noun
+    return f"{'an' if noun[:1].lower() in 'aeiou' else 'a'} {noun}"
+
+
+def instructions_composition(config: AppConfig, subject: str) -> str:
+    """Scena ilustracji instrukcji z motywem książki (`{motif}`, `{subject}`)."""
+    composition = " ".join(config.settings.instructions.composition.split()).rstrip(" .")
+    return composition.format(subject=f"a friendly {subject}", motif=with_article(subject))
