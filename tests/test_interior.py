@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from kdp_studio import cli
 from kdp_studio.cli import ExitCode, main
 from kdp_studio.config import load_config
 from kdp_studio.pipeline.interior import (
@@ -22,6 +21,7 @@ from kdp_studio.pipeline.interior import (
 )
 from kdp_studio.pipeline.manifest import InteriorInfo, Manifest, ManifestWriter
 from kdp_studio.pipeline.pdf import bilevel_pdf, read_bilevel_pages
+from kdp_studio.services.cover import cover_geometry
 from tests.test_cli import (
     BASE,
     BOOK_DIR,
@@ -227,11 +227,11 @@ def test_cover_spine_uses_interior_page_count() -> None:
     assert main([*BASE, "--pages", "12"]) == ExitCode.OK
     manifest = _manifest()
     config = load_config()
-    assert cli._cover_geometry(config, manifest).pages_in_book == 26
+    assert cover_geometry(config, manifest).pages_in_book == 26
     manifest.interior = InteriorInfo(
         pages=28, single_sided=True, sha256="x", inputs_sha256="y", order=[]
     )
-    assert cli._cover_geometry(config, manifest).pages_in_book == 28
+    assert cover_geometry(config, manifest).pages_in_book == 28
 
 
 def test_canva_points_to_interior_pdf() -> None:

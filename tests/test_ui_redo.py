@@ -158,6 +158,20 @@ def test_changed_selection_hides_the_old_plan(book: Path, open_tab: Open) -> Non
     assert redo.PAGES.key("confirm") not in _keys(app)
 
 
+def test_plan_click_during_a_selection_change_plans_the_new_selection(
+    book: Path, open_tab: Open
+) -> None:
+    """Kliknięcie „Pokaż plan” w trakcie odświeżania po zaznaczeniu strony (scenariusz @ui
+    w CI): plan dotyczy tego, co jest zaznaczone, a nie stanu z chwili rysowania przycisku."""
+    app = _select(open_tab(book_page.PAGES_TAB), redo.PAGES, ["page_03"])
+    app.button(key=redo.PAGES.key("plan")).click()
+    app.checkbox(key=redo.PAGES.item("page_04")).check()
+    app.run()
+    assert not app.exception
+    assert redo.PAGES.key("confirm") in _keys(app)
+    assert list(app.table[0].value["Pozycja"]) == ["page_03", "page_04"]
+
+
 def test_quality_and_qa_change_the_plan(book: Path, open_tab: Open) -> None:
     app = _select(open_tab(book_page.PAGES_TAB), redo.PAGES, ["page_03"])
     app.toggle(key=redo.PAGES.key("qa")).set_value(True)

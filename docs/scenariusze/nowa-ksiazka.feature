@@ -1,5 +1,5 @@
 # language: pl
-@FR-17 @FR-22 @FR-23 @cli
+@FR-17 @FR-22 @FR-23 @FR-25 @cli @uslugi @ui
 Funkcja: Nowa książka
   Z samego tematu powstaje komplet do wysłania do KDP: pomysły, grafiki,
   strony wstępne i plik wnętrza.

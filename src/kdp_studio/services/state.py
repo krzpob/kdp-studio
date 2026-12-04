@@ -7,7 +7,7 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from kdp_studio.models import BookIdeas, PageIdea
 from kdp_studio.pipeline.aplus import APLUS_DIR
@@ -100,6 +100,58 @@ class LogEvent:
     level: str
     event: str
     fields: dict[str, Any]
+
+
+WizardKey = Literal["ideas", "images", "front-matter", "finalize", "cover"]
+WIZARD_STEPS: tuple[WizardKey, ...] = ("ideas", "images", "front-matter", "finalize", "cover")
+
+
+@dataclass(frozen=True)
+class WizardStep:
+    """Krok kreatora nowej książki (FR-25 UI-6), odczytany z plików książki."""
+
+    key: WizardKey  # nazwa kroku jak w `ui/step_process.STEPS`
+    status: Literal["done", "todo", "skipped"]
+
+
+def wizard_steps(manifest: Manifest, interior_pdf: bool = True) -> list[WizardStep]:
+    """Kroki pomysły → grafiki → strony wstępne → finalize → okładka i ich stan.
+
+    Krok jest zrobiony, gdy jego pliki są aktualne: nowa grafika strony cofa ją do `raw_ok`,
+    więc finalize znów czeka. Strony wstępne i okładka, wyłączone w parametrach książki
+    (`front_matter.enabled`, `cover.enabled`), są pominięte; strony wstępne także w książce
+    bez właściciela praw (sprzed FR-23). `interior_pdf` to `interior.pdf` z settings.yaml.
+    """
+    inp = manifest.input
+    pages = {page.status for page in manifest.pages}
+    front = manifest.front_matter
+    fronts = {page.status for page in front.pages()}
+    with_front = bool(inp.copyright_owner) and bool(inp.front_matter and inp.front_matter.enabled)
+    first = front.title if inp.first_page == "title" else front.belongs_to
+    wanted = [first, front.instructions] if inp.instructions else [first]
+    with_interior = interior_pdf and bool(inp.copyright_owner)
+    with_cover = bool(inp.cover and inp.cover.enabled)
+    done: dict[WizardKey, bool] = {
+        "ideas": True,  # manifest powstaje w kroku pomysłów
+        "images": pages <= {"raw_ok", "ok"},
+        "front-matter": all(page is not None and page.status == "ok" for page in wanted),
+        "finalize": pages | fronts == {"ok"}
+        and (manifest.interior is not None or not with_interior),
+        "cover": manifest.cover is not None and manifest.cover.status != "failed",
+    }
+    skipped: dict[WizardKey, bool] = {"front-matter": not with_front, "cover": not with_cover}
+    return [
+        WizardStep(
+            key,
+            "skipped" if skipped.get(key) else "done" if done[key] else "todo",
+        )
+        for key in WIZARD_STEPS
+    ]
+
+
+def current_step(steps: list[WizardStep]) -> WizardStep | None:
+    """Pierwszy niezrobiony krok; None, gdy książka jest gotowa (A+ to osobny krok)."""
+    return next((step for step in steps if step.status == "todo"), None)
 
 
 def book_names(output_dir: Path) -> list[str]:

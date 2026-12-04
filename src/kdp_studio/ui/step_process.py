@@ -24,10 +24,17 @@ from pydantic import TypeAdapter
 from kdp_studio.config import AppConfig
 from kdp_studio.services.aplus import AplusRequest, AplusResult, aplus_book
 from kdp_studio.services.common import read_config
+from kdp_studio.services.cover import CoverRequest, CoverResult, cover_book
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, FinalizeResult, finalize_book
+from kdp_studio.services.front_matter import (
+    FrontMatterRequest,
+    FrontMatterResult,
+    front_matter_book,
+)
 from kdp_studio.services.ideas import RedoIdeasRequest, RedoIdeasResult, redo_ideas
 from kdp_studio.services.images import ImagesRequest, ImagesResult, images_book
+from kdp_studio.services.new_book import NewBookRequest, NewBookResult, new_book
 from kdp_studio.services.progress import Progress
 
 
@@ -49,9 +56,12 @@ class Step:
 
 # Kroki, które UI umie uruchomić; nazwy jak polecenia CLI.
 STEPS = {
+    "new-book": Step(NewBookRequest, NewBookResult, new_book),  # `ideas` nowej książki
     "ideas": Step(RedoIdeasRequest, RedoIdeasResult, redo_ideas),  # tylko `--redo`
     "images": Step(ImagesRequest, ImagesResult, images_book),
+    "front-matter": Step(FrontMatterRequest, FrontMatterResult, front_matter_book),
     "finalize": Step(FinalizeRequest, FinalizeResult, finalize_book),
+    "cover": Step(CoverRequest, CoverResult, cover_book),
     "aplus": Step(AplusRequest, AplusResult, aplus_book),
 }
 

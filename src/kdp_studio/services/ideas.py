@@ -91,7 +91,7 @@ def protected_errors(config: AppConfig, manifest: Manifest, ideas: BookIdeas) ->
     return [f"{IDEAS_FILE}: chroniona nazwa: {problem}" for problem in dict.fromkeys(problems)]
 
 
-def _warn_keyword_support(
+def warn_keyword_support(
     progress: Progress, ideas: BookIdeas, pages: int, target: Path, where: str | None = None
 ) -> None:
     """Słowa kluczowe tematu bez pokrycia w stronach (FR-03); metadane zostają bez zmian."""
@@ -186,7 +186,7 @@ def save_ideas(config: AppConfig, request: SaveIdeasRequest, progress: Progress)
         if metadata:
             warn(progress, metadata_warnings(ideas.book, spec, config))
             write_description(config, writer, target, ideas.book, progress)
-        _warn_keyword_support(progress, ideas, spec.pages, target)
+        warn_keyword_support(progress, ideas, spec.pages, target)
     return SaveIdeasResult(changed=changed, metadata=metadata, regenerate=regenerate)
 
 
@@ -339,7 +339,7 @@ def _redo_step(
     by_id = {idea.id: idea for idea in ideas.pages}
     for idea_id in ids:
         progress.info(f"  {idea_id}: {by_id[idea_id].title}: {by_id[idea_id].scene}")
-    _warn_keyword_support(progress, ideas, spec.pages, target)
+    warn_keyword_support(progress, ideas, spec.pages, target)
     write_json_atomic(target / IDEAS_FILE, ideas)
     prompts = PromptBuilder(spec, config).build(ideas)
     write_json_atomic(target / PROMPTS_FILE, prompts)

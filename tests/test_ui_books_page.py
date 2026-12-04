@@ -24,6 +24,8 @@ from streamlit.testing.v1 import AppTest
 from kdp_studio.ui import book_page, books_page
 from tests.ui_app import click, links, new_session, start_ui, texts
 
+NEW_BOOK = "Nowa książka"
+
 OUTPUT = BOOK_DIR.parent
 BACK = "Wszystkie książki"
 Change = Callable[[dict[str, Any]], None]
@@ -66,6 +68,11 @@ def three_books(template: Path) -> None:
     _book(template, "b2", "Świnki", set_to("partial", 25, 0.5))
     _book(template, "b3", "Tygrysy", set_to("completed", 10, 3.0))
     _broken("a_zepsuta")
+
+
+def book_links(app: AppTest) -> list[str]:
+    """Linki do książek, bez linku do formularza nowej książki (UI-6)."""
+    return [label for label in links(app) if label != NEW_BOOK]
 
 
 def _open(monkeypatch: pytest.MonkeyPatch, start: str | None = None) -> AppTest:
@@ -118,7 +125,7 @@ def test_list_follows_the_manifest(template: Path, monkeypatch: pytest.MonkeyPat
     app = _open(monkeypatch)
     text = texts(app)
 
-    assert list(links(app)) == ["Lisy *i* $100"]
+    assert book_links(app) == ["Lisy *i* $100"]
     assert "output · 1 książka" in text
     assert "[niekompletna]" in text
     assert f"lisy · zmieniona {labels.local_time('2026-11-20T10:00:00+00:00')}" in text
@@ -153,14 +160,15 @@ def test_broken_manifest_does_not_stop_the_list(
     three_books: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = _open(monkeypatch)
-    assert list(links(app)) == ["Świnki", "Zebry", "Tygrysy", "a_zepsuta"]
+    assert book_links(app) == ["Świnki", "Zebry", "Tygrysy", "a_zepsuta"]
     assert len(app.error) == 1 and "niepoprawny" in app.error[0].value
     assert "4 książki" in texts(app) and "[uszkodzony manifest]" in texts(app)
 
 
 def test_empty_output_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     app = _open(monkeypatch)
-    assert "nie ma książek" in texts(app) and not links(app) and not app.multiselect
+    assert "nie ma książek" in texts(app) and not book_links(app) and not app.multiselect
+    assert NEW_BOOK in links(app)  # UI-6: pierwsza książka bez terminala
 
 
 # --- Sortowanie i filtr ----------------------------------------------------------------------
@@ -179,7 +187,7 @@ def test_order(
 ) -> None:
     app = _open(monkeypatch)
     app.selectbox(key=books_page.SORT_KEY).select(order).run()
-    assert list(links(app)) == expected
+    assert book_links(app) == expected
 
 
 def test_status_filter(three_books: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,12 +196,12 @@ def test_status_filter(three_books: None, monkeypatch: pytest.MonkeyPatch) -> No
     assert status.options == [label for _, label in books_page.STATUS_LABELS.values()]
 
     status.select("completed").run()
-    assert list(links(app)) == ["Zebry", "Tygrysy"]
+    assert book_links(app) == ["Zebry", "Tygrysy"]
     app.multiselect(key=books_page.STATUS_KEY).select(books_page.BROKEN).run()
-    assert list(links(app)) == ["Zebry", "Tygrysy", "a_zepsuta"]
+    assert book_links(app) == ["Zebry", "Tygrysy", "a_zepsuta"]
 
     app.multiselect(key=books_page.STATUS_KEY).set_value(["failed"]).run()
-    assert not links(app) and "Żadna książka nie ma wybranego statusu" in texts(app)
+    assert not book_links(app) and "Żadna książka nie ma wybranego statusu" in texts(app)
 
 
 # --- Przejścia między stronami ---------------------------------------------------------------
@@ -217,7 +225,7 @@ def test_every_book_opens_and_the_list_keeps_its_filter(
     app.multiselect(key=books_page.STATUS_KEY).select("partial").run()
     app.selectbox(key=books_page.SORT_KEY).select(books_page.BY_COST).run()
     click(click(app, "Świnki"), BACK)
-    assert list(links(app)) == ["Świnki"]
+    assert book_links(app) == ["Świnki"]
     assert app.selectbox(key=books_page.SORT_KEY).value == books_page.BY_COST
 
 

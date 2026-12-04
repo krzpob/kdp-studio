@@ -1,5 +1,5 @@
 """Strona jednej książki (FR-25): podgląd (UI-2), składanie i cena (UI-3), ponowne generowanie
-(UI-4), poprawki pomysłów i opisu (UI-5).
+(UI-4), poprawki pomysłów i opisu (UI-5) i kreator kolejnych kroków (UI-6).
 
 Książkę wskazuje parametr adresu `?book=<katalog>`. Musi to być nazwa z listy książek w
 `UiArgs.output_dir`: link z innej strony nie może otworzyć dowolnego katalogu na dysku,
@@ -27,6 +27,7 @@ from kdp_studio.services.state import (
     FeatureState,
     LogEvent,
     PageState,
+    WizardKey,
     book_names,
     book_state,
     recent_events,
@@ -38,6 +39,7 @@ from kdp_studio.ui.media import inline_images, thumbnail
 from kdp_studio.ui.price_tab import price_tab
 from kdp_studio.ui.redo import FEATURES, PAGES, features_box, pages_box, select_box
 from kdp_studio.ui.step_panel import finalize_tab, step_panel, step_runner
+from kdp_studio.ui.wizard import OF_STEP, wizard, wizard_actions
 from kdp_studio.validation import plural
 
 BOOK_PARAM = "book"
@@ -49,6 +51,15 @@ METADATA_TAB = "Metadane i opis"
 PAGE_PX = 800  # z zapasem na widok pełnoekranowy miniatury
 COVER_PX = 2000
 LOG_EVENTS = 200
+# Kreator (UI-6): karta, którą otwiera „Popraw” i „Powtórz” po kroku.
+FIX_TABS: dict[WizardKey, str] = {
+    "ideas": IDEAS_TAB,
+    "images": IDEAS_TAB,
+    "front-matter": METADATA_TAB,
+    "finalize": FINALIZE_TAB,
+    "cover": METADATA_TAB,
+}
+REPEAT_TABS: dict[WizardKey, str] = {**FIX_TABS, "images": PAGES_TAB}
 
 
 def book_page(args: UiArgs, books: st.Page) -> None:
@@ -71,9 +82,13 @@ def book_page(args: UiArgs, books: st.Page) -> None:
             st.error(plain(line))
         return
     _header(state, running)
-    if run is not None:
-        step_panel(run, running)
     busy = state.busy or running
+    wizard(state, run, running, busy)  # UI-6: kroki książki i ramka następnego
+    if run is not None:
+        actions = None
+        if run.step in OF_STEP:
+            actions = wizard_actions(state, TABS_KEY, FIX_TABS, REPEAT_TABS)
+        step_panel(run, running, actions)
     views: dict[str, Callable[[BookState], None]] = {
         PAGES_TAB: lambda state: _pages(state, busy),
         IDEAS_TAB: lambda state: ideas_tab(state, busy),
@@ -129,7 +144,10 @@ def _choose_book(args: UiArgs, names: list[str]) -> str | None:
 
 
 def no_books(args: UiArgs) -> None:
-    st.info(plain(f"W katalogu {args.output_dir} nie ma książek. Nową zaczyna kdp-studio ideas."))
+    st.info(
+        plain(f"W katalogu {args.output_dir} nie ma książek. ")
+        + "Nową zaczniesz przyciskiem „Nowa książka”."
+    )
 
 
 def _header(state: BookState, running: bool) -> None:
@@ -255,7 +273,7 @@ def _front_pages(state: BookState) -> None:
 def _cover(state: BookState) -> None:
     files = None if state.manifest.cover is None else state.manifest.cover.files
     if files is None:
-        st.info("Książka nie ma jeszcze okładki. Robi ją polecenie kdp-studio cover.")
+        st.info("Książka nie ma jeszcze okładki. Robi ją krok kreatora albo kdp-studio cover.")
         return
     images = {
         files.png: "Okładka",

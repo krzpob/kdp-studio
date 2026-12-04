@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import streamlit as st
 
 from kdp_studio.book_input import BookInput
 from kdp_studio.observability import format_duration
 from kdp_studio.pipeline.cost import format_usd
 from kdp_studio.services.aplus import AplusResult
+from kdp_studio.services.cover import CoverResult
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, FinalizeResult
+from kdp_studio.services.front_matter import FrontMatterResult
 from kdp_studio.services.ideas import RedoIdeasResult
 from kdp_studio.services.images import ImagesResult
+from kdp_studio.services.new_book import NewBookResult
 from kdp_studio.services.state import BookState
 from kdp_studio.ui.labels import (
     STEP_CRASHED,
@@ -73,13 +78,19 @@ def finalize_tab(state: BookState, busy: bool) -> None:
         st.caption("Książka jest zajęta: poczekaj na koniec trwającego kroku.")
 
 
-def step_panel(run: StepRun, running: bool) -> None:
-    """Trwający albo ostatni krok książki. `running` pochodzi sprzed odczytu stanu książki."""
+Actions = Callable[[StepRun], None]
+
+
+def step_panel(run: StepRun, running: bool, actions: Actions | None = None) -> None:
+    """Trwający albo ostatni krok książki. `running` pochodzi sprzed odczytu stanu książki.
+
+    `actions` rysuje przyciski kreatora (UI-6) przed zamknięciem wyniku, który wtedy nazywa
+    się „Dalej”; klucz zamknięcia jest ten sam, bo po nim scenariusze poznają koniec kroku."""
     with st.container(border=True, key=PANEL_KEY):
         if running:
             _running(run)
         else:
-            _finished(run)
+            _finished(run, actions)
 
 
 @st.fragment(run_every=REFRESH_S)
@@ -103,7 +114,7 @@ def _running(run: StepRun) -> None:
     )
 
 
-def _finished(run: StepRun) -> None:
+def _finished(run: StepRun, actions: Actions | None) -> None:
     outcome = run.outcome
     assert outcome is not None
     details = []
@@ -121,7 +132,16 @@ def _finished(run: StepRun) -> None:
     if run.messages:
         with st.expander("Przebieg"):
             st.code("\n".join(message.text for message in run.messages), language=None)
-    st.button("Zamknij", key=CLOSE_KEY, on_click=step_runner().close, args=(run.book,))
+    with st.container(horizontal=True):
+        if actions is not None:
+            actions(run)
+        st.button(
+            "Zamknij" if actions is None else "Dalej",
+            key=CLOSE_KEY,
+            icon=None if actions is None else ":material/arrow_forward:",
+            on_click=step_runner().close,
+            args=(run.book,),
+        )
 
 
 def _label(outcome: Outcome) -> Label:
@@ -177,6 +197,26 @@ def _outcome(outcome: Outcome) -> None:
                     "Nową da krok grafik: zaznacz je w galerii stron (Wygeneruj ponownie)."
                 )
             )
+    elif isinstance(outcome, NewBookResult):
+        reserve = plural(outcome.reserve, "pomysł", "pomysły", "pomysłów")
+        pages = plural(outcome.pages, "strona", "strony", "stron")
+        st.markdown(plain(f"„{outcome.title}”: {pages} i {reserve} w zapasie dla QA."))
+    elif isinstance(outcome, FrontMatterResult):
+        made = ", ".join(outcome.pages) or "bez nowych grafik"
+        text = f"Strony wstępne: {made}"
+        if outcome.failed:
+            text += f"; bez gotowego pliku: {', '.join(outcome.failed)}"
+        st.markdown(plain(text + "."))
+        for line in outcome.errors:
+            st.error(plain(line))
+    elif isinstance(outcome, CoverResult):
+        thumbnails = ", ".join(outcome.thumbnails)
+        text = f"Przód: {outcome.front_page}, miniatury z tyłu: {thumbnails}"
+        if outcome.pdf is not None:
+            text += f". Plik do KDP: {outcome.pdf}"
+        st.markdown(plain(text + "."))
+        for line in outcome.errors:
+            st.error(plain(line))
     elif isinstance(outcome, AplusResult):
         state = "zapisane" if outcome.written_images else "aktualne, bez zmian"
         st.markdown(

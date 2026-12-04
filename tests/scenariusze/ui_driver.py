@@ -1,8 +1,8 @@
 """Sterownik UI (NFR-14, FR-25): klika w `kdp-studio ui` przez Selenium.
 
-Akcje, których UI jeszcze nie ma (nowa książka), dziedziczy ze sterownika CLI, tak jak
-sterownik usług. Stan książki też czyta z plików jak on: to wynik akcji, a nie
-część strony. Nowa akcja w UI to kolejna metoda nadpisana tutaj.
+Akcje, których UI jeszcze nie ma (książka z własnych scen albo z bohaterem, tryb ścisły),
+dziedziczy ze sterownika CLI, tak jak sterownik usług. Stan książki też czyta z plików jak
+on: to wynik akcji, a nie część strony. Nowa akcja w UI to kolejna metoda nadpisana tutaj.
 
 Elementy strony wskazują klucze widżetów (klasa `st-key-<klucz>`) i role ARIA, nigdy klasy
 generowane przez Streamlita ani położenie na stronie.
@@ -34,7 +34,7 @@ from kdp_studio.pipeline.book import find_page
 from kdp_studio.pipeline.plan import CALL_LABELS
 from kdp_studio.services.common import open_book
 from kdp_studio.ui.book_page import FINALIZE_TAB, METADATA_TAB, PAGES_TAB, PRICE_TAB, TABS_KEY
-from kdp_studio.ui.books_page import book_key
+from kdp_studio.ui.books_page import NEW_BOOK_KEY, book_key
 from kdp_studio.ui.ideas_tab import (
     IDEAS,
     IDEAS_TAB,
@@ -46,9 +46,12 @@ from kdp_studio.ui.ideas_tab import (
     SAVED,
 )
 from kdp_studio.ui.labels import STEP_DONE, STEP_ERRORS, STEP_PARTIAL
+from kdp_studio.ui.new_book_page import CHECK_KEY, CONFIRM_KEY, FIELDS
 from kdp_studio.ui.price_tab import MARKETS_KEY, market_key
 from kdp_studio.ui.redo import PAGES
 from kdp_studio.ui.step_panel import CLOSE_KEY, FINALIZE_KEY, OUTCOME_KEY, PANEL_KEY
+from kdp_studio.ui.wizard import COVER, DONE_KEY, FRONT, IMAGES
+from kdp_studio.ui.wizard import FINALIZE_KEY as WIZARD_FINALIZE_KEY
 from tests.scenariusze.cli_driver import CliDriver, new_ideas_response
 from tests.scenariusze.driver import IdeasPlan, Plan, Price, Result
 from tests.scenariusze.fakes import Fakes
@@ -107,6 +110,70 @@ class UiDriver(CliDriver):
         super().__init__(capsys, fakes)
         self._browser = browser
         self._url = url
+
+    def new_book(
+        self, theme: str, pages: int, *, max_cost: str | None = None, strict: bool = False
+    ) -> Result:
+        """UI-6: formularz, plan i pomysły, potem kreator krok po kroku do gotowej książki."""
+        if strict:  # formularz nie ma trybu ścisłego
+            return super().new_book(theme, pages, max_cost=max_cost, strict=strict)
+        self._browser.get(self._url)
+        self._click(f"{_css(NEW_BOOK_KEY)} a")
+        self._replace_text(self._find(f"{_css(FIELDS['theme'])} input"), theme)
+        self._profile("age", "przedszkole")
+        self._profile("style", "kawaii")
+        self._number(FIELDS["pages"], str(pages))
+        if max_cost is not None:
+            self._number(FIELDS["max_cost"], max_cost)
+        self._click(f"{_css(CHECK_KEY)} button")
+        self._click(f"{_css(CONFIRM_KEY)} button")
+        outputs = []
+        while True:
+            result = self._outcome()
+            outputs.append(result.output)
+            if result.code != ExitCode.OK:
+                return Result(result.code, "\n".join(outputs))
+            self._click(f"{_css(CLOSE_KEY)} button")  # „Dalej”
+            if not self._next_step():
+                return Result(ExitCode.OK, "\n".join(outputs))
+
+    def _next_step(self) -> bool:
+        """Uruchamia krok, który kreator pokazuje jako następny; False: książka gotowa."""
+        plans = {_css(kind.key("plan")): kind for kind in (IMAGES, FRONT, COVER)}
+        finalize = f"{_css(WIZARD_FINALIZE_KEY)} button"
+
+        def shown() -> str | None:
+            for css in [*(f"{c} button" for c in plans), finalize, _css(DONE_KEY)]:
+                if self._all(css):
+                    return css
+            return None
+
+        css = self._wait(shown, "następny krok kreatora")
+        if css == _css(DONE_KEY):
+            return False
+        self._click(css)
+        if css != finalize:
+            kind = plans[css.removesuffix(" button")]
+            self._click(f"{_css(kind.key('confirm'))} button")
+        return True
+
+    def _profile(self, name: str, key: str) -> None:
+        """Profil z listy; pozycja ma postać „Nazwa · klucz”."""
+        box = _css(FIELDS[name])
+        self._click(f"{box} [role=combobox]")
+        self._click("[role=option]", lambda option: option.text.endswith(f"· {key}"))
+        # Wybrana pozycja to wartość pola wyszukiwania, a nie tekst elementu.
+        chosen = f"{box} input"
+        self._wait(
+            lambda: (self._now(chosen).get_attribute("value") or "").endswith(f"· {key}") or None,
+            f"{name}: {key}",
+        )
+
+    def _number(self, key: str, value: str) -> None:
+        """Pole liczby: nowa wartość zatwierdzona Enterem."""
+        field = self._find(f"{_css(key)} input")
+        self._replace_text(field, value)
+        field.send_keys(Keys.ENTER)
 
     def finish_book(self) -> Result:
         self._open_book()
