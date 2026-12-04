@@ -1,5 +1,6 @@
 """Strona jednej książki (FR-25): podgląd (UI-2), składanie i cena (UI-3), ponowne generowanie
-(UI-4), poprawki pomysłów i opisu (UI-5) i kreator kolejnych kroków (UI-6).
+(UI-4), poprawki pomysłów i opisu (UI-5), kreator kolejnych kroków (UI-6) oraz okładka,
+strony wstępne i A+ z opcjami (UI-7).
 
 Książkę wskazuje parametr adresu `?book=<katalog>`. Musi to być nazwa z listy książek w
 `UiArgs.output_dir`: link z innej strony nie może otworzyć dowolnego katalogu na dysku,
@@ -21,6 +22,7 @@ from kdp_studio.pipeline.cost import format_usd
 from kdp_studio.pipeline.listing import DESCRIPTION_FILE, KDP_DESCRIPTION_MAX_CHARS
 from kdp_studio.pipeline.manifest import CopyrightPage, FrontPage, ManifestPage
 from kdp_studio.pipeline.qa import QAResult
+from kdp_studio.services.aplus import read_aplus_texts
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.state import (
     BookState,
@@ -32,6 +34,9 @@ from kdp_studio.services.state import (
     book_state,
     recent_events,
 )
+from kdp_studio.ui.aplus_tab import aplus_box, preview, texts_editor
+from kdp_studio.ui.cover_tab import COVER, cover_box, cover_summary
+from kdp_studio.ui.front_tab import front_boxes
 from kdp_studio.ui.ideas_tab import IDEAS_TAB, ideas_tab, metadata_editor
 from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, plain
 from kdp_studio.ui.launch import UiArgs
@@ -47,6 +52,7 @@ BOOK_KEY = "book_choice"
 TABS_KEY = "book_tabs"
 FINALIZE_TAB, PRICE_TAB = "Składanie", "Cena"
 PAGES_TAB, APLUS_TAB = "Strony", "A+ Content"
+FRONT_TAB, COVER_TAB = "Strony wstępne", "Okładka"
 METADATA_TAB = "Metadane i opis"
 PAGE_PX = 800  # z zapasem na widok pełnoekranowy miniatury
 COVER_PX = 2000
@@ -92,8 +98,8 @@ def book_page(args: UiArgs, books: st.Page) -> None:
     views: dict[str, Callable[[BookState], None]] = {
         PAGES_TAB: lambda state: _pages(state, busy),
         IDEAS_TAB: lambda state: ideas_tab(state, busy),
-        "Strony wstępne": _front_pages,
-        "Okładka": _cover,
+        FRONT_TAB: lambda state: _front_pages(state, busy),
+        COVER_TAB: lambda state: _cover(state, busy),
         METADATA_TAB: lambda state: _metadata(state, busy),
         APLUS_TAB: lambda state: _aplus(state, busy),
         "Canva": _canva,
@@ -257,7 +263,8 @@ def _rejected(name: str, paths: list[Path], label: str) -> None:
                 _image(path, PAGE_PX, plain(path.name))
 
 
-def _front_pages(state: BookState) -> None:
+def _front_pages(state: BookState, busy: bool) -> None:
+    front_boxes(state, busy)  # UI-7: warianty, plan i koszt, potwierdzenie
     if not state.front:
         st.info("Książka nie ma jeszcze stron wstępnych.")
         return
@@ -270,10 +277,15 @@ def _front_pages(state: BookState) -> None:
 # --- Okładka, metadane, A+, Canva i log ------------------------------------------------------
 
 
-def _cover(state: BookState) -> None:
+def _cover(state: BookState, busy: bool) -> None:
+    cover_box(COVER, state, "**Nowa okładka**", busy)  # UI-7: opcje, plan i koszt
+    cover_summary(state)
     files = None if state.manifest.cover is None else state.manifest.cover.files
     if files is None:
-        st.info("Książka nie ma jeszcze okładki. Robi ją krok kreatora albo kdp-studio cover.")
+        st.info(
+            "Książka nie ma jeszcze okładki. Zrób ją w ramce wyżej, w kreatorze albo "
+            "poleceniem kdp-studio cover."
+        )
         return
     images = {
         files.png: "Okładka",
@@ -325,6 +337,9 @@ def _metadata(state: BookState, busy: bool) -> None:
 
 
 def _aplus(state: BookState, busy: bool) -> None:
+    aplus_box(state, busy)  # UI-7: opcje, plan i koszt, potwierdzenie
+    texts = read_aplus_texts(state.path, state.manifest)
+    texts_editor(state, texts, busy)
     if state.features:
         st.subheader("Grafiki kolumn z modelu")
         features_box(state, busy)  # UI-4
@@ -333,12 +348,13 @@ def _aplus(state: BookState, busy: bool) -> None:
             with grid.cell():
                 _feature(feature, busy)
     path = state.file(PREVIEW_FILE)
-    if path is None:
-        st.info("Książka nie ma jeszcze A+ Content. Robi je polecenie kdp-studio aplus.")
+    if path is None and state.manifest.aplus is None:
+        st.info(
+            "Książka nie ma jeszcze A+ Content. Zrób je w ramce wyżej albo poleceniem "
+            "kdp-studio aplus."
+        )
         return
-    # Ramka uruchamia skrypt przycisków kopiowania. Plik składa program, a teksty od modelu
-    # są w nim zakodowane (`aplus_preview`).
-    st.iframe(inline_images(_read(path), state.path), height=1000)
+    preview(state, texts, None if path is None else inline_images(_read(path), state.path))
 
 
 def _feature(feature: FeatureState, busy: bool) -> None:
@@ -347,7 +363,7 @@ def _feature(feature: FeatureState, busy: bool) -> None:
         _image(feature.raw, PAGE_PX)
     else:
         st.warning(plain(f"brak pliku {info.raw}"))
-    st.markdown(plain(f"**Kolumna {info.column}**: {info.theme}, strona {info.page}"))
+    st.markdown(f"**Kolumna {info.column}**: " + plain(f"{info.theme}, strona {info.page}"))
     qa = (
         "bez kontroli"
         if info.qa is None

@@ -102,6 +102,7 @@ Funkcja: Ponowne generowanie wybranych stron
 | [`wlasne-sceny.feature`](wlasne-sceny.feature) | Książka z własnych scen: po jednej na stronę, w kolejności z pliku | FR-26, FR-17 |
 | [`bohaterowie.feature`](bohaterowie.feature) | Książka z bohaterem: w opisie każdej grafiki jest jego wygląd, a w żadnym nie ma imienia | FR-27, FR-04 |
 | [`poprawki-pomyslow.feature`](poprawki-pomyslow.feature) | Plan wymiany pomysłu z kosztem bez zmian w książce, nowy pomysł strony z nową grafiką (`ideas --redo`, potem `images --redo`) i poprawiony tytuł w opisie KDP bez kosztów (CLI: ręczna edycja `ideas.json` i `finalize`; usługi i UI: `save_ideas()`) | FR-17, FR-03 |
+| [`okladka-i-aplus.feature`](okladka-i-aplus.feature) | Okładka bez koloru z wybraną stroną na przodzie (bez kosztu) i poprawiony nagłówek A+, który zostaje, gdy A+ powstaje jeszcze raz (CLI: ręczna edycja `aplus/texts.yaml`; usługi i UI: `save_aplus_texts()`) | FR-15, FR-24, FR-25 |
 | [`cena.feature`](cena.feature) | Koszt druku i cena minimalna gotowej książki oraz zapis sprawdzonej ceny w książce, która jej nie miała (tylko CLI i usługi, bo karta „Cena” nic nie zapisuje) | FR-16 |
 
 ## Etapy

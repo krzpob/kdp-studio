@@ -31,11 +31,15 @@ _FAILED = pytest.StashKey[bool]()
 
 
 def _settings(**overrides: Any) -> dict[str, Any]:
-    """Ustawienia scenariuszy. Są dokumentacją, więc strony wstępne (FR-23) są takie jak
-    w programie (`fake_settings()` je wyłącza): liczby stron zgadzają się z prawdziwą książką.
+    """Ustawienia scenariuszy. Są dokumentacją, więc strony wstępne (FR-23) i profil CMYK
+    okładki są takie jak w programie (`fake_settings()` je wyłącza): liczby stron zgadzają się
+    z prawdziwą książką.
     """
     repo = yaml.safe_load((DEFAULT_CONFIG_DIR / "settings.yaml").read_text(encoding="utf-8"))
-    return fake_settings(front_matter=repo["front_matter"], **overrides)
+    settings = fake_settings(front_matter=repo["front_matter"], **overrides)
+    # Okładka (FR-15) z profilem CMYK dołączonym do repozytorium, jak w programie.
+    settings["cover"]["cmyk"]["profile"] = repo["cover"]["cmyk"]["profile"]
+    return settings
 
 
 @pytest.fixture

@@ -33,8 +33,18 @@ from kdp_studio.cli import EXIT_CODES, ExitCode
 from kdp_studio.pipeline.book import find_page
 from kdp_studio.pipeline.plan import CALL_LABELS
 from kdp_studio.services.common import open_book
-from kdp_studio.ui.book_page import FINALIZE_TAB, METADATA_TAB, PAGES_TAB, PRICE_TAB, TABS_KEY
+from kdp_studio.ui.aplus_tab import APLUS, TEXTS_EDIT, TEXTS_SAVE, text_key
+from kdp_studio.ui.book_page import (
+    APLUS_TAB,
+    COVER_TAB,
+    FINALIZE_TAB,
+    METADATA_TAB,
+    PAGES_TAB,
+    PRICE_TAB,
+    TABS_KEY,
+)
 from kdp_studio.ui.books_page import NEW_BOOK_KEY, book_key
+from kdp_studio.ui.cover_tab import COVER as COVER_BOX
 from kdp_studio.ui.ideas_tab import (
     IDEAS,
     IDEAS_TAB,
@@ -52,12 +62,13 @@ from kdp_studio.ui.redo import PAGES
 from kdp_studio.ui.step_panel import CLOSE_KEY, FINALIZE_KEY, OUTCOME_KEY, PANEL_KEY
 from kdp_studio.ui.wizard import COVER, DONE_KEY, FRONT, IMAGES
 from kdp_studio.ui.wizard import FINALIZE_KEY as WIZARD_FINALIZE_KEY
-from tests.scenariusze.cli_driver import CliDriver, new_ideas_response
+from tests.scenariusze.cli_driver import APLUS_TEXTS, CliDriver, new_ideas_response
 from tests.scenariusze.driver import IdeasPlan, Plan, Price, Result
 from tests.scenariusze.fakes import Fakes
 
 PAGE_TIMEOUT_S = 30
 STEP_TIMEOUT_S = 120
+IDLE = {"initial", "notRunning"}  # data-test-script-state bez trwającego przebiegu
 # Streamlit podmienia elementy przy każdym odświeżeniu strony, więc próbę trzeba powtórzyć.
 RETRY = (
     NoSuchElementException,
@@ -183,6 +194,57 @@ class UiDriver(CliDriver):
         self._click(f"{_css(FINALIZE_KEY)} button")
         return self._outcome()
 
+    def make_cover(self, front_page: int) -> Result:
+        """UI-7: karta „Okładka”: bez koloru i bez wyboru stron modelem, strona na przodzie,
+        plan bez kosztu i potwierdzenie."""
+        page = find_page(open_book(self._book_dir()).manifest, str(front_page))
+        if page is None:
+            raise RuntimeError(f"książka nie ma strony {front_page}")
+        self._open_book()
+        self._open_tab(COVER_TAB)
+        self._close_old_result()
+        self._toggle(_css(COVER_BOX.key("color")), on=False)
+        self._toggle(_css(COVER_BOX.key("select")), on=False)
+        self._select(_css(COVER_BOX.key("page")), page.name)
+        self._click(f"{_css(COVER_BOX.key('plan'))} button")
+        self._click(f"{_css(COVER_BOX.key('confirm'))} button")
+        return self._outcome()
+
+    def make_aplus(self) -> Result:
+        """UI-7: karta „A+ Content”: plan z kosztem i potwierdzenie."""
+        self._fakes.answer("_AplusTexts", APLUS_TEXTS)
+        self._open_book()
+        self._open_tab(APLUS_TAB)
+        self._close_old_result()
+        self._click(f"{_css(APLUS.key('plan'))} button")
+        self._click(f"{_css(APLUS.key('confirm'))} button")
+        return self._outcome()
+
+    def edit_aplus_headline(self, headline: str) -> Result:
+        """UI-7: formularz tekstów A+ na karcie „A+ Content”."""
+        self._open_book()
+        self._open_tab(APLUS_TAB)
+        self._click(f"{_css(TEXTS_EDIT)} summary")
+        field = self._find(f"{_css(text_key('header_fan.headline'))} input")
+        self._replace_text(field, headline)
+        self._click(f"{_css(TEXTS_SAVE)} button")
+        return self._saved(_css(f"{TEXTS_SAVE}_result"))
+
+    def _toggle(self, box: str, *, on: bool) -> None:
+        """Przełącznik w żądanym położeniu; czeka, aż strona to pokaże."""
+        if self._find(f"{box} input").is_selected() != on:
+            self._click(f"{box} label")
+        self._wait(lambda: self._now(f"{box} input").is_selected() == on or None, box)
+
+    def _select(self, box: str, text: str) -> None:
+        """Pozycja listy wyboru o tekście `text`; wybrana to wartość pola wyszukiwania."""
+        self._click(f"{box} [role=combobox]")
+        self._click("[role=option]", lambda option: option.text == text)
+        self._wait(
+            lambda: (self._now(f"{box} input").get_attribute("value") or "") == text or None,
+            f"{box}: {text}",
+        )
+
     def redo_pages(self, pages: list[int]) -> Result:
         """UI-4: zaznaczone strony w galerii, plan z kosztem, potwierdzenie."""
         self._plan_pages(pages)
@@ -241,9 +303,12 @@ class UiDriver(CliDriver):
         field = self._find(f"{_css(META_KEYS['title'])} input")
         self._replace_text(field, title)
         self._click(f"{_css(METADATA_SAVE)} button")
-        # Kontener wyniku pojawia się przed komunikatem w nim, więc czekamy na sam komunikat.
-        box = _css(f"{METADATA_SAVE}_result")
+        return self._saved(_css(f"{METADATA_SAVE}_result"))
 
+    def _saved(self, box: str) -> Result:
+        """Wynik zapisu pliku w procesie strony (UI-5, UI-7)."""
+
+        # Kontener wyniku pojawia się przed komunikatem w nim, więc czekamy na sam komunikat.
         def outcome() -> str | None:
             text = self._now(box).text
             return text if SAVED in text or NOT_SAVED in text else None
@@ -344,6 +409,11 @@ class UiDriver(CliDriver):
     def _all(self, css: str) -> list[WebElement]:
         return self._browser.find_elements(By.CSS_SELECTOR, css)
 
+    def _idle(self) -> bool:
+        """Skrypt strony nie działa (stan z atrybutu, który Streamlit wystawia dla testów)."""
+        app = self._all("[data-testid=stApp]")
+        return bool(app) and app[0].get_attribute("data-test-script-state") in IDLE
+
     def _find(self, css: str, timeout_s: float = PAGE_TIMEOUT_S) -> WebElement:
         return self._wait(lambda: self._now(css), css, timeout_s)
 
@@ -354,6 +424,10 @@ class UiDriver(CliDriver):
         """Klika pierwszy pasujący element, gdy jest widoczny i aktywny."""
 
         def click() -> bool:
+            # Klik w trakcie rysowania strony bywa zgubiony: Streamlit przerywa skrypt, a
+            # przycisk narysowany w przerwanym przebiegu nie wywołuje swojej funkcji.
+            if not self._idle():
+                return False
             for element in self._all(css):
                 if element.is_displayed() and element.is_enabled() and matches(element):
                     # Na środek ekranu: przy krawędzi klik trafiłby w przyklejony nagłówek.

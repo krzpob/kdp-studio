@@ -2,6 +2,8 @@
 
 `aplus_plan()` mówi bez wywołań API i bez zmian w plikach, co krok zrobi i ile to kosztuje
 (`--plan`, #90); UI pokazuje z niego koszt przed potwierdzeniem `--redo-feature` (FR-25, UI-4).
+`read_aplus_texts()` i `save_aplus_texts()` to poprawki `aplus/texts.yaml` z UI (UI-7): ten sam
+model co krok A+, który plik poprawiony ręcznie zostawia.
 """
 
 from __future__ import annotations
@@ -9,7 +11,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
+
+from pydantic import ValidationError
 
 from kdp_studio.book_input import AplusBookInput, Resolved
 from kdp_studio.config import AplusComparisonBook, AppConfig
@@ -20,13 +24,18 @@ from kdp_studio.pipeline.aplus import (
     AplusError,
     AplusRun,
     aplus_blockers,
+    dump_texts,
     load_other_book,
+    load_texts,
     plan_aplus,
 )
 from kdp_studio.pipeline.aplus_images import AplusImageError
+from kdp_studio.pipeline.aplus_models import AplusCopy
 from kdp_studio.pipeline.aplus_preview import PREVIEW_FILE
+from kdp_studio.pipeline.aplus_text import alt_issues, apply_limits, copy_issues
 from kdp_studio.pipeline.cost import format_usd
-from kdp_studio.pipeline.manifest import Manifest, ManifestWriter
+from kdp_studio.pipeline.manifest import Manifest, ManifestWriter, sha256_bytes
+from kdp_studio.pipeline.output import write_bytes_atomic
 from kdp_studio.pipeline.plan import Estimator, StepPlan, aplus_items
 from kdp_studio.providers.base import ProviderError
 from kdp_studio.services.common import (
@@ -332,3 +341,108 @@ def _make_aplus(writer: ManifestWriter, run: AplusRun, progress: Progress) -> Ap
         budget_exceeded=outcome.budget_exceeded,
         provider_error=None if error is None else str(error),
     )
+
+
+# --- Poprawki tekstów A+ (FR-25, UI-7) -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class AplusTexts:
+    """Teksty z `aplus/texts.yaml`. `copy` None: pliku nie ma albo jest zły (`errors`)."""
+
+    copy: AplusCopy | None
+    sha256: str | None  # bajtów, które przeczytano; None: brak pliku
+    edited: bool  # plik różni się od zapisanego przez program: krok A+ go zostawi
+    errors: list[str] = field(default_factory=list)
+
+
+def read_aplus_texts(target: Path, manifest: Manifest) -> AplusTexts:
+    """Teksty A+ do poprawek, bez blokady i bez zapisu."""
+    path = target / APLUS_DIR / TEXTS_FILE
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return AplusTexts(None, None, False)
+    except OSError as e:
+        return AplusTexts(None, None, False, [f"{path}: {e.strerror}"])
+    sha = sha256_bytes(data)
+    info = manifest.aplus
+    edited = info is not None and info.texts_sha256 is not None and sha != info.texts_sha256
+    try:
+        copy = load_texts(path)
+    except AplusError as e:
+        return AplusTexts(None, sha, edited, e.errors)
+    return AplusTexts(copy, sha, edited)
+
+
+@dataclass(frozen=True, kw_only=True)
+class SaveAplusTextsRequest(Request):
+    """Cała treść `aplus/texts.yaml` po poprawce (model `AplusCopy` jako dane).
+    `expected_sha256`: suma pliku, który poprawiano; inny plik na dysku to odmowa."""
+
+    book: Path
+    texts: dict[str, Any]
+    expected_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class SaveAplusTextsResult:
+    path: str
+    sha256: str
+    warnings: list[str]
+
+    @property
+    def complete(self) -> bool:
+        return True
+
+
+def save_aplus_texts(
+    config: AppConfig, request: SaveAplusTextsRequest, progress: Progress
+) -> SaveAplusTextsResult:
+    """Zapisuje poprawione teksty A+ pod blokadą książki, bez wywołań API. Kolejny krok A+
+    zostawia je (plik inny niż zapisany przez program) i składa z nimi podgląd i manifest."""
+    resolved = request.resolve(config)
+    level = check_log_level(config, resolved.input.log_level)
+    target = request.book
+    with book_session(target, level):
+        manifest = open_book(target).manifest
+        path = target / APLUS_DIR / TEXTS_FILE
+        if manifest.aplus is None or not path.is_file():
+            raise DataError(
+                [f"książka nie ma jeszcze tekstów A+: najpierw kdp-studio aplus {target}"]
+            )
+        if request.expected_sha256 is not None and (
+            sha256_bytes(path.read_bytes()) != request.expected_sha256
+        ):
+            raise DataError(
+                [
+                    f"{APLUS_DIR}/{TEXTS_FILE} zmienił się od otwarcia strony (krok A+ albo "
+                    "edycja w innym programie). Odśwież stronę i popraw teksty jeszcze raz."
+                ]
+            )
+        try:
+            copy = AplusCopy.model_validate(request.texts)
+        except ValidationError as e:
+            raise DataError(
+                [
+                    f"{TEXTS_FILE}: {'.'.join(map(str, err['loc'])) or 'teksty'}: {err['msg']}"
+                    for err in e.errors()
+                ]
+            ) from e
+        data = dump_texts(copy)
+        write_bytes_atomic(path, data)
+        log_event(_log, logging.INFO, "aplus_texts_edited")
+        progress.info(
+            f"Zapisano: {path}. Krok A+ zostawi te teksty i złoży z nimi podgląd "
+            f"(kdp-studio aplus {target}, bez nowych tekstów od modelu)."
+        )
+        market = config.markets.markets[manifest.input.market]
+        texts = config.markets.aplus_for(market.locale)
+        _, limits = apply_limits(copy, config.settings.aplus.limits)
+        keys = list(manifest.aplus.texts.alt) or list(copy.alt)
+        warnings = [f"za długi tekst, kolejny krok A+ go skróci: {line}" for line in limits]
+        banned = texts.banned if texts else None
+        warnings += [f"teksty A+: {issue}" for issue in copy_issues(copy, banned)]
+        warnings += [f"teksty A+: {issue}" for issue in alt_issues(copy, keys)]
+        warn(progress, warnings)
+    return SaveAplusTextsResult(str(path), sha256_bytes(data), warnings)

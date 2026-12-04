@@ -23,7 +23,11 @@ from kdp_studio.pipeline.aplus_text import alt_issues, apply_limits, banned_hits
 from kdp_studio.pipeline.cmyk import NaiveConverter
 from kdp_studio.providers.base import ProviderError
 from kdp_studio.providers.fake import FakeImageProvider, FakeTextProvider, FakeVisionProvider
+from kdp_studio.services.aplus import SaveAplusTextsRequest, read_aplus_texts, save_aplus_texts
+from kdp_studio.services.common import open_book
+from kdp_studio.services.errors import DataError
 from tests.conftest import ConfigDirFactory, fake_settings
+from tests.scenariusze.service_driver import RecordedProgress
 from tests.test_cli import (
     BOOK_DIR,
     fake_text_provider,  # noqa: F401  (autouse: fałszywi dostawcy)
@@ -884,3 +888,57 @@ def test_aplus_text_prompt_states_the_alt_text_length() -> None:
 
     assert "at most {alt_text} characters" in aplus_text.SYSTEM
     assert "{alt_words} words" in aplus_text.SYSTEM
+
+
+# --- Poprawki tekstów z UI (FR-25, UI-7) -----------------------------------------------------
+
+
+def _texts_request(data: dict[str, Any], sha: str | None) -> SaveAplusTextsRequest:
+    return SaveAplusTextsRequest(book=BOOK_DIR, texts=data, expected_sha256=sha)
+
+
+def test_saved_texts_are_kept_by_the_next_aplus(book: Path, text: FakeTextProvider) -> None:
+
+    assert main(["aplus", ARG]) == ExitCode.OK
+    texts = read_aplus_texts(BOOK_DIR, open_book(BOOK_DIR).manifest)
+    assert texts.copy is not None and not texts.edited and not texts.errors
+    data = texts.copy.model_dump(mode="json")
+    data["header_fan"]["headline"] = "Dinosaurs for Little Hands"
+    data["features"]["columns"][0]["body"] = "Buy now! " + "x" * 1200
+    progress = RecordedProgress()
+    result = save_aplus_texts(load_config(), _texts_request(data, texts.sha256), progress)
+    assert any("kolejny krok A+ go skróci" in line for line in result.warnings)
+    assert any("teksty A+:" in line for line in result.warnings)  # „Buy now” to wezwanie
+    assert progress.warnings == result.warnings
+    after = read_aplus_texts(BOOK_DIR, open_book(BOOK_DIR).manifest)
+    assert after.edited and after.sha256 == result.sha256
+    assert after.copy is not None and after.copy.header_fan is not None
+    assert after.copy.header_fan.headline == "Dinosaurs for Little Hands"
+
+    calls = _aplus_calls(text)
+    assert main(["aplus", ARG]) == ExitCode.OK
+    assert _aplus_calls(text) == calls  # poprawione ręcznie: bez nowych tekstów od modelu
+    manifest = _manifest()
+    assert manifest["aplus"]["texts"]["header_fan"]["headline"] == "Dinosaurs for Little Hands"
+    assert "Dinosaurs for Little Hands" in (BOOK_DIR / "aplus.html").read_text(encoding="utf-8")
+
+
+def test_saving_texts_refuses_bad_data_and_a_changed_file(book: Path) -> None:
+
+    config = load_config()
+    with pytest.raises(DataError, match="najpierw kdp-studio aplus"):
+        save_aplus_texts(config, _texts_request({}, None), RecordedProgress())
+    assert main(["aplus", ARG]) == ExitCode.OK
+    path = BOOK_DIR / "aplus" / "texts.yaml"
+    before = path.read_bytes()
+    texts = read_aplus_texts(BOOK_DIR, open_book(BOOK_DIR).manifest)
+    with pytest.raises(DataError, match=r"header_fan\.headline"):
+        bad = {"header_fan": {"headline": ["not", "text"]}}
+        save_aplus_texts(config, _texts_request(bad, texts.sha256), RecordedProgress())
+    with pytest.raises(DataError, match="zmienił się od otwarcia strony"):
+        save_aplus_texts(config, _texts_request({}, "0" * 64), RecordedProgress())
+    assert path.read_bytes() == before
+
+    path.write_text("header_fan: [", encoding="utf-8")
+    broken = read_aplus_texts(BOOK_DIR, open_book(BOOK_DIR).manifest)
+    assert broken.copy is None and broken.edited and "zły format tekstów A+" in broken.errors[0]

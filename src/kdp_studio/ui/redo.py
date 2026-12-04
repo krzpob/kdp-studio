@@ -64,6 +64,9 @@ class RedoKind:
     title: str = "Wygeneruj ponownie"  # nagłówek ramki
     retries: str = "z ponowieniami QA"  # skąd górna granica kosztu
     purpose: str = "do ponownego wygenerowania"  # podpowiedź, gdy nic nie jest zaznaczone
+    # Krok, który ma sens także bez wywołań API (okładka bez koloru, A+ z gotowymi tekstami):
+    # tekst planu bez wywołań, a „Potwierdź” zostaje aktywne. None: taki plan nic nie robi.
+    free: str | None = None
 
     def key(self, suffix: str) -> str:
         return f"{self.prefix}_{suffix}"
@@ -155,7 +158,9 @@ def image_options(
     settings = config.settings
     qa_key, quality_key = kind.key("qa"), kind.key("quality")
     st.session_state.setdefault(qa_key, settings.qa if qa is None else qa)
-    st.session_state.setdefault(quality_key, quality or settings.image_quality)
+    # Także None: Streamlit potrafi zostawić pusty stan kontrolki, która znikła z karty.
+    if st.session_state.get(quality_key) is None:
+        st.session_state[quality_key] = quality or settings.image_quality
     with st.container(horizontal=True, vertical_alignment="bottom"):
         st.toggle("Kontrola jakości (QA)", key=qa_key, disabled=busy)
         st.segmented_control(
@@ -255,17 +260,19 @@ def plan_box(
                 st.error(plain(line))
             st.button("Anuluj", key=kind.key("cancel"), on_click=_forget, args=(asked_key,))
             return
-        show_plan(kind, step_plan)
+        show_plan(kind, step_plan, kind.free)
 
         def start() -> None:
             step_runner().start(state.path, kind.step, req)
             on_start()
             _forget(asked_key)
 
-        blocked = busy or step_plan.limit_reached or not step_plan.api_calls
+        paid = bool(step_plan.api_calls)
+        blocked = busy or (step_plan.limit_reached if paid else kind.free is None)
+        price = f"za {format_usd(step_plan.cost_usd)}" if paid else "bez kosztu"
         with st.container(horizontal=True):
             st.button(
-                f"Potwierdź: {confirm} za {format_usd(step_plan.cost_usd)}",
+                f"Potwierdź: {confirm} {price}",
                 key=kind.key("confirm"),
                 type="primary",
                 icon=":material/check:",
@@ -329,7 +336,7 @@ def show_plan(kind: RedoKind, step_plan: StepPlan, empty: str | None = None) -> 
         for note in step_plan.notes:
             st.caption(plain(note))
         if not step_plan.api_calls:
-            st.info(empty or "Plan nie ma wywołań API: nie ma czego generować ponownie.")
+            st.info(plain(empty or "Plan nie ma wywołań API: nie ma czego generować ponownie."))
         elif step_plan.limit_reached:
             st.error(
                 "Książka wydała już swój limit kosztu, więc krok nie wystartuje. Podnieś limit "
