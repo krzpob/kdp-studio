@@ -52,9 +52,11 @@ STEP_NAMES = {
     "ideas": "Nowe pomysły",
     "images": "Grafiki stron",
     "front-matter": "Strony wstępne",
+    "belongs-to": "Strona „This book belongs to…”",
+    "belongs-to-remove": "Usunięcie strony „This book belongs to…”",
     "finalize": "Składanie książki",
     "cover": "Okładka",
-    "aplus": "Nowe grafiki A+",
+    "aplus": "A+ Content",
 }
 STEP_DONE: Label = ("green", "gotowe")
 STEP_PARTIAL: Label = ("orange", "częściowo")

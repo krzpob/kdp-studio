@@ -14,9 +14,8 @@ from typing import Any
 
 import streamlit as st
 
-from kdp_studio.book_input import BookInput, CoverInput, SectionInput
+from kdp_studio.book_input import BookInput, SectionInput
 from kdp_studio.services.common import read_config
-from kdp_studio.services.cover import CoverRequest, cover_plan
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest
 from kdp_studio.services.front_matter import FrontMatterRequest, front_matter_plan
@@ -28,9 +27,10 @@ from kdp_studio.services.state import (
     current_step,
     wizard_steps,
 )
+from kdp_studio.ui.cover_tab import FREE, cover_box
 from kdp_studio.ui.ideas_tab import REDO_SELECT_KEY
 from kdp_studio.ui.labels import Label, badge, plain
-from kdp_studio.ui.redo import PAGES, NoteProgress, RedoKind, image_options, plan_box
+from kdp_studio.ui.redo import PAGES, RedoKind, image_options, plan_box
 from kdp_studio.ui.step_panel import Actions, step_runner
 from kdp_studio.ui.step_runner import StepRun
 
@@ -60,15 +60,16 @@ OF_STEP: dict[str, WizardKey] = {
 }
 
 
-def _kind(key: WizardKey, step: str, noun: tuple[str, str, str], retries: str) -> RedoKind:
-    return RedoKind(
-        f"wizard_{key.replace('-', '_')}", step, f"wizard_{key}", noun, TITLES[key], retries
-    )
+def _kind(
+    key: WizardKey, step: str, noun: tuple[str, str, str], retries: str, free: str | None = None
+) -> RedoKind:
+    prefix = f"wizard_{key.replace('-', '_')}"
+    return RedoKind(prefix, step, f"wizard_{key}", noun, TITLES[key], retries, free=free)
 
 
 IMAGES = _kind("images", "images", ("stronę", "strony", "stron"), "z ponowieniami QA")
 FRONT = _kind("front-matter", "front-matter", ("stronę", "strony", "stron"), "z ponowieniami")
-COVER = _kind("cover", "cover", ("okładkę", "okładki", "okładek"), "z ponowieniami")
+COVER = _kind("cover", "cover", ("okładkę", "okładki", "okładek"), "z ponowieniami", FREE)
 
 
 def wizard(state: BookState, run: StepRun | None, running: bool, busy: bool) -> None:
@@ -92,7 +93,7 @@ def wizard(state: BookState, run: StepRun | None, running: bool, busy: bool) -> 
         elif current is None:
             st.container(key=DONE_KEY).success(
                 "Książka jest gotowa: strony, interior.pdf i okładka (jeśli była w "
-                "parametrach). A+ Content robi kdp\\-studio aplus."
+                "parametrach). A+ Content zrobisz na karcie „A+ Content”."
             )
         else:
             _step_box(state, current.key, busy, redo=False)
@@ -180,28 +181,7 @@ def _front_matter(state: BookState, busy: bool, redo: bool) -> None:
 
 
 def _cover(state: BookState, busy: bool) -> None:
-    section = state.manifest.input.cover or CoverInput()
-
-    def request(values: tuple[Any, ...]) -> CoverRequest:
-        qa, quality = values
-        inp = BookInput(cover=CoverInput(qa=qa, image_quality=quality, max_cost=section.max_cost))
-        return CoverRequest(book=state.path, values=inp)
-
-    plan_box(
-        COVER,
-        state,
-        "**Krok 5: okładka**",
-        (),
-        busy,
-        options=lambda config: image_options(
-            COVER, config, section.qa, section.image_quality, busy
-        ),
-        request=request,
-        plan=lambda config, req: cover_plan(config, req, NoteProgress()),
-        help_text="Przód z pokolorowanej strony z tytułem, tył i grzbiet od modelu, "
-        "cover.pdf w CMYK do KDP.",
-        on_start=_forget_redo,
-    )
+    cover_box(COVER, state, "**Krok 5: okładka**", busy, on_start=_forget_redo)
 
 
 def _finalize(state: BookState, busy: bool) -> None:

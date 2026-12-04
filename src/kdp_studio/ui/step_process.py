@@ -28,9 +28,13 @@ from kdp_studio.services.cover import CoverRequest, CoverResult, cover_book
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, FinalizeResult, finalize_book
 from kdp_studio.services.front_matter import (
+    BelongsToRequest,
     FrontMatterRequest,
     FrontMatterResult,
+    RemoveBelongsToResult,
+    belongs_to_book,
     front_matter_book,
+    remove_belongs_to_step,
 )
 from kdp_studio.services.ideas import RedoIdeasRequest, RedoIdeasResult, redo_ideas
 from kdp_studio.services.images import ImagesRequest, ImagesResult, images_book
@@ -60,6 +64,8 @@ STEPS = {
     "ideas": Step(RedoIdeasRequest, RedoIdeasResult, redo_ideas),  # tylko `--redo`
     "images": Step(ImagesRequest, ImagesResult, images_book),
     "front-matter": Step(FrontMatterRequest, FrontMatterResult, front_matter_book),
+    "belongs-to": Step(BelongsToRequest, FrontMatterResult, belongs_to_book),  # FR-14
+    "belongs-to-remove": Step(BelongsToRequest, RemoveBelongsToResult, remove_belongs_to_step),
     "finalize": Step(FinalizeRequest, FinalizeResult, finalize_book),
     "cover": Step(CoverRequest, CoverResult, cover_book),
     "aplus": Step(AplusRequest, AplusResult, aplus_book),

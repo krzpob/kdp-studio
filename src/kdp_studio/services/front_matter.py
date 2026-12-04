@@ -808,3 +808,19 @@ def remove_belongs_to(config: AppConfig, request: BelongsToRequest, progress: Pr
         status = writer.update_status()
         progress.info(f"Manifest: {writer.path} (status: {status})")
     return True
+
+
+@dataclass(frozen=True)
+class RemoveBelongsToResult:
+    removed: bool  # False: książka nie miała tej strony
+
+    @property
+    def complete(self) -> bool:
+        return True
+
+
+def remove_belongs_to_step(
+    config: AppConfig, request: BelongsToRequest, progress: Progress
+) -> RemoveBelongsToResult:
+    """`remove_belongs_to()` z wynikiem dla procesu kroku UI (FR-25, UI-7)."""
+    return RemoveBelongsToResult(remove_belongs_to(config, request, progress))

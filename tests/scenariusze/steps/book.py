@@ -77,6 +77,14 @@ def book_without_price(driver: Driver) -> None:
         raise RuntimeError("książka nadal ma zapisaną cenę")
 
 
+@given("książka ma okładkę i A+ Content", target_fixture="before")
+def book_with_cover_and_aplus(driver: Driver) -> Before:
+    """Okładka bez koloru i A+ (jedno wywołanie modelu tekstu); `before` to stan po nich."""
+    _require_ok(driver.make_cover(1))
+    _require_ok(driver.make_aplus())
+    return Before(_book(driver), driver.api_calls())
+
+
 def own_scenes(count: int) -> list[str]:
     return [f"lisek niesie koszyk numer {i}" for i in range(1, count + 1)]
 
@@ -172,6 +180,23 @@ def rename_book(driver: Driver, title: str) -> None:
 @when("składam książkę", target_fixture="result")
 def finish_book(driver: Driver) -> Result:
     return driver.finish_book()
+
+
+@when(
+    parsers.parse("robię okładkę bez koloru z przodem ze strony {page:d}"), target_fixture="result"
+)
+def make_cover(driver: Driver, page: int) -> Result:
+    return driver.make_cover(page)
+
+
+@when(parsers.parse("zmieniam nagłówek A+ na „{headline}”"))
+def edit_aplus_headline(driver: Driver, headline: str) -> None:
+    _require_ok(driver.edit_aplus_headline(headline))
+
+
+@when("robię A+ Content jeszcze raz", target_fixture="result")
+def make_aplus_again(driver: Driver) -> Result:
+    return driver.make_aplus()
 
 
 @when(parsers.parse("sprawdzam cenę książki na rynku {market}"), target_fixture="price")
@@ -339,3 +364,13 @@ def description_starts_with_title(driver: Driver, title: str) -> None:
 def edit_was_free(driver: Driver, before: Before) -> None:
     assert driver.api_calls() == before.api_calls
     assert _book(driver).cost_usd == before.book.cost_usd
+
+
+@then(parsers.parse("okładka ma na przodzie stronę {page:d}"))
+def cover_front_is(driver: Driver, page: int) -> None:
+    assert _book(driver).cover_front == f"page_{page:02d}"
+
+
+@then(parsers.parse("A+ Content ma nagłówek „{headline}”"))
+def aplus_headline_is(driver: Driver, headline: str) -> None:
+    assert _book(driver).aplus_headline == headline

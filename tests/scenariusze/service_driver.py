@@ -19,6 +19,13 @@ from kdp_studio.config import AppConfig, load_config
 from kdp_studio.pipeline.listing import DESCRIPTION_FILE
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from kdp_studio.pipeline.plan import CALL_LABELS
+from kdp_studio.services.aplus import (
+    AplusRequest,
+    SaveAplusTextsRequest,
+    aplus_book,
+    read_aplus_texts,
+    save_aplus_texts,
+)
 from kdp_studio.services.common import open_book
 from kdp_studio.services.cover import CoverRequest, cover_book
 from kdp_studio.services.errors import AppError
@@ -36,7 +43,14 @@ from kdp_studio.services.new_book import NewBookRequest, new_book
 from kdp_studio.services.price import PriceRequest, price_book
 from kdp_studio.services.providers import ProviderFactory
 from kdp_studio.services.state import WizardKey, book_state, current_step, wizard_steps
-from tests.scenariusze.cli_driver import CliDriver, file_sha256, new_ideas_response, text_of
+from tests.scenariusze.cli_driver import (
+    APLUS_TEXTS,
+    CliDriver,
+    aplus_headline,
+    file_sha256,
+    new_ideas_response,
+    text_of,
+)
 from tests.scenariusze.driver import BookState, IdeasPlan, PageState, Plan, Price, Result
 
 
@@ -213,6 +227,36 @@ class ServiceDriver(CliDriver):
         code = ExitCode.OK if result.complete else ExitCode.PARTIAL
         return Result(code, "\n".join(progress.infos + progress.warnings))
 
+    def make_cover(self, front_page: int) -> Result:
+        cover = CoverInput(page=front_page, color=False, select_pages=False)
+        request = CoverRequest(book=self._book_dir(), values=BookInput(cover=cover))
+        return self._call(lambda c, p: cover_book(c, request, p, cli._factory()))
+
+    def make_aplus(self) -> Result:
+        self._fakes.answer("_AplusTexts", APLUS_TEXTS)
+        request = AplusRequest(book=self._book_dir())
+        return self._call(lambda c, p: aplus_book(c, request, p, cli._factory()))
+
+    def edit_aplus_headline(self, headline: str) -> Result:
+        book = self._book_dir()
+        texts = read_aplus_texts(book, open_book(book).manifest)
+        if texts.copy is None:
+            raise RuntimeError(f"książka bez tekstów A+: {texts.errors}")
+        data = texts.copy.model_dump(mode="json")
+        data["header_fan"]["headline"] = headline
+        request = SaveAplusTextsRequest(book=book, texts=data, expected_sha256=texts.sha256)
+        return self._call(lambda c, p: save_aplus_texts(c, request, p))
+
+    def _call(self, service: Callable[[AppConfig, RecordedProgress], Any]) -> Result:
+        """Usługa z wynikiem `complete`; wyjątek aplikacji to kod z §9.3."""
+        progress = RecordedProgress()
+        try:
+            result = service(load_config(), progress)
+        except AppError as e:
+            return Result(EXIT_CODES[type(e)], "\n".join(e.errors))
+        code = ExitCode.OK if result.complete else ExitCode.PARTIAL
+        return Result(code, "\n".join(progress.infos + progress.warnings))
+
     def book_price(self, market: str) -> Price:
         request = PriceRequest(book=self._book_dir(), markets=[market])
         quote = price_book(load_config(), request, RecordedProgress()).markets[0].quote
@@ -244,4 +288,6 @@ class ServiceDriver(CliDriver):
             ),
             saved_min_price=None if pricing is None else pricing.min_price,
             description=text_of(book / DESCRIPTION_FILE),
+            cover_front=None if state.manifest.cover is None else state.manifest.cover.front_page,
+            aplus_headline=aplus_headline(state.manifest),
         )

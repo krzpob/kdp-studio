@@ -22,7 +22,7 @@ pytest.importorskip("streamlit", reason="wymaga dodatku ui: uv sync --extra ui")
 
 from streamlit.testing.v1 import AppTest
 
-from kdp_studio.ui import book_page, labels
+from kdp_studio.ui import aplus_tab, book_page, labels
 from tests.ui_app import BOOK_URL, go_to, start_ui, texts
 
 PAGES = 5
@@ -231,7 +231,11 @@ def test_front_pages_cover_and_aplus(
     app = open_page(tab="Okładka")
     assert len(app.image) == 3 and "brak pliku cover/cover_proof.png" in texts(app)
 
-    frame = open_page(tab="A+ Content").get("iframe")[0]
-    page = frame.proto.srcdoc
+    app = open_page(tab="A+ Content")
+    page = app.get("iframe")[0].proto.srcdoc  # UI-7: najpierw moduły jak na stronie produktu
+    assert "<section>" in page and 'class="desktop"' in page
+    assert 'src="data:image/jpeg;base64,' in page and 'src="aplus/' not in page
+    app.segmented_control(key=aplus_tab.VIEW_KEY).set_value(aplus_tab.COPY).run()
+    page = app.get("iframe")[0].proto.srcdoc
     assert page.count('data-copy="') >= 10
     assert 'src="data:image/jpeg;base64,' in page and 'src="aplus/' not in page

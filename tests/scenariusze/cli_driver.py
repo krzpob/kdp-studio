@@ -12,9 +12,10 @@ import pytest
 import yaml
 
 from kdp_studio.cli import ExitCode, main
+from kdp_studio.pipeline.aplus import APLUS_DIR, TEXTS_FILE
 from kdp_studio.pipeline.interior import INTERIOR_FILE
 from kdp_studio.pipeline.listing import DESCRIPTION_FILE
-from kdp_studio.pipeline.manifest import ManifestWriter, sha256_bytes
+from kdp_studio.pipeline.manifest import Manifest, ManifestWriter, sha256_bytes
 from kdp_studio.pipeline.output import IDEAS_FILE
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from kdp_studio.pipeline.plan import CALL_LABELS
@@ -37,6 +38,32 @@ PRICE_LINE = re.compile(
 )
 
 
+# Odpowiedź modelu tekstu w kroku A+ (FR-24): nagłówki, kolumny i teksty alternatywne.
+APLUS_TEXTS: dict[str, Any] = {
+    "header": {
+        "headline": "Dinosaurs to Color",
+        "subheadline": "Big, friendly dinosaurs",
+        "body": "Every page shows a cheerful dinosaur.",
+    },
+    "pages_header": {"headline": "Inside the book", "subheadline": "", "body": ""},
+    "overlay_headline": "What's inside",
+    "features_headline": "Calm, screen-free fun",
+    "columns": [
+        {"headline": "Bold lines", "body": "Thick outlines are easy to color."},
+        {"headline": "Friendly faces", "body": "Smiling dinosaurs spark stories."},
+        {"headline": "Simple shapes", "body": "Large areas suit small hands."},
+    ],
+    "alt_texts": [
+        {"image": "header_fan", "text": "Front and back covers of a dinosaur coloring book"},
+        {"image": "header_pages", "text": "Three inside pages fanned out"},
+        {"image": "overlay_facts", "text": "A row of three dinosaur coloring pages"},
+        {"image": "features_1", "text": "Coloring page with a dinosaur by a volcano"},
+        {"image": "features_2", "text": "Coloring page with two dinosaurs playing"},
+        {"image": "features_3", "text": "Coloring page with a baby dinosaur hatching"},
+    ],
+}
+
+
 def file_sha256(path: Path) -> str | None:
     return sha256_bytes(path.read_bytes()) if path.is_file() else None
 
@@ -56,6 +83,12 @@ def new_ideas_response(count: int) -> dict[str, Any]:
             for n, scene in enumerate(scenes, start=1)
         ]
     }
+
+
+def aplus_headline(manifest: Manifest) -> str | None:
+    """Nagłówek modułu z okładkami, który zapisał ostatni krok A+."""
+    header = None if manifest.aplus is None else manifest.aplus.texts.header_fan
+    return None if header is None else header.headline
 
 
 class CliDriver:
@@ -155,6 +188,23 @@ class CliDriver:
     def finish_book(self) -> Result:
         return self._run("finalize", str(self._book_dir()))
 
+    def make_cover(self, front_page: int) -> Result:
+        book = str(self._book_dir())
+        args = ["--cover-page", str(front_page), "--no-color", "--no-select-pages"]
+        return self._run("cover", book, *args)
+
+    def make_aplus(self) -> Result:
+        self._fakes.answer("_AplusTexts", APLUS_TEXTS)
+        return self._run("aplus", str(self._book_dir()))
+
+    def edit_aplus_headline(self, headline: str) -> Result:
+        """Jak użytkownik CLI: poprawka w aplus/texts.yaml w edytorze."""
+        path = self._book_dir() / APLUS_DIR / TEXTS_FILE
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data["header_fan"]["headline"] = headline
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+        return Result(ExitCode.OK, "")
+
     def book_price(self, market: str) -> Price:
         result = self._run("price", str(self._book_dir()), "--market", market)
         match = PRICE_LINE.search(result.output)
@@ -191,6 +241,8 @@ class CliDriver:
             ),
             saved_min_price=None if manifest.pricing is None else manifest.pricing.min_price,
             description=text_of(book / DESCRIPTION_FILE),
+            cover_front=None if manifest.cover is None else manifest.cover.front_page,
+            aplus_headline=aplus_headline(manifest),
         )
 
     def api_calls(self) -> int:

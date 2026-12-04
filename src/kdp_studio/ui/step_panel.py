@@ -13,7 +13,7 @@ from kdp_studio.services.aplus import AplusResult
 from kdp_studio.services.cover import CoverResult
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.finalize import FinalizeRequest, FinalizeResult
-from kdp_studio.services.front_matter import FrontMatterResult
+from kdp_studio.services.front_matter import FrontMatterResult, RemoveBelongsToResult
 from kdp_studio.services.ideas import RedoIdeasResult
 from kdp_studio.services.images import ImagesResult
 from kdp_studio.services.new_book import NewBookResult
@@ -209,6 +209,12 @@ def _outcome(outcome: Outcome) -> None:
         st.markdown(plain(text + "."))
         for line in outcome.errors:
             st.error(plain(line))
+    elif isinstance(outcome, RemoveBelongsToResult):
+        st.markdown(
+            "Strona „This book belongs to…” usunięta; surowa grafika zostaje w raw/."
+            if outcome.removed
+            else "Książka nie miała strony „This book belongs to…”."
+        )
     elif isinstance(outcome, CoverResult):
         thumbnails = ", ".join(outcome.thumbnails)
         text = f"Przód: {outcome.front_page}, miniatury z tyłu: {thumbnails}"

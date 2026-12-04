@@ -39,6 +39,8 @@ class BookState:
     interior_pages: int | None  # strony w zapisanym interior.pdf; None: nie ma pliku
     saved_min_price: Decimal | None  # cena minimalna z manifestu, którą pokazuje lista książek
     description: str | None = None  # description.html; None: nie ma pliku
+    cover_front: str | None = None  # strona na przodzie okładki; None: okładki nie ma
+    aplus_headline: str | None = None  # nagłówek modułu z okładkami w manifeście (FR-24)
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,18 @@ class Driver(Protocol):
 
     def finish_book(self) -> Result:
         """Gotowe strony i wnętrze z obecnych grafik, bez wywołań API."""
+        ...
+
+    def make_cover(self, front_page: int) -> Result:
+        """Okładka bez koloru (bez modeli) z wybraną stroną na przodzie."""
+        ...
+
+    def make_aplus(self) -> Result:
+        """A+ Content z obecnych stron i okładki; teksty pisze model, chyba że są poprawione."""
+        ...
+
+    def edit_aplus_headline(self, headline: str) -> Result:
+        """Nowy nagłówek modułu z okładkami w tekstach A+, bez wywołań API."""
         ...
 
     def book_price(self, market: str) -> Price:
