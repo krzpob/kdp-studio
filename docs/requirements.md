@@ -34,7 +34,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-18 | ⬜ | | Poza MVP. Specyfikacja: #25. |
 | FR-19 | ✅ | #56 | Poza MVP. Specyfikacja: #42. Rynek docelowy Amazona (`--market`), dane rynków w `config/markets.yaml`. Rynki poza US i UK piszą napisy czcionką Baloo 2 (Fredoka nie ma polskich liter); JP czeka na czcionkę z japońskimi znakami. |
 | FR-20 | ✅ | #61 | Poza MVP. Specyfikacja: #44. Plik parametrów książki `--config-file`, flagi mają pierwszeństwo. |
-| FR-21 | ✅ | #122 | Specyfikacja: #51, zgłoszenie: #52. Chronione nazwy w temacie jako inspiracja, kontrola tekstów w kodzie (`config/protected_names.yaml`, `pipeline/protected.py`) i kryterium QA `protected_character`. Wyjątek `public_domain` tylko z wpisu użytkownika. Uzupełnia FR-03, FR-03a, FR-07 i NFR-12. |
+| FR-21 | ✅ | #122 | Specyfikacja: #51, zgłoszenie: #52. Chronione nazwy w temacie jako inspiracja, kontrola tekstów w kodzie (`config/protected_names.yaml`, `pipeline/protected.py`) i kryterium QA `protected_character`. Wyjątek `public_domain` tylko z wpisu użytkownika. Uzupełnia FR-03, FR-03a, FR-07 i NFR-12. Propozycja rozszerzenia: temat roboczy, nazwa z listy tłumaczona na ogólne określenie przed wywołaniem modelu (#133). |
 | FR-22 | ✅ | #59 | Poza MVP (etap 2 roadmapy). Specyfikacja: #53. `interior.pdf` składany przez program w `finalize`, druk jednostronny jako opcja (domyślnie włączony). |
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
 | FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. Nowe grafiki wybranych kolumn, `aplus --redo-feature` (#89): ✅ #114. |
@@ -1167,7 +1167,19 @@ Dziś zakaz z FR-03 jest tylko zdaniem w prompcie. Reguła tematu (FR-03) każe 
 - Wywołanie pomysłów (FR-03, nadal jedno, D5) dostaje regułę: jeśli temat zawiera chronioną nazwę, model wypisuje ją w `protected_terms`, pisze temat ogólny w `generic_theme` i planuje całą książkę od tematu ogólnego. Reguła tematu z FR-03 dotyczy wtedy tematu ogólnego. Nazwy znalezione przez kod trafiają do promptu jako podpowiedź, razem z polem `generic` z listy.
 - Konsola pokazuje ostrzeżenie po polsku: `Temat zawiera chronioną nazwę: Grinch. Książka powstanie dla tematu ogólnego: „…”`. `ideas.json` → `theme_check` zapisuje `protected_terms`, `generic_theme` i źródło każdej nazwy (`list` albo `model`).
 - `--strict` zamienia ostrzeżenie w błąd: nazwa z listy w temacie kończy się kodem 1 przed pierwszym wywołaniem API.
-- Katalog książki dalej bierze nazwę z tematu podanego przez użytkownika (FR-08). To nazwa lokalna, nigdy nie trafia do KDP.
+- Katalog książki dalej bierze nazwę z tematu podanego przez użytkownika (FR-08). To nazwa lokalna, nigdy nie trafia do KDP. Temat roboczy (niżej, #133) to zmieni.
+
+**Temat roboczy (propozycja, zgłoszenie #133)**
+
+Dziś model tekstowy dostaje temat razem z nazwą, a temat ogólny użytkownik widzi dopiero po kroku 1, gdy już zapłacił. Użytkownik, który wpisuje „lalka barbie na wakacjach”, zwykle ma na myśli lalkę modową. Temat roboczy tłumaczy nazwę na ogólne określenie z listy, zanim cokolwiek trafi do modelu, i pokazuje to w planie.
+
+- **Konfiguracja:** każdy wpis `config/protected_names.yaml` dostaje wymagane pole `replacement`: krótkie ogólne określenie po polsku, w języku tematu (CLI i UI są po polsku), np. Barbie → `lalka modowa`, LEGO → `klocki`, Grinch → `psotny stworek`, Winnie-the-Pooh → `miś`. Pole `generic` (po angielsku, podpowiedź dla modelu) zostaje.
+- **Podmiana w kodzie, bez API:** każde trafienie w temacie (ta sama forma, którą znalazł `find()`) zastępuje `replacement`. Gdy słowo tuż przed trafieniem jest takie samo jak pierwsze słowo zamiennika (po składaniu z `name_key()`), program je pomija: „lalka barbie na wakacjach” → „lalka modowa na wakacjach”, a nie „lalka lalka modowa”. Odmiany program nie poprawia („z Barbie” → „z lalka modowa”); model zrozumie temat i tak, a użytkownik może go poprawić.
+- **Przed zapłatą:** walidacja (FR-02), `--plan` i `--plan --json` (pole `theme`) oraz kreator UI-6 pokazują temat roboczy przed pierwszym wywołaniem API: `Temat zawiera chronioną nazwę: Barbie. Książka powstanie dla tematu: „lalka modowa na wakacjach”.`
+- **Wszędzie zamiast tematu:** w trybie ogólnym temat roboczy zastępuje temat użytkownika w promptach (model nie widzi nazwy, jak w promptach obrazu, gdzie nazwa przyciąga model), w nazwie katalogu książki (FR-08) i w `manifest.input.theme`. Temat wpisany przez użytkownika zostaje w `ideas.json` → `theme_check` i w `manifest.input`, a porównanie z plikiem parametrów (`book_mismatch()`, FR-20) używa właśnie jego. Reguła `GENERIC_RULE` dostaje tylko `generic` z listy, bez nazw.
+- **UI-6:** pod polem tematu podpowiedź „Rozumiem jako: …” z przyciskiem „Użyj”, który wstawia temat roboczy do pola. Bez kliknięcia program i tak go użyje.
+- **Bez zmian:** tryb `public_domain` (tam nazwa może stać w tytułach stron), `--strict` (nadal kod 1 w trybie ogólnym, przed podmianą), nazwy spoza listy (łapie je model w kroku 1 jako `protected_terms`, jak dziś) i cała kontrola tekstów w kodzie. Istniejące książki zachowują swój `input.theme`.
+- **Odrzucony wariant:** przepisanie tematu przez model (ułamek centa, łapie też skojarzenia spoza listy) dałoby lepszą polszczyznę, ale plan musi zostać bez wywołań API.
 
 **Kontrola tekstów w kodzie**
 - Lista nazw do sprawdzenia dla książki to `config/protected_names.yaml` plus `protected_terms` od modelu. Nazwy od modelu sprawdzane są tylko jako całe słowa.
