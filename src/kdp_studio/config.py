@@ -369,12 +369,18 @@ class TitlePageSettings(_Strict):
 
 
 class InstructionsSettings(_Strict):
-    """Strona 3 z instrukcją i ilustracją z główną postacią książki (FR-23)."""
+    """Strona 3 z instrukcją i ilustracją: otwarta kolorowanka z podkładką (FR-23)."""
 
-    # {subject}: główna postać książki (najczęstszy `subject` stron, jak w FR-14).
+    # {motif}: główny motyw książki z przedimkiem („a monster truck”; najczęstszy `subject`
+    # stron albo bohater, jak w FR-14), {subject}: dawna postać („a friendly monster truck”).
+    # Od 04.12.2026 bez scenki z postacią: otwarta kolorowanka z prostym rysunkiem motywu.
     composition: Annotated[str, Field(min_length=1)] = (
-        "{subject} slips a blank sheet of thick paper behind a page of an open coloring book "
-        "lying on a table, two big curved arrows show how the sheet slides under the page"
+        "an open coloring book lying flat, seen from slightly above and filling most of the "
+        "picture; the left-hand page is blank; the right-hand page shows a very simple outline "
+        "drawing of {motif} made of a few big shapes; a blank sheet of thicker paper is slipped"
+        " under the right-hand page and sticks out a little beyond its outer edges, drawn with "
+        "a dashed outline; two big arrows point at the slipped-in sheet; nothing else is drawn:"
+        " no hands, no people, no characters outside the book, no table and no background"
     )
     art_box: TextBox = TextBox(x=0.0, y=0.45, width=1.0, height=0.55)  # ilustracja pod tekstem
     max_retries: Annotated[int, Field(ge=0, le=MAX_QA_RETRIES)] = 2
@@ -391,10 +397,10 @@ class InstructionsSettings(_Strict):
     @model_validator(mode="after")
     def _subject_field(self) -> Self:
         try:
-            self.composition.format(subject="x")
+            self.composition.format(subject="x", motif="x")
         except (KeyError, IndexError, ValueError) as e:
             raise ValueError(
-                f"instructions.composition: nieznane pole {e}; dozwolone: {{subject}}"
+                f"instructions.composition: nieznane pole {e}; dozwolone: {{subject}}, {{motif}}"
             ) from e
         return self
 

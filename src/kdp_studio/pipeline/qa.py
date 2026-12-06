@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from kdp_studio.characters import canonical, cast_ids, without_names
 from kdp_studio.config import AppConfig
 from kdp_studio.models import BookIdeas, BookSpec, PageIdea
+from kdp_studio.pipeline.prompts import instructions_composition
 from kdp_studio.pipeline.protected import avoid_traits
 from kdp_studio.providers.base import Usage, VisionProvider
 
@@ -149,8 +150,9 @@ INSTRUCTIONS_TEXT_RULE = (
     "instructions at the top of the page, which the program adds on purpose."
 )
 INSTRUCTIONS_SCENE_RULE = (
-    "the illustration does not show the character below putting a sheet of paper behind a "
-    "page of an open book."
+    "the illustration does not show an open book with a blank sheet slipped under its "
+    "right-hand page, or its right-hand page does not show a simple drawing of the subject "
+    "below, or there are hands, people or characters outside the book."
 )
 
 
@@ -255,12 +257,11 @@ def title_page_instructions(
 
 def instructions_page_instructions(spec: BookSpec, config: AppConfig, subject: str) -> str:
     """Kryteria FR-07 dla strony z instrukcją i ilustracją (FR-23)."""
-    composition = " ".join(config.settings.instructions.composition.split())
     return _format(
         spec,
         config,
         title="Instructions page with an illustration",
-        scene=composition.format(subject=subject),
+        scene=instructions_composition(config, subject),
         elements=[subject],
         text_rule=INSTRUCTIONS_TEXT_RULE,
         scene_rule=INSTRUCTIONS_SCENE_RULE,

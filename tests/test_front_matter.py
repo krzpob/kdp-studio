@@ -86,7 +86,7 @@ class FrontMatterProvider:
                 self.title_requests.append(req)
             png = _png(_scene_low if self.title_blank else _scene_full)
             return ImageResult(png, 96, 128, usage)
-        if "slips a blank sheet" in req.prompt:
+        if "slipped under the right-hand page" in req.prompt:
             with self._lock:
                 self.instructions_requests.append(req)
             if self.instructions_error is not None:
@@ -245,7 +245,9 @@ def test_generate_with_front_matter_and_instructions(
     assert (matter["instructions"]["layout"], matter["instructions"]["status"]) == ("frame", "ok")
     assert matter["belongs_to"] is None and matter["copyright"]["status"] == "ok"
     assert len(provider.title_requests) == 1 and len(provider.instructions_requests) == 1
-    assert "a friendly dinosaur slips a blank sheet" in provider.instructions_requests[0].prompt
+    prompt = provider.instructions_requests[0].prompt
+    assert "the right-hand page shows a very simple outline drawing of a dinosaur" in prompt
+    assert "no hands, no people, no characters outside the book" in prompt
     for name in ("front_title", "front_copyright", "front_instructions"):
         assert (BOOK / f"{name}.png").is_file()
     canva = (BOOK / "canva.md").read_text(encoding="utf-8")
@@ -352,4 +354,14 @@ def test_qa_criteria_for_title_and_instructions(repo_config: AppConfig) -> None:
     assert '"Dino Friends" at the top of the page, which the program adds on purpose' in title
     instructions = instructions_page_instructions(spec, repo_config, "dinosaur")
     assert "printed instructions at the top of the page" in instructions
-    assert "slips a blank sheet of thick paper" in instructions
+    assert "simple outline drawing of a dinosaur" in instructions
+    assert "hands, people or characters outside the book" in instructions
+
+
+def test_instructions_motif_gets_an_article() -> None:
+    """Motyw książki na stronie pokazanej kolorowanki (04.12.2026): „a monster truck”."""
+    from kdp_studio.pipeline.prompts import with_article
+
+    assert with_article("monster truck") == "a monster truck"
+    assert with_article("elf") == "an elf"
+    assert with_article("the small ginger kitten") == "the small ginger kitten"
