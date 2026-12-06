@@ -1428,7 +1428,7 @@ Kolumny lepiej niż kolejne nakładki pokazują strony książki: kwadrat mieśc
 
 **Grafiki**
 - **Wymagania A+ dla obrazów:** JPG albo PNG w RGB, plik poniżej 2 MB, co najmniej 72 dpi, bez animacji (GIF).
-- **Bez napisów od programu:** nagłówki i teksty idą do pól modułu, a obraz nie dostaje napisów. Tytuł widoczny na okładce w mockupie to zdjęcie produktu, nie napis.
+- **Bez napisów od programu (układ `classic`):** nagłówki i teksty idą do pól modułu, a obraz nie dostaje napisów; w układzie `banners` (niżej) napisy są na obrazie, rysowane przez program. Tytuł widoczny na okładce w mockupie to zdjęcie produktu, nie napis.
 - **Mockupy:** dwie drogi.
   - Składane przez program z gotowych plików okładki: perspektywa, obrót, cienie. Bez kosztu API i bez ryzyka zniekształceń. Pierwszy taki mockup opisuje punkt niżej.
   - Scena z modelu obrazu z okładką jako `reference_image`: płatna, a model może zniekształcić tytuł. Do rozważenia tylko dla ujęć, których program nie złoży (np. książka z kredkami na stole).
@@ -1490,6 +1490,26 @@ Motywy w dostarczanych profilach (propozycja, do dopracowania przy pierwszej ksi
 | `dorosli` | relaks po dniu → stół z herbatą, kredkami i otwartą książką w ciepłym świetle; drobne pola dla precyzji → zbliżenie dłoni z cienkopisem w gęstym wzorze; pisaki po podłożeniu kartki (`requires: single_sided`, `fact: single_sided`) → strona pokolorowana pisakami z podłożoną kartką; obrazek do oprawienia → pokolorowana strona w ramce na ścianie |
 
 Motyw „bez ekranu” mówi o zajęciu, nie obiecuje efektów (np. „uspokaja”, „rozwija koncentrację”), bo to byłoby twierdzenie bez źródła (Claims and awards).
+
+**Układ banerów (⬜ zgłoszenie #131, ustalone 06.12.2026)**
+
+Wiele dobrze sprzedających się kolorowanek ma w A+ trzy duże grafiki 970 × 600 z napisami na samym obrazie i bez tekstu w polach modułów między nimi (przykłady z 06.12.2026: świąteczne monster trucki). Program daje go jako drugi układ obok obecnego.
+
+- **Wybór układu:** `aplus.layout: classic | banners` w `settings.yaml` (domyślnie `classic`, więc książki z A+ nie zmieniają się same), `--layout classic|banners` w `kdp-studio aplus`, `aplus.layout` w pliku książki (FR-20) i wybór na karcie A+ w UI (FR-25, UI-7). Układ trafia do `manifest.aplus.layout`; ponowne `aplus` bez wyboru zostaje przy nim.
+- **Moduły układu `banners` (najwyżej 5):**
+  1. baner autora (`logo`, 600 × 180, jak dziś; bez `aplus.logo` moduł odpada);
+  2. **baner okładki:** po lewej hasło i jedno zdanie z liczbą stron i odbiorcą, po prawej makieta okładki (`flat_book()` z wachlarza);
+  3. **baner „przed i po”:** hasło u góry, ta sama strona dwa razy na białych kartach: kontur i pokolorowana przez model obrazu (jak `--color-page`, ta sama pamięć podręczna po skrócie strony);
+  4. **baner stron:** hasło i podtytuł z motywami u góry, trzy strony książki na białych kartach;
+  5. **tabela porównawcza** własnych książek (`comparison`), gdy są co najmniej 2 książki; bez nich układ ma 4 moduły (tu nie zastępuje jej drugi baner stron).
+- **Moduł A+:** banery 2–4 to „Standard Image Header With Text” (970 × 600, w pliku 1940 × 1200 jak dziś) z pustymi polami tekstu; napisy są w obrazie.
+- **Tło z modelu, inspirowane tematem:** jedno wywołanie modelu obrazu na książkę: wnętrze albo pejzaż pasujący do tematu (zaśnieżona droga ze śladami opon dla monster trucków, przytulny salon z choinką dla świątecznych kotków), w kolorze, poziomo, bez tekstu, bez postaci i bez kolorowanek, z pustym, spokojnym środkiem i górą na napisy. Polecenie: `aplus.banners.background_prompt` z `{theme}` (`theme_anchors` i angielski tytuł po `image_anchors()`/`without_names()`, FR-27) i `{setting}` (najczęstsze `setting` stron); proporcja najbliższa 970 : 600 spośród `supported_aspects()`. Program przycina z niego tło do trzech banerów (różne wycinki tego samego obrazu, żeby były spójne, ale nie identyczne), zapisuje `aplus/raw/background.png` i używa go ponownie, dopóki nie zmieni się polecenie, model ani jakość (skrót jak przy kolumnach). Błąd niekrytyczny albo limit kosztu: tło z `pick_background()` (jednolity kolor) z ostrzeżeniem. Opcjonalna kontrola (`--qa`, domyślnie włączona jak przy kolumnach): tekst, ludzie, postacie, kolorowanki na tle i zgodność z tematem.
+- **Napisy rysuje program, nie model obrazu** (jak tytuł na okładce, FR-15): czcionka napisów rynku (FR-19, wariant pogrubiony), kolor tytułu dobrany do tła z kontrastem WCAG jak `check_readability()`, kontur albo półprzezroczysta plama pod tekstem, gdy tło jest za jasne lub za pstrokate, i czerwony zawijas pod hasłem (kolor w `aplus.banners.accent`). Napis musi być czytelny na telefonie, gdzie baner ma ok. 1/3 szerokości: program sprawdza wysokość liter w pomniejszeniu (`aplus.banners.min_letter_px` przy szerokości 320 px) i zmniejsza tekst albo dzieli go na wiersze; gdy się nie da, błąd tego banera (kod 2) z wyjaśnieniem.
+- **Teksty banerów:** hasła trzech banerów i podtytuł banera stron pisze model tekstu w tym samym wywołaniu co dziś teksty A+ (`_AplusTexts`), z tymi samymi zakazami (`banned_hits()`: bez cen, „bestsellera”, obietnic, nazw zastrzeżonych) i limitami znaków (`aplus.banners.limits`); zdanie z liczbą stron i odbiorcą na banerze okładki składa program z manifestu (`fact_lines()` / `book_facts()`), więc liczby zawsze się zgadzają. Ręczna poprawka w `aplus/texts.yaml` zostaje jak dziś.
+- **Tekst alternatywny:** obowiązkowy dla każdego banera, jak dziś (`alt_images()` dostaje opisy trzech banerów); napisy z obrazu muszą się w nim znaleźć, bo czytnik ekranu nie odczyta obrazu.
+- **Koszt i plan:** tło (1 wywołanie + kontrola) i pokolorowana strona (1 wywołanie, jeśli nie ma jej w pamięci) wchodzą do `aplus_plan()` i limitu kosztu książki; reszta bez API.
+- **Podgląd:** `aplus.html` i podgląd na karcie A+ (UI-7) pokazują układ `banners` tak, jak w edytorze A+: baner autora, trzy banery bez tekstu między nimi, tabela.
+- **Testy:** wybór układu i zapis w manifeście, liczba modułów z tabelą i bez, tło z pamięci podręcznej i zapasowe, napisy w granicach i czytelne w pomniejszeniu, zdanie z liczbą stron zgodne z manifestem, alt text każdego banera, plan z kosztem tła i kolorowania; scenariusz NFR-14 dla wyboru układu w CLI i UI.
 
 **Tekst alternatywny (alt text)**
 - Amazon wymaga tekstu alternatywnego przy każdej grafice A+; bez niego edytor nie przyjmie treści do zatwierdzenia. Pole edytora przyjmuje najwyżej 99 znaków, razem ze znakami interpunkcyjnymi (test w edytorze 28.11.2026: dłuższy tekst się nie mieści, przecinek przechodzi; poradniki podają 100).
