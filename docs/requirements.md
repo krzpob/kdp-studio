@@ -1181,6 +1181,15 @@ Dziś model tekstowy dostaje temat razem z nazwą, a temat ogólny użytkownik w
   - **UI-6:** pod polem tematu pytanie „Barbie to chroniona nazwa (→ lalka modowa). Czy chodziło Ci o temat: „lalka modowa na wakacjach”?” z przyciskami „Tak, użyj” (wstawia temat roboczy do pola) i „Popraw” (pole z tematem roboczym do edycji). Poprawiony temat przechodzi to samo sprawdzenie. Bez odpowiedzi program i tak użyje tematu roboczego.
   - **CLI w terminalu** (`ideas`, `generate`, także z `--config-file`): to samo pytanie z odpowiedziami `[T]ak / [e]dytuj / [p]rzerwij`. „Edytuj” pozwala wpisać nowy temat, który program sprawdza od nowa; „przerwij” kończy się kodem 1 bez wywołań API.
   - **CLI bez terminala** (skrypty, testy, proces kroku UI) i `--plan`: bez pytania, temat roboczy z ostrzeżeniem w konsoli, jak wyżej.
+- **Tryb ścisły** (`--strict`, `strict` w pliku parametrów i w `settings.yaml`) znaczy: nigdy nie zmieniaj tematu bez mojej zgody.
+
+  | | bez `--strict` | z `--strict` |
+  |---|---|---|
+  | CLI w terminalu | pytanie, Enter = „Tak” | pytanie bez odpowiedzi domyślnej, trzeba wybrać `t`, `e` albo `p` |
+  | CLI bez terminala | temat roboczy z ostrzeżeniem | kod 1 przed wywołaniem API, komunikat podaje temat roboczy do wpisania w `--theme` |
+  | UI-6 | pytanie; bez odpowiedzi „Potwierdź” używa tematu roboczego | błąd pod polem tematu z tymi samymi przyciskami „Użyj” i „Popraw”; „Potwierdź” czeka, aż temat będzie bez nazwy |
+
+- **Tryb ścisły w UI-6:** formularz dziś go nie ma (sterownik `@ui` scenariuszy przechodzi wtedy na CLI). Dochodzi pole „Tryb ścisły” (`new_strict`) z wartością startową z `settings.yaml`, zapisywane w pliku parametrów książki. Działa jak `--strict` także dla FR-02 (za mało stron dla KDP) i FR-18 (za mały obraz od dostawcy): błąd pod polem zamiast ostrzeżenia.
 - **Bez zmian:** tryb `public_domain` (tam nazwa może stać w tytułach stron), `--strict` (nadal kod 1 w trybie ogólnym, przed podmianą), nazwy spoza listy (łapie je model w kroku 1 jako `protected_terms`, jak dziś) i cała kontrola tekstów w kodzie. Istniejące książki zachowują swój `input.theme`.
 - **Odrzucony wariant:** przepisanie tematu przez model (ułamek centa, łapie też skojarzenia spoza listy) dałoby lepszą polszczyznę, ale plan musi zostać bez wywołań API.
 
