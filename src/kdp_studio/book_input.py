@@ -37,7 +37,13 @@ BOOK_KEYS = ("theme", "age", "style", "format", "pages", "market", "scenes", "ch
 FLAG_NAMES = {"characters": "--character"}
 CHARACTER_YAML = (".yaml", ".yml", ".json")  # inne pliki bohatera to tekst z nagłówkami
 # Pola `input` w manifeście, których nie ma w pliku parametrów.
-MANIFEST_ONLY_KEYS = ("front_matter_pages", "config_file", "overrides", "logo_constraints")
+MANIFEST_ONLY_KEYS = (
+    "front_matter_pages",
+    "config_file",
+    "overrides",
+    "logo_constraints",
+    "section_limits",
+)
 
 
 class _Input(BaseModel):
@@ -387,7 +393,8 @@ def load_book_file(path: Path) -> LoadedFile:
 
 
 def settings_defaults(config: AppConfig) -> BookInput:
-    """Wartości z `settings.yaml` i domyślne z kodu: najniższe źródło przy scalaniu."""
+    """Wartości z `settings.yaml` i domyślne z kodu: najniższe źródło przy scalaniu. Sekcje
+    nie mają `max_cost`: bez jawnego limitu krok idzie za limitem książki (FR-10, #128)."""
     s = config.settings
     front = s.front_matter
     cover = s.cover
@@ -413,9 +420,8 @@ def settings_defaults(config: AppConfig) -> BookInput:
             enabled=front.in_generate,
             qa=s.qa,
             image_quality=s.image_quality,
-            max_cost=s.max_cost_usd,
         ),
-        belongs_to=SectionInput(qa=s.qa, image_quality=s.image_quality, max_cost=s.max_cost_usd),
+        belongs_to=SectionInput(qa=s.qa, image_quality=s.image_quality),
         cover=CoverInput(
             enabled=cover.in_generate,
             color=cover.colorize,
@@ -424,14 +430,12 @@ def settings_defaults(config: AppConfig) -> BookInput:
             spine_band=cover.spine_band.enabled,
             qa=cover.qa,
             image_quality=s.image_quality,
-            max_cost=s.max_cost_usd,
         ),
         aplus=AplusBookInput(
             color_page=s.aplus.color_page,
             feature_images=s.aplus.features.source == "generated",
             qa=s.aplus.features.qa,
             image_quality=s.image_quality,
-            max_cost=s.max_cost_usd,
             comparison=list(s.aplus.comparison.books),
         ),
     )

@@ -121,14 +121,13 @@ def _front_options(config: AppConfig, state: BookState, busy: bool) -> tuple[Any
 
 def _front_request(state: BookState, values: tuple[Any, ...]) -> FrontMatterRequest:
     qa, quality, first_page, instructions, variant, owner, redo = values
-    section = state.manifest.input.front_matter or SectionInput()
     inp = BookInput.model_validate(
         {
             "first_page": first_page,
             "instructions": instructions,
             "copyright": variant,
             "copyright_owner": owner or None,
-            "front_matter": {"qa": qa, "image_quality": quality, "max_cost": section.max_cost},
+            "front_matter": {"qa": qa, "image_quality": quality},
         }
     )
     return FrontMatterRequest(book=state.path, values=inp, redo=redo)
@@ -153,10 +152,7 @@ def _front_matter(state: BookState, busy: bool) -> None:
 
 def _belongs_request(state: BookState, values: tuple[Any, ...]) -> BelongsToRequest:
     qa, quality = values
-    given = state.manifest.input.belongs_to or SectionInput()
-    section = SectionInput.model_validate(
-        {"qa": qa, "image_quality": quality, "max_cost": given.max_cost}
-    )
+    section = SectionInput.model_validate({"qa": qa, "image_quality": quality})
     return BelongsToRequest(book=state.path, values=BookInput(belongs_to=section))
 
 

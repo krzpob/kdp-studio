@@ -307,7 +307,7 @@ def test_aplus_options_go_into_the_request(aplus_book: Path, open_tab: Open, job
     section = request["request"]["values"]["aplus"]
     assert section["feature_images"] is False and section["color_page"] is False
     assert section["comparison"] is None
-    assert section["max_cost"] == 5.0
+    assert section["max_cost"] is None  # limit książki z manifestu (#128)
 
 
 def test_aplus_comparison_asin_is_checked(aplus_book: Path, open_tab: Open) -> None:

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from kdp_studio import cli
-from kdp_studio.book_input import BookInput, CoverInput, SectionInput
+from kdp_studio.book_input import BookInput, CoverInput
 from kdp_studio.cli import EXIT_CODES, ExitCode
 from kdp_studio.config import AppConfig, load_config
 from kdp_studio.pipeline.listing import DESCRIPTION_FILE
@@ -41,7 +41,7 @@ from kdp_studio.services.ideas import (
 from kdp_studio.services.images import ImagesRequest, images_book, images_plan
 from kdp_studio.services.new_book import NewBookRequest, new_book
 from kdp_studio.services.price import PriceRequest, price_book
-from kdp_studio.services.providers import ProviderFactory
+from kdp_studio.services.providers import ProviderFactory, set_book_limit
 from kdp_studio.services.state import WizardKey, book_state, current_step, wizard_steps
 from tests.scenariusze.cli_driver import (
     APLUS_TEXTS,
@@ -90,30 +90,13 @@ class RecordedProgress:
 Service = Callable[[AppConfig, Path, RecordedProgress, ProviderFactory], Any]
 
 
-# Kroki kreatora (FR-25, UI-6) po pomysłach: te same usługi, które uruchamia UI.
-def _limits(book: Path) -> BookInput:
-    """Limity kosztu z parametrów książki, jak w kreatorze UI."""
-    inp = open_book(book).manifest.input
-    sections = {"front_matter": inp.front_matter, "cover": inp.cover}
-    return BookInput.model_validate(
-        {
-            "max_cost": inp.max_cost,
-            **{
-                name: {"max_cost": section.max_cost}
-                for name, section in sections.items()
-                if section is not None
-            },
-        }
-    )
-
-
+# Kroki kreatora (FR-25, UI-6) po pomysłach: te same usługi, które uruchamia UI, jak kreator
+# bez limitu kosztu w zapytaniu: każda bierze limit książki z manifestu (#128).
 WIZARD: dict[WizardKey, Service] = {
-    "images": lambda c, b, p, f: images_book(c, ImagesRequest(book=b, values=_limits(b)), p, f),
-    "front-matter": lambda c, b, p, f: front_matter_book(
-        c, FrontMatterRequest(book=b, values=_limits(b)), p, f
-    ),
+    "images": lambda c, b, p, f: images_book(c, ImagesRequest(book=b), p, f),
+    "front-matter": lambda c, b, p, f: front_matter_book(c, FrontMatterRequest(book=b), p, f),
     "finalize": lambda c, b, p, f: finalize_book(c, FinalizeRequest(book=b), p),
-    "cover": lambda c, b, p, f: cover_book(c, CoverRequest(book=b, values=_limits(b)), p, f),
+    "cover": lambda c, b, p, f: cover_book(c, CoverRequest(book=b), p, f),
 }
 
 
@@ -130,13 +113,7 @@ class ServiceDriver(CliDriver):
             strict=strict or None,
         )
         if max_cost is not None:  # jak pole limitu w formularzu: cała książka
-            values = values.model_copy(
-                update={
-                    "max_cost": float(max_cost),
-                    "front_matter": SectionInput(max_cost=float(max_cost)),
-                    "cover": CoverInput(max_cost=float(max_cost)),
-                }
-            )
+            values = values.model_copy(update={"max_cost": float(max_cost)})
         config = load_config()
         progress = RecordedProgress()
         factory = cli._factory()
@@ -181,6 +158,7 @@ class ServiceDriver(CliDriver):
             pages=[int(item.name.removeprefix("page_")) for item in plan.items],
             cost_usd=plan.cost_usd,
             unit_cost_usd=units.pop(),
+            limit_usd=plan.limit_usd,
         )
 
     def redo_ideas(self, pages: list[int]) -> Result:
@@ -202,6 +180,15 @@ class ServiceDriver(CliDriver):
             call_kinds={CALL_LABELS[c.kind] for item in plan.items for c in item.calls},
             cost_usd=plan.cost_usd,
         )
+
+    def change_limit(self, limit: str) -> Result:
+        """Jak pole „Limit kosztu” w UI."""
+        progress = RecordedProgress()
+        try:
+            set_book_limit(load_config(), self._book_dir(), float(limit), progress)
+        except AppError as e:
+            return Result(EXIT_CODES[type(e)], "\n".join(e.errors))
+        return Result(ExitCode.OK, "\n".join(progress.infos))
 
     def rename_book(self, title: str) -> Result:
         book = self._book_dir()

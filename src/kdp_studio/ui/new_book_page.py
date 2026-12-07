@@ -190,10 +190,10 @@ def _values(args: UiArgs) -> BookInput:
             "market": _get("market"),
             "single_sided": _get("single_sided"),
             "copyright_owner": owner or None,
+            # Limit całej książki: sekcje bez własnego limitu idą za nim (FR-10, #128).
             "max_cost": limit,
-            # Limit dotyczy całej książki, także kroków z własnym limitem w settings.yaml.
-            "front_matter": SectionInput(enabled=bool(_get("front_matter")), max_cost=limit),
-            "cover": CoverInput(enabled=bool(_get("cover")), max_cost=limit),
+            "front_matter": SectionInput(enabled=bool(_get("front_matter"))),
+            "cover": CoverInput(enabled=bool(_get("cover"))),
             "output_dir": str(args.output_dir),
         }
     )

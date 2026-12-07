@@ -205,7 +205,12 @@ def test_images_stops_at_limit_and_resumes(
     assert [p["status"] for p in data["pages"]] == ["raw_ok"] * 2 + ["pending"] * 4
     assert len(images.requests) == 2
 
-    assert main(args) == ExitCode.OK  # domyślny limit z settings.yaml
+    # Limit z --max-cost został limitem książki (#128): bez flagi krok znowu staje.
+    assert main(args) == ExitCode.BUDGET_EXCEEDED
+    assert "jej limit kosztu to $0.02" in capsys.readouterr().err
+    assert len(images.requests) == 2
+    assert main([*args, "--max-cost", "5"]) == ExitCode.OK
+    assert _manifest()["input"]["max_cost"] == 5
     data = _manifest()
     assert data["status"] == "raw_ready" and data["error"] is None
     assert len(images.requests) == 6
@@ -238,7 +243,7 @@ def test_book_over_its_limit_does_not_start(
     assert main(["images", ARG, "--max-cost", limit]) == ExitCode.BUDGET_EXCEEDED
     err = capsys.readouterr().err
     assert f"książka kosztowała już {format_usd(book_cost)}" in err
-    assert "podnieś limit" in err
+    assert "podnieś go: --max-cost <kwota>" in err
     assert len(images.requests) == 3
     # Z limitem o jedną grafikę wyższym poprawka przechodzi.
     higher = f"{book_cost + FAKE_IMAGE_COST * 1.5:.6f}"

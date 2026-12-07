@@ -171,10 +171,13 @@ from kdp_studio.services.price import (
 )
 from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.services.providers import (
+    RAISE_LIMIT,
     ProviderFactory,
+    book_limit,
     cost_limit,
     cost_tracker,
     image_providers,
+    save_limit,
     text_provider,
 )
 from kdp_studio.ui.launch import UiArgs, run_ui
@@ -449,7 +452,8 @@ MaxCostOpt = Annotated[
     typer.Option(
         help="Limit kosztu API całej książki w USD (FR-10), razem z wcześniejszymi "
         "uruchomieniami (cost_usd w manifeście); po przekroczeniu nowe grafiki nie startują, "
-        "a program kończy się kodem 3. Domyślnie z settings.yaml.",
+        "a program kończy się kodem 3. Nowa książka: domyślnie z settings.yaml; przy kroku "
+        "istniejącej zostaje jej nowym limitem (bez flagi: limit z manifestu).",
     ),
 ]
 LogLevelOpt = Annotated[
@@ -553,11 +557,6 @@ def _workers(config: AppConfig, value: int | None) -> int:
 
 def _quality(config: AppConfig, quality: str | None) -> str:
     return _service(lambda: image_quality(config, quality))
-
-
-def _book_cost(target: Path) -> float:
-    """Koszt istniejącej książki z manifestu (FR-10: limit obejmuje wcześniejsze uruchomienia)."""
-    return open_book(target).manifest.cost_usd
 
 
 def _cost_limit(config: AppConfig, max_cost: float | None, models: Sequence[str]) -> float:
@@ -675,7 +674,7 @@ def _print_plan(plan: StepPlan) -> None:
         f"{format_usd(spent)}); po kroku {after}."
     )
     if plan.limit_reached:
-        _warn(["książka wydała już limit: krok nie wystartuje (kod 3); podnieś --max-cost"])
+        _warn([f"książka wydała już limit: krok nie wystartuje (kod 3); {RAISE_LIMIT}"])
     elif not plan.max_within_limit:
         _warn(["górna granica przekracza limit: krok może stanąć na limicie (kod 3)"])
 
@@ -1500,9 +1499,13 @@ def keywords(
     config = read_config()
     level = check_log_level(config, log_level)
     provider = _text_provider(config)
-    costs = _cost_tracker(config, max_cost, [provider.model], _book_cost(book))
-    with book_session(book, level), run_step(PROGRESS, StepTimer(), "keywords", costs):
-        _step_keywords(config, book, provider, costs)
+    manifest = open_book(book).manifest
+    limit = book_limit(config, manifest, max_cost)
+    costs = _cost_tracker(config, limit, [provider.model], manifest.cost_usd)
+    with book_session(book, level):
+        save_limit(config, open_book(book), max_cost, PROGRESS)
+        with run_step(PROGRESS, StepTimer(), "keywords", costs):
+            _step_keywords(config, book, provider, costs)
 
 
 @app.command()

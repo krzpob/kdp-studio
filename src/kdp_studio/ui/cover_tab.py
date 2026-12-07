@@ -128,11 +128,9 @@ def cover_options(
 
 def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
     qa, quality, color, select, page, thumbs, back_text, spine_band, template = values
-    section = state.manifest.input.cover or CoverInput()
     cover = CoverInput(
         qa=qa,
         image_quality=quality,
-        max_cost=section.max_cost,
         color=color,
         select_pages=select,
         page=page,

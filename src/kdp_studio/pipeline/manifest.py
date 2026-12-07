@@ -103,6 +103,9 @@ class ManifestInput(BookInput):
     config_file: ConfigFileInfo | None = None  # FR-20: użyty plik parametrów
     # FR-21: prompty obrazu z `no logos, no brand marks`; stara książka bez tego pola nie.
     logo_constraints: bool = False
+    # FR-10 (#128): `max_cost` sekcji tylko podany jawnie; stara książka ma tam kopię
+    # `max_cost_usd` z settings.yaml, której kroki nie biorą (limit książki).
+    section_limits: bool = False
     overrides: list[str] = Field(default_factory=list)  # FR-20: klucze nadpisane flagami
 
 

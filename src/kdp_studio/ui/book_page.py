@@ -35,6 +35,7 @@ from kdp_studio.services.state import (
     recent_events,
 )
 from kdp_studio.ui.aplus_tab import aplus_box, preview, texts_editor
+from kdp_studio.ui.book_limit import LIMIT_KEY, LIMIT_LABEL, current_limit, limit_editor
 from kdp_studio.ui.cover_tab import COVER, cover_box, cover_summary
 from kdp_studio.ui.front_tab import front_boxes
 from kdp_studio.ui.ideas_tab import IDEAS_TAB, ideas_tab, metadata_editor
@@ -166,14 +167,20 @@ def _header(state: BookState, running: bool) -> None:
             "Na tej książce pracuje teraz inne uruchomienie KDP Studio. Odśwież stronę później. "
             + plain(f"Jeśli żadne nie działa, usuń plik {LOCK_FILE} z katalogu książki.")
         )
+    limit = current_limit(state)
     metrics = {
         "Gotowe strony": f"{len(manifest.ok_pages)} / {len(manifest.pages)}",
         "Strony książki": str(manifest.layout.pages_in_book),
         "Rynek": manifest.input.market,
         "Koszt": format_usd(manifest.cost_usd),
+        LIMIT_LABEL: "?" if limit is None else format_usd(limit),
     }
     for column, (label, value) in zip(st.columns(len(metrics)), metrics.items(), strict=True):
         column.metric(label, value)
+    with st.popover(
+        "Zmień limit kosztu", icon=":material/savings:", key=LIMIT_KEY, disabled=running
+    ):
+        limit_editor(state, state.busy or running)
     for line in state.ideas_errors:
         st.error(plain(line))
     if state.warnings:

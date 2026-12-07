@@ -143,6 +143,7 @@ class CliDriver:
             pages=[int(item["name"].removeprefix("page_")) for item in data["items"]],
             cost_usd=data["cost_usd"],
             unit_cost_usd=units.pop(),
+            limit_usd=data["limit_usd"],
         )
 
     def redo_ideas(self, pages: list[int]) -> Result:
@@ -162,6 +163,11 @@ class CliDriver:
             call_kinds={CALL_LABELS[c["kind"]] for item in data["items"] for c in item["calls"]},
             cost_usd=data["cost_usd"],
         )
+
+    def change_limit(self, limit: str) -> Result:
+        """Jak użytkownik CLI: `--max-cost` przy następnym kroku; gotowa książka nie ma
+        brakujących grafik, więc `images` niczego nie generuje, a tylko zapisuje limit."""
+        return self._run("images", str(self._book_dir()), "--max-cost", limit)
 
     def rename_book(self, title: str) -> Result:
         """Jak użytkownik CLI: poprawka w ideas.json w edytorze; opis złoży `finalize`."""

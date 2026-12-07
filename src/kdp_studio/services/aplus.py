@@ -52,9 +52,12 @@ from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.services.providers import (
     REGISTRY,
     ProviderFactory,
+    book_limit,
     cost_limit,
     cost_tracker,
+    given_limit,
     image_providers,
+    save_limit,
     text_provider,
 )
 
@@ -123,6 +126,8 @@ class _Prepared:
     resolved: Resolved
     texts_state: str
     need_images: bool
+    given: float | None  # limit podany w tym uruchomieniu (zostaje limitem książki)
+    limit: float  # limit kosztu kroku (FR-10, #128)
 
 
 def _prepare(config: AppConfig, request: AplusRequest, progress: Progress) -> _Prepared:
@@ -185,7 +190,9 @@ def _prepare(config: AppConfig, request: AplusRequest, progress: Progress) -> _P
     except AplusError as e:
         raise DataError(e.errors) from e
     need_images = run.color_needed() or run.features_needed()
-    return _Prepared(writer, run, resolved, texts_state, need_images)
+    given = given_limit(resolved, "aplus")
+    limit = book_limit(config, manifest, given, "aplus")
+    return _Prepared(writer, run, resolved, texts_state, need_images, given, limit)
 
 
 def aplus_plan(config: AppConfig, request: AplusRequest, progress: Progress) -> StepPlan:
@@ -193,12 +200,11 @@ def aplus_plan(config: AppConfig, request: AplusRequest, progress: Progress) -> 
     brakuje albo są nieaktualne; grafiki modułów składa program bez wywołań API."""
     prepared = _prepare(config, request, progress)
     run = prepared.run
-    section = prepared.resolved.input.aplus or AplusBookInput()
     models = config.settings.models
     text = models.text if prepared.texts_state == "new" else None
     image = models.image if prepared.need_images else None
     vision = models.vision if prepared.need_images and run.features_need_vision() else None
-    limit = cost_limit(config, section.max_cost, [m for m in (text, image, vision) if m])
+    limit = cost_limit(config, prepared.limit, [m for m in (text, image, vision) if m])
     settings = config.settings
     items = aplus_items(
         Estimator(settings.api_pricing, settings.cost_estimate),
@@ -237,7 +243,6 @@ def aplus_book(
     prepared = _prepare(config, request, progress)
     run = prepared.run
     inp = prepared.resolved.input
-    section = inp.aplus or AplusBookInput()
     level = check_log_level(config, inp.log_level)
     if prepared.texts_state == "new":
         run.text_provider = text_provider(config, factory)
@@ -251,9 +256,11 @@ def aplus_book(
         )
     models = [p.model for p in (run.text_provider, run.image_provider, run.vision) if p]
     if models:
-        run.costs = cost_tracker(config, section.max_cost, models, run.manifest.cost_usd)
-    with book_session(request.book, level), run_step(progress, StepTimer(), "aplus", run.costs):
-        return _make_aplus(prepared.writer, run, progress)
+        run.costs = cost_tracker(config, prepared.limit, models, run.manifest.cost_usd)
+    with book_session(request.book, level):
+        save_limit(config, prepared.writer, prepared.given, progress, "aplus")
+        with run_step(progress, StepTimer(), "aplus", run.costs):
+            return _make_aplus(prepared.writer, run, progress)
 
 
 def _redo_features(writer: ManifestWriter, run: AplusRun, progress: Progress) -> None:

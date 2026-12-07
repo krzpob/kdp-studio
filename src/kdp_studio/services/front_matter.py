@@ -73,10 +73,13 @@ from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.services.providers import (
     REGISTRY,
     ProviderFactory,
+    book_limit,
     cost_limit,
     cost_tracker,
+    given_limit,
     image_providers,
     models_of,
+    save_limit,
     spent_text,
 )
 from kdp_studio.validation import plural
@@ -539,7 +542,7 @@ def _plan(
     kinds: Sequence[FrontKind],
     quality: str,
     qa: bool,
-    max_cost: float | None,
+    book_limit_usd: float,
     redo: bool = False,
 ) -> StepPlan:
     """Plan stron wstępnych z modelem (`--plan`): grafika tylko tam, gdzie `plan_front()`
@@ -547,7 +550,8 @@ def _plan(
     settings = config.settings
     models = settings.models
     vision = models.vision if qa else None
-    limit = cost_limit(config, max_cost, [m for m in (models.image, vision) if m is not None])
+    models_used = [m for m in (models.image, vision) if m is not None]
+    limit = cost_limit(config, book_limit_usd, models_used)
     estimator = Estimator(settings.api_pricing, settings.cost_estimate)
     calls = ImageCalls(estimator, models.image, quality, vision)
     spec = spec_from_manifest(manifest)
@@ -601,6 +605,8 @@ class _FrontSetup:
     section: SectionInput
     quality: str
     qa: bool
+    given: float | None  # limit podany w tym uruchomieniu (zostaje limitem książki)
+    limit: float  # limit kosztu kroku (FR-10, #128)
 
 
 def _front_setup(config: AppConfig, request: FrontMatterRequest) -> _FrontSetup:
@@ -643,7 +649,11 @@ def _front_setup(config: AppConfig, request: FrontMatterRequest) -> _FrontSetup:
     if blocker is not None:
         raise DataError([blocker])
     quality = image_quality(config, section.image_quality)
-    return _FrontSetup(config, writer, resolved, choice, section, quality, bool(section.qa))
+    limit_given = given_limit(resolved, "front_matter")
+    limit = book_limit(config, manifest, limit_given, "front_matter")
+    return _FrontSetup(
+        config, writer, resolved, choice, section, quality, bool(section.qa), limit_given, limit
+    )
 
 
 def front_matter_book(
@@ -664,13 +674,12 @@ def front_matter_book(
     images, vision = image_providers(
         setup.config, manifest.input.format, manifest.providers.image.provider, setup.qa, factory
     )
-    costs = cost_tracker(
-        setup.config, setup.section.max_cost, models_of(images, vision), manifest.cost_usd
-    )
+    costs = cost_tracker(setup.config, setup.limit, models_of(images, vision), manifest.cost_usd)
     choice = setup.choice
     with book_session(target, level):
         with run_step(progress, StepTimer(), "front-matter", costs):
             writer = open_book(target)
+            save_limit(setup.config, writer, setup.given, progress, "front_matter")
             writer.manifest.input.copyright = choice.copyright
             writer.manifest.input.copyright_owner = choice.owner
             writer.save()
@@ -706,7 +715,7 @@ def front_matter_plan(config: AppConfig, request: FrontMatterRequest) -> StepPla
         front_kinds(setup.choice),
         setup.quality,
         setup.qa,
-        setup.section.max_cost,
+        setup.limit,
         request.redo,
     )
 
@@ -727,6 +736,8 @@ class _BelongsSetup:
     section: SectionInput
     quality: str
     qa: bool
+    given: float | None
+    limit: float
 
 
 def _belongs_setup(config: AppConfig, request: BelongsToRequest) -> _BelongsSetup:
@@ -742,7 +753,9 @@ def _belongs_setup(config: AppConfig, request: BelongsToRequest) -> _BelongsSetu
     if blocker is not None:
         raise DataError([blocker])
     quality = image_quality(config, section.image_quality)
-    return _BelongsSetup(config, writer, resolved, section, quality, bool(section.qa))
+    given = given_limit(resolved, "belongs_to")
+    limit = book_limit(config, writer.manifest, given, "belongs_to")
+    return _BelongsSetup(config, writer, resolved, section, quality, bool(section.qa), given, limit)
 
 
 def belongs_to_book(
@@ -760,10 +773,9 @@ def belongs_to_book(
     images, vision = image_providers(
         setup.config, manifest.input.format, manifest.providers.image.provider, setup.qa, factory
     )
-    costs = cost_tracker(
-        setup.config, setup.section.max_cost, models_of(images, vision), manifest.cost_usd
-    )
+    costs = cost_tracker(setup.config, setup.limit, models_of(images, vision), manifest.cost_usd)
     with book_session(request.book, level):
+        save_limit(setup.config, open_book(request.book), setup.given, progress, "belongs_to")
         with run_step(progress, StepTimer(), "belongs-to", costs):
             result = belongs_to_step(
                 setup.config, request.book, images, vision, setup.quality, costs, progress
@@ -785,7 +797,7 @@ def belongs_to_plan(config: AppConfig, request: BelongsToRequest) -> StepPlan:
         ["belongs_to"],
         setup.quality,
         setup.qa,
-        setup.section.max_cost,
+        setup.limit,
     )
 
 

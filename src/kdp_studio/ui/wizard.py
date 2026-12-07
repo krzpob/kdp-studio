@@ -133,9 +133,7 @@ def _images(state: BookState, busy: bool) -> None:
 
     def request(values: tuple[Any, ...]) -> ImagesRequest:
         qa, quality = values
-        inp = BookInput.model_validate(
-            {"qa": qa, "image_quality": quality, "max_cost": manifest.input.max_cost}
-        )
+        inp = BookInput.model_validate({"qa": qa, "image_quality": quality})
         return ImagesRequest(book=state.path, values=inp)
 
     plan_box(
@@ -159,7 +157,7 @@ def _front_matter(state: BookState, busy: bool, redo: bool) -> None:
 
     def request(values: tuple[Any, ...]) -> FrontMatterRequest:
         qa, quality = values
-        section_input = SectionInput(qa=qa, image_quality=quality, max_cost=section.max_cost)
+        section_input = SectionInput(qa=qa, image_quality=quality)
         inp = BookInput(front_matter=section_input)
         return FrontMatterRequest(book=state.path, values=inp, redo=redo)
 

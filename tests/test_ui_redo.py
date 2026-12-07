@@ -191,6 +191,44 @@ def test_limit_reached_blocks_the_step(book: Path, open_tab: Open) -> None:
     assert "wydała już swój limit kosztu" in texts(app)
 
 
+def test_gallery_plan_takes_the_limit_from_the_book(book: Path, open_tab: Open) -> None:
+    """#128: ramka UI-4 nie podaje limitu, więc obowiązuje limit z manifestu książki."""
+    writer = open_book(book)
+    writer.manifest.input.max_cost = 7.0
+    writer.save()
+    app = _select(open_tab(book_page.PAGES_TAB), redo.PAGES, ["page_03"])
+    app = _click(app, redo.PAGES.key("plan"))
+    assert {m.label: m.value for m in app.metric}["Limit książki"] == "$7.00"
+
+
+def test_raised_limit_unblocks_the_step(book: Path, open_tab: Open) -> None:
+    """#128: pod komunikatem o wyczerpanym limicie jest pole, które go podnosi."""
+    writer = open_book(book)
+    writer.manifest.cost_usd = 5.0
+    writer.save()
+    app = _select(open_tab(book_page.PAGES_TAB), redo.PAGES, ["page_03"])
+    app = _click(app, redo.PAGES.key("plan"))
+    field = redo.PAGES.key("limit")
+    app.number_input(key=f"{field}_value").set_value(9.0)
+    app = _click(app.run(), f"{field}_save")  # plan już nie blokuje, więc pole znika
+    assert field + "_value" not in {str(n.key) for n in app.number_input}
+    assert open_book(book).manifest.input.max_cost == 9.0
+    assert not app.button(key=redo.PAGES.key("confirm")).disabled
+    assert {m.label: m.value for m in app.metric}["Limit książki"] == "$9.00"
+
+
+def test_book_limit_in_the_header(book: Path, open_tab: Open) -> None:
+    app = open_tab(book_page.PAGES_TAB)
+    assert {m.label: m.value for m in app.metric}["Limit kosztu"] == "$5.00"
+    app.number_input(key="book_limit_value").set_value(6.5)
+    app = _click(app.run(), "book_limit_save")
+    assert open_book(book).manifest.input.max_cost == 6.5
+    assert {m.label: m.value for m in app.metric}["Limit kosztu"] == "$6.50"
+    with BookLock(book):  # w trakcie kroku limitu nie da się zmienić
+        app.run()
+        assert app.button(key="book_limit_save").disabled
+
+
 def test_plan_errors_are_on_the_page(book: Path, open_tab: Open) -> None:
     (book / "ideas.json").write_text("{", encoding="utf-8")
     app = _select(open_tab(book_page.PAGES_TAB), redo.PAGES, ["page_03"])

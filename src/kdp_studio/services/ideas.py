@@ -58,8 +58,11 @@ from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.services.providers import (
     REGISTRY,
     ProviderFactory,
+    book_limit,
     cost_limit,
     cost_tracker,
+    given_limit,
+    save_limit,
     text_provider,
 )
 from kdp_studio.validation import plural
@@ -305,9 +308,13 @@ def redo_ideas(
     manifest = open_book(request.book).manifest
     _redo_setup(request, review, manifest)  # błędy danych przed utworzeniem dostawcy
     provider = text_provider(config, factory)
-    costs = cost_tracker(config, resolved.input.max_cost, [provider.model], manifest.cost_usd)
-    with book_session(request.book, level), run_step(progress, StepTimer(), "redo", costs):
-        return _redo_step(config, request, review, provider, costs, progress)
+    given = given_limit(resolved)
+    limit = book_limit(config, manifest, given)
+    costs = cost_tracker(config, limit, [provider.model], manifest.cost_usd)
+    with book_session(request.book, level):
+        save_limit(config, open_book(request.book), given, progress)
+        with run_step(progress, StepTimer(), "redo", costs):
+            return _redo_step(config, request, review, provider, costs, progress)
 
 
 def _redo_step(
@@ -395,7 +402,7 @@ def redo_ideas_plan(config: AppConfig, request: RedoIdeasRequest) -> StepPlan:
     setup = _redo_setup(request, review, manifest)
     settings = config.settings
     model = settings.models.text
-    limit = cost_limit(config, resolved.input.max_cost, [model])
+    limit = cost_limit(config, book_limit(config, manifest, given_limit(resolved)), [model])
     estimator = Estimator(settings.api_pricing, settings.cost_estimate)
     per_round = 2 if setup.review else 1
     reason = "nowe pomysły w miejsce wskazanych, te same id" + (
