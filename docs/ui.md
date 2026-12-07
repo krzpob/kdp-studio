@@ -48,6 +48,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-5 ✅ | Edycja pomysłów (`ideas.json`), `ideas --redo`, metadane i części opisu KDP (PR #123) | #92 | tak (`--redo`) |
 | UI-6 ✅ | Nowa książka jako kreator (zasada 7): formularz → plik FR-20 → krok pomysłów → podsumowanie → popraw / powtórz / dalej → grafiki → … → `finalize`; bez `generate` | #93 | tak |
 | UI-7 ✅ | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
+| UI-7a | Okładka pod miniaturkę w karcie okładki i kroku 5 kreatora: układ przodu (`full`, `partial`, `grid`), kolor tytułu, podgląd miniaturki w rozmiarze z wyników Amazona, paleta i szerokość tytułu; razem z FR-15 #135 | #135 | tak |
 | UI-8 | Opublikowana książka (FR-28): przycisk „Opublikowano” z formularzem ASIN i ISBN, znacznik „w sprzedaży”, blokady tytułu, podtytułu, okładki i druku na stronach UI; po usłudze i poleceniu `published` | #119 | nie |
 
 ### UI-2: podgląd książki (zrobione)
@@ -118,6 +119,27 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 - **Strony wstępne** (karta „Strony wstępne”): strona 1 (tytuł z grafiką, tytuł bez grafiki, „This book belongs to…”), wariant strony praw autorskich, właściciel praw, strona z instrukcją, „nowe grafiki także dla aktualnych stron” (`--redo`), QA i jakość. Książka bez właściciela praw (sprzed FR-23) ma zamiast tego ramkę strony FR-14 i przycisk jej usunięcia (surowa grafika zostaje).
 - **A+ Content:** gdy A+ nie może jeszcze powstać, karta podaje powód (`aplus_blockers()`). Opcje: grafiki kolumn z modelu (`--feature-images`), pokolorowana strona (`--color-page`), QA, jakość i tabela porównawcza z wyborem innych książek z katalogu, każda z ASIN-em (10 wielkich liter i cyfr; zły to błąd przy planie). Teksty: formularz z polami `aplus/texts.yaml` (nagłówki, akapity, fakty, kolumny, tabela, teksty alternatywne), zapis w procesie strony pod blokadą z sumą pliku sprzed poprawki, jak pomysły w UI-5; za długi tekst to ostrzeżenie, bo kolejny krok A+ go skróci, a poprawiony plik krok A+ zostawia. Podgląd: „Komputer” (970 px) i „Telefon” (390 px) w układzie edytora A+ (`ui/aplus_view.py`, bez Streamlita) oraz „Do kopiowania” (`aplus.html`).
 - **Klucze widżetów (NFR-14):** ramki `cover`, `wizard_cover`, `front_matter`, `belongs_to`, `aplus` z `<ramka>_qa`, `<ramka>_quality`, `<ramka>_plan`, `<ramka>_cost`, `<ramka>_confirm`, `<ramka>_cancel`; opcje okładki `<ramka>_color`, `<ramka>_select`, `<ramka>_page`, `<ramka>_thumbs`, `<ramka>_back_text`, `<ramka>_spine_band`, `<ramka>_template`; strony wstępne `front_matter_first_page`, `front_matter_copyright`, `front_matter_owner`, `front_matter_instructions`, `front_matter_redo`, przycisk `belongs_to_remove`; A+ `aplus_feature_images`, `aplus_color_page`, `aplus_compare`, `aplus_asin_<książka>`, formularz `aplus_texts_edit` (rozwijany), pola `aplus_text_<ścieżka z _ zamiast kropek>`, przycisk `aplus_texts_save` i wynik `aplus_texts_save_result`, podgląd `aplus_view`. Scenariusze `@ui` tego etapu: okładka bez koloru z wybraną stroną na przodzie i poprawiony tekst A+, który zostaje po kolejnym kroku A+ (`okladka-i-aplus.feature`).
+
+### UI-7a: okładka pod miniaturkę (plan, #135)
+
+Część GUI zgłoszenia #135 (FR-15, „Okładka pod miniaturkę”). Powstaje razem z usługą, bo opcje karty to te same pola `CoverRequest` co flagi CLI (zasada 1).
+
+- **Opcje** (karta „Okładka” i krok 5 kreatora, wspólne `cover_options()`):
+  - „Układ przodu”: „Cały pokolorowany” (`full`), „Częściowo pokolorowany” (`partial`), „Siatka stron” (`grid`). Wartość startowa z parametrów książki (`manifest.input.cover.front_layout`), a bez niej z `settings.yaml`.
+  - Przy `partial`: suwak „Pokolorowana część” (40–80%, start z `partial.colored_share`).
+  - Przy `grid`: rozmiar siatki (3×3 albo 2×2), strony siatki (wybór gotowych stron, najwyżej 9 albo 4, puste = wybór modelem wizji) i jakość kafelków (start `low`). Pole „strona na przodzie” jest wtedy ukryte, bo przód to siatka; miniatury tyłu zostają, a kontrolka nie pozwala wybrać tej samej strony do siatki i na tył.
+  - „Kolor tytułu”: „z grafiki” (`palette`) albo „z ustawień” (`config`).
+  - Bez koloru z modelu (`--no-color`) siatka to same szkice na tle z `grid.background_rgb`; karta mówi to przy opcji i plan jest bez kosztu (`RedoKind.free`).
+- **Plan:** ramka UI-4 pokazuje wywołania według układu: przy `grid` kafelki do pokolorowania (np. „5 kafelków × do 3 prób, jakość low”) zamiast przodu i tyłu z modelu, wybór stron i QA jak dziś.
+- **Podsumowanie i podglądy** (pod ramką, obok `cover.png`, `cover_proof.png` i `cover_gamut.png`):
+  - Miniaturka `cover/thumb.png` w prawdziwym rozmiarze (`thumbnail_check_px`, bez skalowania przez przeglądarkę) i obok w powiększeniu 2×, z podpisem „tak okładka wygląda w wynikach Amazona”.
+  - Szerokość tytułu w procentach szerokości przodu, z ostrzeżeniem poniżej `title_width_min`.
+  - Paleta przodu (`cover.palette`) jako próbki kolorów z udziałem, liczba kolorów i ostrzeżenie powyżej `palette_max_colors`.
+  - Kolory tytułu i podtytułu jako próbki ze źródłem („z grafiki” albo „z ustawień”).
+  - Przy `grid`: które kafelki zostały szkicem po nieudanych próbach.
+  - Uwagi QA z kryterium `thumbnail` razem z pozostałymi uwagami QA okładki.
+- **Lista książek (UI-1):** bez zmian; okładka na liście może później używać `thumb.png` zamiast zmniejszonego `cover.png`.
+- **Klucze widżetów (NFR-14):** `<ramka>_layout`, `<ramka>_colored_share`, `<ramka>_grid_size`, `<ramka>_grid_pages`, `<ramka>_grid_quality`, `<ramka>_title_color` (ramki `cover` i `wizard_cover`), podgląd `cover_thumb`, paleta `cover_palette`. Scenariusz `@ui`: okładka w układzie siatki 2×2 bez koloru z modelu (bez kosztu): siatka z czterech stron, tło jednolite, miniaturka zapisana (`okladka-i-aplus.feature`).
 
 ### UI-8: opublikowana książka (plan)
 
