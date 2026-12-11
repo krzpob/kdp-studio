@@ -472,7 +472,7 @@ aplus_texts:
       occasion:
         phrases: ["per le feste", "per Natale", "regalo di Natale", "idea regalo", "idee regalo", "calza della Befana", "sotto l'albero", "per le vacanze"]
         holidays: [Natale, Pasqua, Halloween, "San Valentino", "Festa della Mamma", "Festa del Papà", Befana, Epifania, Capodanno]
-        context: [regalo, regali, prima, entro, ordina, ordinare, compra, acquista, offerta, consegna, "in tempo"]
+        context: [regalo, regali, prima, entro, fino, ordina, ordinalo, ordinare, compra, acquista, offerta, consegna, "in tempo", "tempo per"]
         window: 3
       claims: [perfetto, perfetta, perfetti, perfette, "il migliore", "la migliore", "i migliori", "le migliori", "numero uno", "#1", bestseller, garantito, garantita, garanzia, "consigliato da", testato, premiato]
       sales: [gratis, gratuito, gratuita, omaggio, bonus, sconto, offerta, prezzo, "compra ora", "aggiungi al carrello", "spedizione gratuita", economico, affare]
@@ -486,7 +486,7 @@ aplus_texts:
       occasion:
         phrases: ["para Navidad", "estas fiestas", "regalo de Navidad", "idea de regalo", "ideas de regalo", "regalo de Reyes", "para Reyes", "carta a los Reyes", "para las vacaciones"]
         holidays: [Navidad, Nochebuena, "Reyes Magos", "Día de Reyes", Pascua, "Semana Santa", Halloween, "San Valentín", "Día de la Madre", "Día del Padre", Nochevieja]
-        context: [regalo, regalos, antes, hasta, pide, pedir, compra, comprar, oferta, envío, entrega, "a tiempo"]
+        context: [regalo, regalos, antes, hasta, pide, pídelo, pedir, compra, comprar, oferta, envío, entrega, "a tiempo", "a tiempo para"]
         window: 3
       claims: [perfecto, perfecta, perfectos, perfectas, "el mejor", "la mejor", "los mejores", "las mejores", "número uno", "#1", "más vendido", bestseller, garantizado, garantizada, garantía, "recomendado por", probado, premiado]
       sales: [gratis, gratuito, gratuita, descuento, oferta, rebaja, rebajas, precio, "compra ya", "comprar ahora", "añadir al carrito", "envío gratis", barato, barata, chollo]
