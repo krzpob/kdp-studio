@@ -9,6 +9,7 @@ Funkcja: Okładka i A+ Content
     Kiedy robię okładkę bez koloru z przodem ze strony 5
     Wtedy wynik to „gotowe”
     Oraz okładka ma na przodzie stronę 5
+    Oraz okładka ma miniaturkę z wyników wyszukiwania szerokości 160 px
     Oraz poprawka nic nie kosztowała
 
   Scenariusz: Poprawiony tekst A+ zostaje, gdy A+ powstaje jeszcze raz

@@ -47,6 +47,7 @@ from tests.scenariusze.cli_driver import (
     APLUS_TEXTS,
     CliDriver,
     aplus_headline,
+    cover_thumb_px,
     file_sha256,
     new_ideas_response,
     text_of,
@@ -276,5 +277,6 @@ class ServiceDriver(CliDriver):
             saved_min_price=None if pricing is None else pricing.min_price,
             description=text_of(book / DESCRIPTION_FILE),
             cover_front=None if state.manifest.cover is None else state.manifest.cover.front_page,
+            cover_thumb_px=cover_thumb_px(book, state.manifest),
             aplus_headline=aplus_headline(state.manifest),
         )

@@ -148,6 +148,7 @@ def test_cover_options_start_from_settings(book: Path, open_tab: Open) -> None:
     assert app.toggle(key=kind.key("color")).value is True
     assert app.toggle(key=kind.key("select")).value is True
     assert app.toggle(key=kind.key("spine_band")).value is False
+    assert app.segmented_control(key=kind.key("title_color")).value == "palette"
     assert app.selectbox(key=kind.key("page")).value == cover_tab.AUTO
     assert app.multiselect(key=kind.key("thumbs")).value == []
     assert set(app.multiselect(key=kind.key("thumbs")).options) == {
@@ -166,6 +167,7 @@ def test_cover_without_color_runs_without_cost(book: Path, open_tab: Open, job: 
     app.toggle(key=kind.key("back_text")).set_value(True)
     app.selectbox(key=kind.key("page")).set_value("page_03")
     app.multiselect(key=kind.key("thumbs")).set_value(["page_01", "page_05", "page_07"])
+    app.segmented_control(key=kind.key("title_color")).set_value("config")
     app = _click(app.run(), kind.key("plan"))
     text = texts(app)
     assert cover_tab.FREE in text
@@ -183,6 +185,7 @@ def test_cover_without_color_runs_without_cost(book: Path, open_tab: Open, job: 
     assert cover["page"] == "page_03"
     assert cover["thumbnails"] == ["page_01", "page_05", "page_07"]
     assert cover["template"] is None
+    assert cover["title_color"] == "config"
 
 
 def test_cover_plan_errors_are_in_the_box(book: Path, open_tab: Open) -> None:
@@ -205,7 +208,7 @@ def test_cover_with_color_shows_the_paid_plan(book: Path, open_tab: Open) -> Non
 def test_wizard_cover_step_has_the_cover_options(
     book: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cover = {"enabled": True, "color": False, "select_pages": False}
+    cover = {"enabled": True, "color": False, "select_pages": False, "title_color": "config"}
     _edit_manifest(lambda data: data["input"].update(cover=cover))
     app = go_to(start_ui(monkeypatch), BOOK_URL)
     app.query_params["book"] = NAME
@@ -214,6 +217,7 @@ def test_wizard_cover_step_has_the_cover_options(
     kind = wizard.COVER
     assert app.toggle(key=kind.key("color")).value is False  # z parametrów książki
     assert app.toggle(key=kind.key("select")).value is False
+    assert app.segmented_control(key=kind.key("title_color")).value == "config"
     assert app.selectbox(key=kind.key("page")).value == cover_tab.AUTO
     app = _click(app, kind.key("plan"))
     assert "bez kosztu" in str(app.button(key=kind.key("confirm")).label)
@@ -388,3 +392,17 @@ def test_editor_page_escapes_texts_and_inlines_images(aplus_book: Path) -> None:
     assert page.count("<section>") == len([m for m in info.modules if not m.skipped])
     assert 'class="box right"' in page
     assert 'class="phone"' in editor_page(info, copy, BOOK_DIR, phone=True)
+
+
+def test_cover_summary_shows_thumbnail_title_and_palette(book: Path, open_tab: Open) -> None:
+    """UI-7a: miniaturka w prawdziwym rozmiarze i 2×, szerokość i kolory tytułu, paleta."""
+    assert main(["cover", str(book), "--no-color", "--no-select-pages"]) == 0
+    palette = [{"rgb": [120, 180, 240], "share": 0.5}, {"rgb": [210, 35, 40], "share": 0.1}]
+    _edit_manifest(lambda data: data["cover"].update(palette=palette, title_width=0.62))
+    app = open_tab(book_page.COVER_TAB)
+    text = texts(app)
+    assert [image.captions for image in app.image][:2] == [["160 px"], ["2×"]]
+    assert "Tak okładka wygląda w wynikach wyszukiwania Amazona." in text
+    assert "Tytuł zajmuje 62% szerokości przodu. Zalecane co najmniej 70%." in text
+    html = " ".join(str(h.proto.body) for h in app.get("html"))
+    assert "#78B4F0 50%" in html and "Kolory tytułu (z ustawień)" in html

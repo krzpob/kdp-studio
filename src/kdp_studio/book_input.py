@@ -25,6 +25,7 @@ from kdp_studio.config import (
     FirstPage,
     ImageQuality,
     LogLevel,
+    TitleColorMode,
 )
 from kdp_studio.models import Character, UserScene
 
@@ -71,6 +72,7 @@ class CoverInput(_Input):
     select_pages: bool | None = None
     back_text: bool | None = None
     spine_band: bool | None = None
+    title_color: TitleColorMode | None = None  # palette albo config (#135)
     qa: bool | None = None
     image_quality: ImageQuality | None = None
     max_cost: Annotated[float, Field(gt=0)] | None = None

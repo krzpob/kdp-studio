@@ -40,6 +40,7 @@ class BookState:
     saved_min_price: Decimal | None  # cena minimalna z manifestu, którą pokazuje lista książek
     description: str | None = None  # description.html; None: nie ma pliku
     cover_front: str | None = None  # strona na przodzie okładki; None: okładki nie ma
+    cover_thumb_px: int | None = None  # szerokość cover/thumb.png (#135); None: nie ma pliku
     aplus_headline: str | None = None  # nagłówek modułu z okładkami w manifeście (FR-24)
 
 

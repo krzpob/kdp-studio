@@ -370,7 +370,12 @@ def test_title_has_colored_fill_and_black_outline(repo_config: AppConfig, tmp_pa
 
 def test_readability_warnings(repo_config: AppConfig, tmp_path: Path) -> None:
     settings = repo_config.settings.cover.model_copy(
-        update={"title_font_pt": 10, "thumbnail_min_text_px": 20, "title_min_contrast": 25}
+        update={
+            "title_width": 0.15,
+            "title_width_min": 0.1,
+            "thumbnail_min_text_px": 20,
+            "title_min_contrast": 25,
+        }
     )
     page = _page(tmp_path / "p.png")
     build = build_cover(_geometry(), settings, page, [page] * 3, "Dino", "")
@@ -404,13 +409,16 @@ def test_cover_colorizes_front(
     before = _manifest()["cost_usd"]
     capsys.readouterr()
     assert main(["cover", ARG, "--image-quality", "low", "--no-select-pages"]) == ExitCode.OK
-    out = capsys.readouterr().out
+    out, err = capsys.readouterr()
     assert (
         f"Koloruję przód (fake, fake-image, jakość low, limit książki $5.00, wydano dotąd "
         f"{format_usd(before)})"
     ) in out
     assert "Przód pokolorowany (1 próba, zgodność konturów 100%, nałożone kontury 300 DPI)" in out
-    assert "Tytuł w miniaturze 160 px: litery " in out
+    assert "szerokości przodu; w miniaturze 160 px litery " in out
+    # Model pokolorował wszystko na jeden niebieski: żaden kolor nie odróżnia się od tła tytułu.
+    assert "Kolory tytułu z ustawień: tytuł #FFFFFF" in out
+    assert "żaden kolor przodu nie nadaje się na tytuł" in err
     req, back = coloring.requests
     cover = _manifest()["cover"]
     ideas = json.loads((BOOK / "ideas.json").read_text(encoding="utf-8"))
@@ -434,6 +442,12 @@ def test_cover_colorizes_front(
     assert cover["cost_usd"] == pytest.approx(expected)
     assert data["cost_usd"] == pytest.approx(before + expected)
     assert (BOOK / "cover" / "raw" / "front_sketch.png").is_file()
+    assert cover["title_width"] >= 0.7
+    assert cover["title_colors"]["source"] == "config"
+    assert [c["rgb"] for c in cover["palette"]] and cover["palette"][0]["share"] > 0.5
+    assert cover["files"]["thumb"] == "cover/thumb.png"
+    with Image.open(BOOK / "cover" / "thumb.png") as thumb:
+        assert thumb.width == 160
     # Osobne `cover` pokazuje też koszt całej książki, nie tylko swój (FR-10).
     assert (
         f"Koszt okładki: {format_usd(expected)}; książka: {format_usd(before + expected)} "

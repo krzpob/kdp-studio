@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 import yaml
+from PIL import Image
 
 from kdp_studio.cli import ExitCode, main
 from kdp_studio.pipeline.aplus import APLUS_DIR, TEXTS_FILE
@@ -83,6 +84,16 @@ def new_ideas_response(count: int) -> dict[str, Any]:
             for n, scene in enumerate(scenes, start=1)
         ]
     }
+
+
+def cover_thumb_px(book: Path, manifest: Manifest) -> int | None:
+    """Szerokość miniaturki przodu, którą zapisała okładka (#135)."""
+    files = None if manifest.cover is None else manifest.cover.files
+    path = None if files is None or files.thumb is None else book / files.thumb
+    if path is None or not path.is_file():
+        return None
+    with Image.open(path) as img:
+        return int(img.width)
 
 
 def aplus_headline(manifest: Manifest) -> str | None:
@@ -248,6 +259,7 @@ class CliDriver:
             saved_min_price=None if manifest.pricing is None else manifest.pricing.min_price,
             description=text_of(book / DESCRIPTION_FILE),
             cover_front=None if manifest.cover is None else manifest.cover.front_page,
+            cover_thumb_px=cover_thumb_px(book, manifest),
             aplus_headline=aplus_headline(manifest),
         )
 

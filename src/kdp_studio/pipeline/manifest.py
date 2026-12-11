@@ -273,6 +273,24 @@ class CoverFiles(_Model):
     proof: str
     gamut: str
     preview: str
+    thumb: str | None = None  # przód w szerokości thumbnail_check_px (#135); starsze: brak
+
+
+class CoverPaletteColor(_Model):
+    """Główny kolor przodu (#135): odcienie bliższe niż palette_merge_delta_e łącznie."""
+
+    rgb: tuple[int, int, int]
+    share: float  # udział na przodzie (0–1)
+
+
+class CoverTitleColors(_Model):
+    """Wypełnienie tytułu i podtytułu na przodzie (#135); obrys zawsze czarny K100."""
+
+    title: tuple[int, int, int]
+    subtitle: tuple[int, int, int]
+    source: Literal["palette", "config"]  # paleta przodu albo title_fill_rgb/subtitle_fill_rgb
+    title_delta_e: float | None = None  # różnica od tła pasa tytułu
+    title_share: float | None = None  # udział koloru tytułu na przodzie
 
 
 class CoverFrontInfo(_Model):
@@ -382,6 +400,9 @@ class CoverInfo(_Model):
     back: CoverBackInfo | None = None
     spine_band: CoverSpineBandInfo | None = None
     back_text: bool = False
+    title_width: float | None = None  # szerokość tytułu / szerokość przodu (#135)
+    title_colors: CoverTitleColors | None = None
+    palette: list[CoverPaletteColor] = []  # główne kolory pokolorowanego przodu
     qa: CoverQAResult | None = None
     qa_error: str | None = None
     qa_usage: Usage | None = None

@@ -1,10 +1,15 @@
-"""FR-15: pas na grzbiecie (opcja), gdy żadna próba tyłu nie przejdzie kontroli styku.
+"""FR-15: kolory z palety przodu: pas na grzbiecie, kolor tytułu i paleta okładki (#135).
 
-Pas ma szerokość grzbietu i równą zakładkę na tył i przód, więc rozrzut zgięcia w drukarni
-wypada na pasie. Kolor wybiera program, bez modelu: musi już być na przodzie okładki (paleta
-grupowana w Lab, udział co najmniej `min_share`), różnić się od barw przy obu krawędziach pasa
+Pas na grzbiecie (opcja) powstaje, gdy żadna próba tyłu nie przejdzie kontroli styku. Pas ma
+szerokość grzbietu i równą zakładkę na tył i przód, więc rozrzut zgięcia w drukarni wypada na
+pasie. Kolor wybiera program, bez modelu: musi już być na przodzie okładki (paleta grupowana
+w Lab, udział co najmniej `min_share`), różnić się od barw przy obu krawędziach pasa
 (`min_delta_e`) i nie zmieniać się mocno w druku (CMYK). Z takich kolorów wygrywa odcień
 najbliższy `hue`, a bez niego najbardziej nasycony. `color_rgb` nadpisuje wybór.
+
+Tytuł (`title_color: palette`) dostaje ten sam rodzaj koloru: z palety przodu, nasycony,
+inny niż tło pasa tytułu i stabilny w druku; wygrywa najbardziej nasycony. `main_palette()`
+łączy bliskie odcienie w główne kolory przodu (manifest `cover.palette`).
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from kdp_studio.pipeline.cover_geometry import RectPx
 
 RGB = tuple[int, int, int]
 PrintDelta = Callable[[Sequence[RGB]], list[float]]  # ΔE każdego koloru po przeliczeniu na CMYK
+WHITE_RGB: RGB = (255, 255, 255)
 
 SAMPLE_PX = 400  # tyle kolumn przodu (co n-ty piksel) wystarczy do palety
 PALETTE_BIN = 5.0  # bok kostki w Lab, w której kolory liczą się jako ten sam
@@ -194,3 +200,102 @@ def _pick(
         found = SpineBand(c.rgb, c.source, c.share, c.delta_e, round(change, 2))
         ranked.append((key, found))
     return min(ranked, key=lambda item: item[0])[1] if ranked else None
+
+
+# --- Paleta przodu i kolor tytułu (#135) ----------------------------------------------------
+
+
+def _rgb(color: np.ndarray) -> RGB:
+    return int(color[0]), int(color[1]), int(color[2])
+
+
+def sample_pixels(img: np.ndarray) -> np.ndarray:
+    """Piksele obrazu (H × W × 3) co n-ty, tyle, ile potrzeba do palety → N × 3."""
+    return _sampled(img, max(1, img.shape[1] // SAMPLE_PX))
+
+
+@dataclass(frozen=True)
+class PaletteColor:
+    rgb: RGB
+    share: float  # udział na przodzie razem z bliskimi odcieniami
+
+
+def main_palette(pixels: np.ndarray, min_share: float, merge_delta_e: float) -> list[PaletteColor]:
+    """Główne kolory przodu (N × 3 piksele RGB) od najczęstszego.
+
+    Paleta `front_palette()` rozbija gradient nieba na kilka odcieni, a kurs liczy go jako
+    jeden kolor: odcienie w promieniu `merge_delta_e` od częstszego łączą się z nim (barwą
+    zostaje częstszy), liczą się grupy z udziałem co najmniej `min_share`."""
+    colors = front_palette(pixels)
+    if not len(colors):
+        return []
+    shares = color_shares(colors, pixels)
+    lab = to_lab(colors)
+    groups: list[tuple[int, float]] = []
+    for index in np.argsort(-shares, kind="stable"):
+        for number, (seed, total) in enumerate(groups):
+            if np.linalg.norm(lab[seed] - lab[index]) <= merge_delta_e:
+                groups[number] = (seed, total + float(shares[index]))
+                break
+        else:
+            groups.append((int(index), float(shares[index])))
+    found = [PaletteColor(_rgb(colors[seed]), round(total, 4)) for seed, total in groups]
+    return sorted((c for c in found if c.share >= min_share), key=lambda c: -c.share)
+
+
+@dataclass(frozen=True)
+class TitleColors:
+    """Wypełnienie tytułu i podtytułu (obrys zawsze czarny K100) i skąd jest."""
+
+    title: RGB
+    subtitle: RGB
+    source: Literal["palette", "config"]
+    title_delta_e: float | None = None  # różnica od tła pasa tytułu
+    title_share: float | None = None  # udział koloru tytułu na przodzie
+
+
+def config_title_colors(settings: CoverSettings) -> TitleColors:
+    return TitleColors(settings.title_fill_rgb, settings.subtitle_fill_rgb, "config")
+
+
+def choose_title_colors(
+    pixels: np.ndarray,
+    background: np.ndarray,
+    settings: CoverSettings,
+    print_delta: PrintDelta | None,
+) -> TitleColors | None:
+    """Kolory tytułu z palety przodu albo None, gdy żaden kolor się nie nadaje.
+
+    `pixels`: piksele przodu (N × 3 RGB), `background`: barwy tła pasa tytułu (k × 3 RGB,
+    wiersze NaN pomija; liczy się najbliższa). Kolor tytułu: udział ≥ `min_share`, nasycenie
+    ≥ `min_chroma`, ΔE od tła ≥ `min_delta_e`, zmiana w druku ≤ `gamut_warn_delta_e`;
+    wygrywa najbardziej nasycony. Podtytuł: następny taki kolor o ΔE ≥ `min_delta_e` od
+    koloru tytułu, a bez niego biel."""
+    rule = settings.title_palette
+    colors = front_palette(pixels)
+    background = background[~np.isnan(background).any(axis=1)]
+    if not len(colors) or not len(background):
+        return None
+    lab = to_lab(colors)
+    shares = color_shares(colors, pixels)
+    chroma = _chroma(lab)
+    delta = np.linalg.norm(lab[:, None] - to_lab(background)[None], axis=2).min(axis=1)
+    keep = (shares >= rule.min_share) & (chroma >= rule.min_chroma) & (delta >= rule.min_delta_e)
+    order = [int(i) for i in np.argsort(-chroma, kind="stable") if keep[i]]
+    if print_delta is not None and order:
+        printed = print_delta([_rgb(colors[i]) for i in order])
+        limit = settings.cmyk.gamut_warn_delta_e
+        order = [i for i, change in zip(order, printed, strict=True) if change <= limit]
+    if not order:
+        return None
+    title = order[0]
+    second = next(
+        (i for i in order[1:] if np.linalg.norm(lab[i] - lab[title]) >= rule.min_delta_e), None
+    )
+    return TitleColors(
+        title=_rgb(colors[title]),
+        subtitle=WHITE_RGB if second is None else _rgb(colors[second]),
+        source="palette",
+        title_delta_e=round(float(delta[title]), 2),
+        title_share=round(float(shares[title]), 4),
+    )

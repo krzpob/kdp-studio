@@ -226,10 +226,16 @@ def test_front_pages_cover_and_aplus(
     assert "front_copyright" in text
     assert len(app.image) == text.count("**front_")
 
-    assert len(open_page(tab="Okładka").image) == 4
+    app = open_page(tab="Okładka")  # UI-7a: miniaturka 160 px i 2×, potem cztery podglądy
+    assert len(app.image) == 6
+    assert "Tak okładka wygląda w wynikach wyszukiwania Amazona." in texts(app)
+    width = json.loads((BOOK_DIR / "manifest.json").read_text(encoding="utf-8"))["cover"][
+        "title_width"
+    ]
+    assert f"Tytuł zajmuje {width:.0%} szerokości przodu." in texts(app)
     (BOOK_DIR / "cover" / "cover_proof.png").unlink()
     app = open_page(tab="Okładka")
-    assert len(app.image) == 3 and "brak pliku cover/cover_proof.png" in texts(app)
+    assert len(app.image) == 5 and "brak pliku cover/cover_proof.png" in texts(app)
 
     app = open_page(tab="A+ Content")
     page = app.get("iframe")[0].proto.srcdoc  # UI-7: najpierw moduły jak na stronie produktu
