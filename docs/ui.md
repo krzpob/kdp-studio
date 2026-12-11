@@ -50,7 +50,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-7 ✅ | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
 | UI-7a ✅ | Okładka pod miniaturkę, część 1 (FR-15 #135): kolor tytułu, podgląd miniaturki w rozmiarze z wyników Amazona, paleta i szerokość tytułu | #135 | tak |
 | UI-7b | Okładka pod miniaturkę, część 2 (FR-15 #137): układ przodu `full`, `partial`, `grid` w karcie okładki i kroku 5 kreatora | #137 | tak |
-| UI-8 | Opublikowana książka (FR-28): przycisk „Opublikowano” z formularzem ASIN i ISBN, znacznik „w sprzedaży”, blokady tytułu, podtytułu, okładki i druku na stronach UI; po usłudze i poleceniu `published` | #119 | nie |
+| UI-8 ✅ | Opublikowana książka (FR-28): przycisk „Opublikowano” z formularzem ASIN i ISBN, znacznik „w sprzedaży”, blokady tytułu, podtytułu, okładki i druku na stronach UI; po usłudze i poleceniu `published` (PR PR_FR28) | #119 | tak (`published`) |
 
 ### UI-2: podgląd książki (zrobione)
 
@@ -150,12 +150,13 @@ Część GUI zgłoszenia #137 (FR-15, „Okładka pod miniaturkę”, punkt 5), 
 - **Podsumowanie:** przy `grid` które kafelki zostały szkicem po nieudanych próbach; reszta jak w UI-7a.
 - **Klucze widżetów (NFR-14):** `<ramka>_layout`, `<ramka>_colored_share`, `<ramka>_grid_size`, `<ramka>_grid_pages`, `<ramka>_grid_quality` (ramki `cover` i `wizard_cover`). Scenariusz `@ui`: okładka w układzie siatki 2×2 bez koloru z modelu (bez kosztu): siatka z czterech stron, tło jednolite, miniaturka zapisana (`okladka-i-aplus.feature`).
 
-### UI-8: opublikowana książka (plan)
+### UI-8: opublikowana książka (zrobione)
 
 - **Kolejność (zasada 1):** najpierw usługa `services/published.py` i polecenie `kdp-studio published`, potem przycisk. Szczegóły w `requirements.md`, FR-28.
 - **Formularz:** przycisk „Opublikowano” w nagłówku książki otwiera okno z polami ASIN (obowiązkowy), ISBN i data. Zapis woła `mark_published()` w procesie strony, jak zapis pomysłów w UI-5, a błąd danych zostaje przy polu. Po zapisie nagłówek pokazuje „w sprzedaży” z linkiem do produktu i przyciski „Popraw” i „Cofnij oznaczenie”.
 - **Blokady:** tytuł i podtytuł w formularzu metadanych są tylko do odczytu; składanie z innym drukiem i nowa okładka wymagają zaznaczenia „Zmieniam mimo publikacji” (`--force`).
-- **Klucze widżetów (NFR-14):** `published_open`, `published_asin`, `published_isbn`, `published_date`, `published_save`, `published_result`, `published_badge`, `published_edit`, `published_remove`, `published_force` (przy składaniu i okładce z przedrostkiem karty).
+- **Klucze widżetów (NFR-14):** `published_open`, `published_asin`, `published_isbn`, `published_date`, `published_save`, `published_result`, `published_badge`, `published_edit`, `published_remove` (okienko z potwierdzeniem `published_remove_confirm`), `published_force` z przedrostkiem karty: `finalize_published_force`, `cover_published_force`, `wizard_cover_published_force`. Filtr listy: `books_published`.
+- **Jak działa:** formularz to `st.dialog`, otwierany flagą w stanie sesji (przycisk „Opublikowano” albo „Popraw”) i zamykany po udanym zapisie albo zamknięciu okna (`on_dismiss`). Błąd danych trafia pod pole, którego dotyczy (`--asin`, `--isbn`, `--date`). Pole „Zmieniam mimo publikacji” przy składaniu pojawia się tylko przy zmianie druku, a przy okładce zawsze; bez niego przycisk składania albo planu okładki jest nieaktywny. Tabela porównawcza A+ wybiera z opublikowanych książek z tego samego katalogu (nazwa i ASIN), ASIN-ów się nie wpisuje.
 
 **Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala (spełnione, #93). UI-7 dokłada resztę poleceń (spełnione, #94).
 

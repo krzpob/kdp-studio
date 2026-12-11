@@ -43,6 +43,7 @@ from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, pl
 from kdp_studio.ui.launch import UiArgs
 from kdp_studio.ui.media import inline_images, thumbnail
 from kdp_studio.ui.price_tab import price_tab
+from kdp_studio.ui.published import published_header, published_result
 from kdp_studio.ui.redo import FEATURES, PAGES, features_box, pages_box, select_box
 from kdp_studio.ui.step_panel import finalize_tab, step_panel, step_runner
 from kdp_studio.ui.wizard import OF_STEP, wizard, wizard_actions
@@ -177,10 +178,13 @@ def _header(state: BookState, running: bool) -> None:
     }
     for column, (label, value) in zip(st.columns(len(metrics)), metrics.items(), strict=True):
         column.metric(label, value)
-    with st.popover(
-        "Zmień limit kosztu", icon=":material/savings:", key=LIMIT_KEY, disabled=running
-    ):
-        limit_editor(state, state.busy or running)
+    with st.container(horizontal=True, vertical_alignment="center"):
+        with st.popover(
+            "Zmień limit kosztu", icon=":material/savings:", key=LIMIT_KEY, disabled=running
+        ):
+            limit_editor(state, state.busy or running)
+        published_header(state, state.busy or running)  # FR-28 (UI-8)
+    published_result(state)
     for line in state.ideas_errors:
         st.error(plain(line))
     if state.warnings:

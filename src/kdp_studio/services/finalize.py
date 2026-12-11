@@ -47,6 +47,7 @@ from kdp_studio.pipeline.manifest import (
 )
 from kdp_studio.pipeline.output import RAW_DIR, SVG_DIR, write_bytes_atomic
 from kdp_studio.pipeline.postprocess import PageGeometry, PagePostprocessor, PostprocessError
+from kdp_studio.pipeline.published import interior_reminder, sided_errors
 from kdp_studio.services.common import (
     Request,
     book_layout,
@@ -66,6 +67,7 @@ from kdp_studio.services.front_pages import (
 )
 from kdp_studio.services.price import record_pricing
 from kdp_studio.services.progress import Progress, run_step, warn
+from kdp_studio.services.published import warn_published
 from kdp_studio.validation import check_page_count, plural
 
 _log = logging.getLogger(__name__)
@@ -73,9 +75,11 @@ _log = logging.getLogger(__name__)
 
 @dataclass(frozen=True, kw_only=True)
 class FinalizeRequest(Request):
-    """Z `values` liczą się `log_level` i `single_sided` (FR-22: nowy tryb druku książki)."""
+    """Z `values` liczą się `log_level` i `single_sided` (FR-22: nowy tryb druku książki).
+    `force`: zmiana trybu druku opublikowanej książki (FR-28)."""
 
     book: Path
+    force: bool = False
 
 
 @dataclass(frozen=True)
@@ -100,11 +104,16 @@ def finalize_book(
     # Tryb druku gotowej książki jest w manifeście; domyślny z settings.yaml go nie zmienia.
     single_sided = resolved.input.single_sided if resolved.given("single_sided") else None
     with book_session(request.book, level), run_step(progress, StepTimer(), "finalize"):
-        return finalize_step(config, request.book, single_sided, progress)
+        return finalize_step(config, request.book, single_sided, progress, force=request.force)
 
 
 def finalize_step(
-    config: AppConfig, target: Path, single_sided: bool | None, progress: Progress
+    config: AppConfig,
+    target: Path,
+    single_sided: bool | None,
+    progress: Progress,
+    *,
+    force: bool = False,
 ) -> FinalizeResult:
     """Gotowe strony z aktualnych surowych grafik, interior.pdf i canva.md (FR-17 krok 3).
 
@@ -114,8 +123,9 @@ def finalize_step(
     manifest = writer.manifest
     if manifest.status == "ideas_ready" or never_generated(manifest):
         raise DataError([f"brak surowych grafik: najpierw kdp-studio images {target}"])
-    _set_sided(writer, config, single_sided, progress)
+    _set_sided(writer, config, single_sided, progress, force)
     ideas = load_book_ideas(target)
+    warn_published(progress, manifest, ideas.book)
     for number, digest in user_edits(target, manifest):
         writer.mark_edited(number, digest)
         progress.info(f"{writer.page(number).name}: własna wersja surowej grafiki.")
@@ -146,6 +156,9 @@ def finalize_step(
 
     status = writer.update_status()
     _finalize_interior(config, writer, target, progress)
+    reminder = interior_reminder(target, manifest)
+    if reminder is not None:
+        warn(progress, [reminder])
     write_description(config, writer, target, ideas.book, progress)
     _finalize_price(config, writer, progress)
     ok = len(manifest.ok_pages)
@@ -205,17 +218,31 @@ def finalize_step(
 
 
 def _set_sided(
-    writer: ManifestWriter, config: AppConfig, single_sided: bool | None, progress: Progress
+    writer: ManifestWriter,
+    config: AppConfig,
+    single_sided: bool | None,
+    progress: Progress,
+    force: bool = False,
 ) -> None:
     """`finalize --single-sided/--double-sided` (FR-22): nowy tryb druku książki. Liczba stron
-    musi się zmieścić w tabeli marginesów KDP (DataError); za mała to ostrzeżenie jak w FR-02."""
+    musi się zmieścić w tabeli marginesów KDP (DataError); za mała to ostrzeżenie jak w FR-02.
+    Opublikowana książka (FR-28) zmienia tryb tylko z `force`."""
     data = writer.manifest.input
     if single_sided is None or single_sided == data.single_sided:
         return
     errors, warnings = check_page_count(data.pages, data.front_matter_pages, single_sided, config)
+    errors += sided_errors(writer.manifest, force=force)
     if errors:
         raise DataError(errors)
     warn(progress, warnings)
+    if writer.manifest.published is not None:
+        warn(
+            progress,
+            [
+                "opublikowana książka zmienia liczbę stron: zrób nową okładkę "
+                "(kdp-studio cover --force) i wgraj do KDP nowe wnętrze i okładkę"
+            ],
+        )
     data.single_sided = single_sided
     writer.save()
     progress.info(

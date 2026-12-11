@@ -35,6 +35,7 @@ PAGE_STATUS: dict[str, Label] = {
     "failed": ("red", "błąd"),
 }
 NOT_MADE: Label = ("gray", "brak")
+PUBLISHED: Label = ("violet", "w sprzedaży")  # FR-28: książka z wpisem `published`
 COVER_STATUS: dict[str, Label] = {
     "ok": ("green", "gotowa"),
     "qa_failed": ("orange", "gotowa, ale QA jej nie zaliczyło"),

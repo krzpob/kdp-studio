@@ -185,6 +185,11 @@ def chart_column(
     )
 
 
+def published_asin(manifest: Manifest) -> str | None:
+    """ASIN opublikowanej książki (FR-28); None, gdy nie ma wpisu `published`."""
+    return None if manifest.published is None else manifest.published.asin
+
+
 def comparison_chart(
     book_dir: Path,
     manifest: Manifest,
@@ -195,26 +200,37 @@ def comparison_chart(
     labels: dict[str, str],
     load: Callable[[Path], tuple[Manifest, str]],
 ) -> tuple[list[ChartColumn], list[str]]:
-    """Kolumny tabeli: ta książka (gdy nie ma jej na liście, na początku, bez ASIN) i książki
-    z konfiguracji. Książka bez manifestu wypada z ostrzeżeniem; najwyżej 6 kolumn."""
+    """Kolumny tabeli: ta książka (gdy nie ma jej na liście, na początku) i książki
+    z konfiguracji. ASIN bez wpisu w konfiguracji bierze się z manifestu opublikowanej książki
+    (FR-28); ta książka może zostać bez ASIN, inna bez niego albo bez manifestu wypada
+    z ostrzeżeniem. Najwyżej 6 kolumn."""
     warnings: list[str] = []
     columns: list[ChartColumn] = []
     here = book_dir.resolve()
+    own_asin = published_asin(manifest)
     if all(Path(b.book).resolve() != here for b in books):
-        columns.append(chart_column(book_dir, manifest, title, config, market, labels, None))
+        columns.append(chart_column(book_dir, manifest, title, config, market, labels, own_asin))
     for entry in books:
         path = Path(entry.book)
         if path.resolve() == here:
-            columns.append(
-                chart_column(book_dir, manifest, title, config, market, labels, entry.asin)
-            )
+            asin = entry.asin or own_asin
+            columns.append(chart_column(book_dir, manifest, title, config, market, labels, asin))
             continue
         try:
             other, other_title = load(path)
         except (OSError, ValueError, KeyError) as e:
-            warnings.append(f"tabela porównawcza: pominięto {entry.asin} ({path}): {e}")
+            warnings.append(
+                f"tabela porównawcza: pominięto {entry.asin or path.name} ({path}): {e}"
+            )
             continue
-        columns.append(chart_column(path, other, other_title, config, market, labels, entry.asin))
+        asin = entry.asin or published_asin(other)
+        if asin is None:
+            warnings.append(
+                f"tabela porównawcza: pominięto {path.name}: brak ASIN (podaj asin albo oznacz "
+                f"książkę: kdp-studio published {path} --asin …)"
+            )
+            continue
+        columns.append(chart_column(path, other, other_title, config, market, labels, asin))
     if len(columns) > 6:
         warnings.append(f"tabela porównawcza: najwyżej 6 książek, pominięto {len(columns) - 6}")
         columns = columns[:6]

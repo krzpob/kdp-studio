@@ -180,6 +180,13 @@ from kdp_studio.services.providers import (
     save_limit,
     text_provider,
 )
+from kdp_studio.services.published import (
+    PublishedRequest,
+    UnpublishRequest,
+    mark_published,
+    unmark_published,
+    warn_published,
+)
 from kdp_studio.ui.launch import UiArgs, run_ui
 from kdp_studio.validation import (
     plural,
@@ -873,10 +880,22 @@ def _finalize_code(result: FinalizeResult) -> ExitCode:
 
 
 @app.command()
-def finalize(book: BookArg, single_sided: SidedOpt = None, log_level: LogLevelOpt = None) -> None:
+def finalize(
+    book: BookArg,
+    single_sided: SidedOpt = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Opublikowana książka (FR-28): zmień tryb druku mimo blokady; zmienia liczbę "
+            "stron, grzbiet i okładkę.",
+        ),
+    ] = False,
+    log_level: LogLevelOpt = None,
+) -> None:
     """Krok 3: gotowe strony, wektory, interior.pdf i canva.md, bez wywołań API (FR-17, FR-22)."""
     request = FinalizeRequest(
-        book=book, values=_cli_input(single_sided=single_sided, log_level=log_level)
+        book=book, force=force, values=_cli_input(single_sided=single_sided, log_level=log_level)
     )
     raise typer.Exit(_finalize_code(finalize_book(read_config(), request, PROGRESS)))
 
@@ -1368,6 +1387,14 @@ def cover(
     image_provider: ImageProviderOpt = None,
     image_quality: QualityOpt = None,
     max_cost: MaxCostOpt = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Opublikowana książka (FR-28): nowa okładka mimo blokady, tylko z opublikowanym "
+            "tytułem, podtytułem i liczbą stron; potem wgraj cover.pdf do KDP.",
+        ),
+    ] = False,
     log_level: LogLevelOpt = None,
     plan_only: PlanOpt = False,
     as_json: JsonOpt = False,
@@ -1377,6 +1404,7 @@ def cover(
     config = read_config()
     request = CoverRequest(
         book=book,
+        force=force,
         values=_cli_input(
             image_provider=image_provider,
             log_level=log_level,
@@ -1400,6 +1428,53 @@ def cover(
     if planned:
         _show_plan(cover_plan(config, request, _plan_progress(as_json), _converter), as_json)
     raise typer.Exit(_cover_code(cover_book(config, request, PROGRESS, _factory(), _converter)))
+
+
+# --- Opublikowana książka (FR-28) ----------------------------------------------------------------
+
+
+@app.command()
+def published(
+    book: BookArg,
+    asin: Annotated[
+        str | None,
+        typer.Option(
+            help="ASIN książki w KDP (obowiązkowy): 10 wielkich liter i cyfr, np. B0ABCDEFGH."
+        ),
+    ] = None,
+    isbn: Annotated[
+        str | None,
+        typer.Option(
+            help="ISBN-13 albo ISBN-10, z łącznikami lub bez; zapisywany jako ISBN-13. "
+            "Przy poprawce bez flagi zostaje zapisany."
+        ),
+    ] = None,
+    date_: Annotated[
+        str | None,
+        typer.Option(
+            "--date",
+            help="Data publikacji RRRR-MM-DD. Domyślnie dzisiejsza, przy poprawce zapisana.",
+        ),
+    ] = None,
+    remove: Annotated[
+        bool,
+        typer.Option("--remove", help="Zdejmuje oznaczenie publikacji (i blokady)."),
+    ] = False,
+    log_level: LogLevelOpt = None,
+) -> None:
+    """Książka opublikowana w KDP (FR-28): ASIN, ISBN i data w manifeście. Od tej chwili tytuł
+    i podtytuł są zablokowane, a nowa okładka i zmiana trybu druku wymagają --force. Bez API."""
+    config = read_config()
+    values = _cli_input(log_level=log_level)
+    if remove:
+        if asin is not None or isbn is not None or date_ is not None:
+            raise _fail(["--remove nie łączy się z --asin, --isbn ani --date"])
+        unmark_published(config, UnpublishRequest(book=book, values=values), PROGRESS)
+        return
+    if asin is None:
+        raise _fail(["podaj --asin (ASIN książki z KDP), albo --remove"])
+    request = PublishedRequest(book=book, asin=asin, isbn=isbn, date=date_, values=values)
+    mark_published(config, request, PROGRESS)
 
 
 # --- Koszt druku, cena minimalna i tantiemy (FR-16) --------------------------------------------
@@ -1466,6 +1541,7 @@ def _step_keywords(
         ideas = load_ideas(target)
     except BookError as e:
         raise _fail(e.errors) from e
+    warn_published(PROGRESS, writer.manifest, ideas.book)
     typer.echo(f"Piszę nowe słowa kluczowe ({provider.name}, {provider.model})…")
     try:
         result = KeywordWriter(provider, config).write(spec, in_page_order(writer.manifest, ideas))

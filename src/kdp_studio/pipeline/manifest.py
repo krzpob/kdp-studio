@@ -453,6 +453,25 @@ class InteriorInfo(_Model):
     created_at: str = Field(default_factory=_now)
 
 
+class PublishedInfo(_Model):
+    """Książka opublikowana w KDP (FR-28, `kdp-studio published`): jeden wpis na rynku książki.
+
+    Tytuł i podtytuł są zablokowane w KDP, więc kroki porównują z nimi `ideas.json`; sumy
+    plików mówią, czy pliki w katalogu różnią się od wgranych (brak pliku = None).
+    """
+
+    asin: str
+    isbn: str | None = None  # ISBN-13 bez łączników
+    market: str
+    date: date
+    title: str
+    subtitle: str
+    pages_in_book: int  # strony wnętrza przy publikacji: od nich zależy grzbiet okładki
+    interior_sha256: str | None = None
+    cover_sha256: str | None = None
+    recorded_at: str = Field(default_factory=_now)
+
+
 class Manifest(_Model):
     tool: str = "kdp-studio"
     version: str = __version__
@@ -472,6 +491,7 @@ class Manifest(_Model):
     aplus: AplusInfo | None = None  # FR-24
     description: DescriptionInfo | None = None  # FR-03: opis do KDP
     pricing: PricingInfo | None = None  # FR-16: po `price` albo kroku 3
+    published: PublishedInfo | None = None  # FR-28: po `kdp-studio published`
     ai_disclosure: str = AI_DISCLOSURE
 
     @property

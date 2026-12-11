@@ -42,6 +42,7 @@ from kdp_studio.services.images import ImagesRequest, images_book, images_plan
 from kdp_studio.services.new_book import NewBookRequest, new_book
 from kdp_studio.services.price import PriceRequest, price_book
 from kdp_studio.services.providers import ProviderFactory, set_book_limit
+from kdp_studio.services.published import PublishedRequest, mark_published
 from kdp_studio.services.state import WizardKey, book_state, current_step, wizard_steps
 from tests.scenariusze.cli_driver import (
     APLUS_TEXTS,
@@ -215,10 +216,19 @@ class ServiceDriver(CliDriver):
         code = ExitCode.OK if result.complete else ExitCode.PARTIAL
         return Result(code, "\n".join(progress.infos + progress.warnings))
 
-    def make_cover(self, front_page: int) -> Result:
+    def make_cover(self, front_page: int, *, force: bool = False) -> Result:
         cover = CoverInput(page=front_page, color=False, select_pages=False)
-        request = CoverRequest(book=self._book_dir(), values=BookInput(cover=cover))
+        request = CoverRequest(book=self._book_dir(), values=BookInput(cover=cover), force=force)
         return self._call(lambda c, p: cover_book(c, request, p, cli._factory()))
+
+    def mark_published(self, asin: str) -> Result:
+        progress = RecordedProgress()
+        request = PublishedRequest(book=self._book_dir(), asin=asin)
+        try:
+            mark_published(load_config(), request, progress)
+        except AppError as e:
+            return Result(EXIT_CODES[type(e)], "\n".join(e.errors))
+        return Result(ExitCode.OK, "\n".join(progress.infos + progress.warnings))
 
     def make_aplus(self) -> Result:
         self._fakes.answer("_AplusTexts", APLUS_TEXTS)
@@ -255,7 +265,7 @@ class ServiceDriver(CliDriver):
         if book is None:
             return None
         state = book_state(book)
-        pricing = state.manifest.pricing
+        pricing, published = state.manifest.pricing, state.manifest.published
         return BookState(
             status=state.manifest.status,
             error=state.manifest.error,
@@ -279,4 +289,6 @@ class ServiceDriver(CliDriver):
             cover_front=None if state.manifest.cover is None else state.manifest.cover.front_page,
             cover_thumb_px=cover_thumb_px(book, state.manifest),
             aplus_headline=aplus_headline(state.manifest),
+            published_asin=None if published is None else published.asin,
+            keywords=() if state.ideas is None else tuple(state.ideas.book.keywords),
         )

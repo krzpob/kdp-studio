@@ -97,6 +97,7 @@ from kdp_studio.pipeline.manifest import (
 from kdp_studio.pipeline.output import RAW_DIR, write_bytes_atomic
 from kdp_studio.pipeline.pdf import write_cmyk_pdf
 from kdp_studio.pipeline.plan import Estimator, StepPlan, cover_items
+from kdp_studio.pipeline.published import cover_errors
 from kdp_studio.providers.base import ImageProvider, ProviderError, Usage, VisionProvider
 from kdp_studio.services.common import (
     Request,
@@ -104,6 +105,7 @@ from kdp_studio.services.common import (
     check_book_file,
     check_log_level,
     image_quality,
+    load_book_ideas,
     open_book,
 )
 from kdp_studio.services.errors import BudgetExceededError, DataError, ProviderFailedError
@@ -118,6 +120,7 @@ from kdp_studio.services.providers import (
     given_limit,
     save_limit,
 )
+from kdp_studio.services.published import warn_published
 from kdp_studio.validation import plural
 
 _log = logging.getLogger(__name__)
@@ -989,9 +992,11 @@ def _back_info(
 class CoverRequest(Request):
     """Z `values` liczą się `image_provider`, `log_level` i sekcja `cover` (strony, szablon,
     kolor, wybór stron, tekst na tyle, pas na grzbiecie, kolor tytułu, QA, jakość, limit
-    kosztu)."""
+    kosztu). `force`: nowa okładka opublikowanej książki (FR-28)."""
 
     book: Path
+    force: bool = False
+    force_name: str = "--force"  # nazwa w komunikacie (UI: pole „Zmieniam mimo publikacji”)
 
 
 @dataclass
@@ -1040,6 +1045,18 @@ def _setup(
                 f"a książka ma {pages_in_book}: powstaje nowa"
             ],
         )
+    metadata = load_book_ideas(book).book
+    warn_published(progress, manifest, metadata)
+    locked = cover_errors(
+        manifest,
+        metadata.title,
+        metadata.subtitle,
+        pages_in_book,
+        force=request.force,
+        force_name=request.force_name,
+    )
+    if locked:
+        raise DataError(locked)
     pick = cover_pages(book, manifest, cover_page, thumbnails, settings.cover.thumbnails)
     template_info = cover_template(template, geometry, config) if template else None
     setup = cover_setup(
@@ -1126,6 +1143,15 @@ def cover_book(
             raise ProviderFailedError(result.errors)
         if result.budget_exceeded:
             raise BudgetExceededError(result.errors)
+    if manifest.published is not None and result.pdf is not None:
+        warn(
+            progress,
+            [
+                f"nowa okładka opublikowanej książki (ASIN {manifest.published.asin}): wgraj "
+                f"{result.pdf} do KDP, a potem zapisz ją: kdp-studio published {request.book} "
+                f"--asin {manifest.published.asin}"
+            ],
+        )
     return result
 
 

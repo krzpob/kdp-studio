@@ -18,6 +18,7 @@ from kdp_studio.ui.labels import (
     BOOK_STATUS,
     COVER_STATUS,
     NOT_MADE,
+    PUBLISHED,
     Label,
     badge,
     local_time,
@@ -30,10 +31,12 @@ from kdp_studio.validation import plural
 STATUS_KEY = "books_status"
 NEW_BOOK_KEY = "new_book_link"  # kontener linku do formularza (UI-6), bo link nie ma `key`
 SORT_KEY = "books_sort"
+PUBLISHED_KEY = "books_published"  # filtr FR-28: opublikowane / w przygotowaniu
 
 BROKEN = "broken"  # filtr: książki bez manifestu, który da się odczytać
 STATUS_LABELS: dict[str, Label] = {**BOOK_STATUS, BROKEN: ("red", "uszkodzony manifest")}
 BY_CHANGE, BY_THEME, BY_COST = "Ostatnio zmienione", "Temat od A do Z", "Koszt od najwyższego"
+ALL, ON_SALE, IN_PROGRESS = "Wszystkie", "Opublikowane", "W przygotowaniu"
 PAGE_COUNTS: dict[PageStatus, str] = {
     "ok": "gotowe",
     "raw_ok": "surowe",
@@ -71,7 +74,7 @@ def books_page(args: UiArgs, book: st.Page, new: st.Page) -> None:
     st.caption(plain(f"{args.output_dir} · {count}"))
     shown = _filter_and_sort(books)
     if not shown:
-        st.info("Żadna książka nie ma wybranego statusu.")
+        st.info("Żadna książka nie spełnia wybranych warunków.")
     for summary in shown:
         with st.container(border=True, key=book_key(summary.name)):
             _book(summary, book)
@@ -79,7 +82,7 @@ def books_page(args: UiArgs, book: st.Page, new: st.Page) -> None:
 
 def _filter_and_sort(books: Sequence[BookSummary]) -> list[BookSummary]:
     """Wybrane książki. Wybór zostaje po powrocie ze strony książki (`persist_state`)."""
-    left, right = st.columns([2, 1])
+    left, middle, right = st.columns([2, 1, 1])
     statuses = left.multiselect(
         "Status",
         list(STATUS_LABELS),
@@ -87,6 +90,9 @@ def _filter_and_sort(books: Sequence[BookSummary]) -> list[BookSummary]:
         key=STATUS_KEY,
         placeholder="Wszystkie",
         persist_state="session",
+    )
+    sale = middle.selectbox(
+        "Publikacja", [ALL, ON_SALE, IN_PROGRESS], key=PUBLISHED_KEY, persist_state="session"
     )
     order = right.selectbox(
         "Kolejność", [BY_CHANGE, BY_THEME, BY_COST], key=SORT_KEY, persist_state="session"
@@ -99,7 +105,14 @@ def _filter_and_sort(books: Sequence[BookSummary]) -> list[BookSummary]:
         readable.sort(key=lambda pair: pair[1].cost_usd, reverse=True)
     # Uszkodzony manifest nie ma danych do sortowania, więc taka książka jest na końcu.
     ordered = [b for b, _ in readable] + [b for b in books if b.manifest is None]
-    return [b for b in ordered if not statuses or _status(b) in statuses]
+    shown = [b for b in ordered if not statuses or _status(b) in statuses]
+    if sale == ALL:
+        return shown
+    return [b for b in shown if _published(b) == (sale == ON_SALE)]
+
+
+def _published(summary: BookSummary) -> bool:
+    return summary.manifest is not None and summary.manifest.published is not None
 
 
 def _status(summary: BookSummary) -> str:
@@ -117,6 +130,8 @@ def _book(summary: BookSummary, book: st.Page) -> None:
             query_params={BOOK_PARAM: summary.name},
         )
         badges = [badge(STATUS_LABELS[_status(summary)])]
+        if _published(summary):
+            badges.append(badge(PUBLISHED))
         if summary.busy:
             badges.append(badge(("orange", "trwa krok")))
         st.markdown(" ".join(badges))
@@ -139,7 +154,12 @@ def _details(manifest: Manifest) -> dict[str, str]:
     limit = "z settings.yaml" if inp.max_cost is None else format_usd(inp.max_cost)
     cover, aplus = manifest.cover, manifest.aplus
     description, pricing = manifest.description, manifest.pricing
+    published = manifest.published
+    sale = {}
+    if published is not None:
+        sale["W sprzedaży"] = plain(f"ASIN {published.asin}, od {published.date.isoformat()}")
     return {
+        **sale,
         "Profil": plain(f"{inp.age}, {inp.style}, {inp.format}"),
         "Rynek i druk": plain(f"{inp.market}, {printing(inp.single_sided)}"),
         "Strony": plain(pages),

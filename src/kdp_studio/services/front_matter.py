@@ -82,6 +82,7 @@ from kdp_studio.services.providers import (
     save_limit,
     spent_text,
 )
+from kdp_studio.services.published import warn_published
 from kdp_studio.validation import plural
 
 _log = logging.getLogger(__name__)
@@ -484,6 +485,7 @@ def front_matter_step(
     spent = costs.spent
     writer = open_book(target)
     ideas = load_book_ideas(target)
+    warn_published(progress, writer.manifest, ideas.book)
     if choice.first_page == "title":  # tytuł znany dopiero po pomysłach; litery przed API
         check_glyphs(config, writer.manifest.input.market, "cover", ideas.book.title)
     set_first_page(writer, target, choice.first_page, progress)
@@ -516,6 +518,7 @@ def belongs_to_step(
     spent = costs.spent
     writer = open_book(target)
     ideas = load_book_ideas(target)
+    warn_published(progress, writer.manifest, ideas.book)
     if writer.manifest.input.first_page is not None:
         set_first_page(writer, target, "belongs-to", progress)
     run = _Front(config, target, images, vision, quality, costs, progress)

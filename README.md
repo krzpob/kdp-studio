@@ -257,6 +257,26 @@ Cena, którą pokazuje lista książek w przeglądarce, jest w `manifest.json` (
 
 To szacunek: wiążący jest [kalkulator KDP](https://kdp.amazon.com/en_US/royalty-calculator). Gdy dane cenowe są starsze niż `stale_after_days` (180 dni), program prosi o ich aktualizację.
 
+### Opublikowana książka (FR-28)
+
+Po publikacji w KDP zapisz ASIN książki (bez wywołań API):
+
+```bash
+uv run kdp-studio published output/<książka> --asin B0ABCDEFGH [--isbn 978-…] [--date 2026-12-01]
+uv run kdp-studio published output/<książka> --remove
+```
+
+ASIN to 10 wielkich liter i cyfr; program sprawdza tylko postać, nie łączy się z Amazonem. ISBN jest opcjonalny (ISBN-13 albo ISBN-10, z łącznikami lub bez); program sprawdza cyfrę kontrolną i zapisuje go jako ISBN-13 bez łączników. Data publikacji to domyślnie dzisiejsza. Wpis trafia do `manifest.json` (sekcja `published`) razem z tytułem, podtytułem, liczbą stron i sumami `interior.pdf` i `cover.pdf`. Ponowne `published` poprawia wpis, np. dopisuje ISBN albo zapisuje nowo wgrane pliki; tytuł i podtytuł zostają.
+
+Od tej chwili program pilnuje, żeby pliki nie rozjechały się z tym, co widzi kupujący:
+- **tytuł i podtytuł** są zablokowane, bo KDP ich nie zmieni: każdy krok ostrzega, gdy różnią się w `ideas.json`, a UI nie pozwala ich zmienić;
+- **nowa okładka** (`cover`) wymaga `--force` i nawet z nim musi mieć opublikowany tytuł, podtytuł i liczbę stron (grzbiet); po niej wgraj nowy `cover.pdf`;
+- **zmiana druku** (`finalize --single-sided/--double-sided`) wymaga `--force`, bo zmienia liczbę stron, grzbiet i okładkę;
+- **wnętrze:** `images --redo`, `ideas --redo` i `finalize` działają, ale przypominają o wgraniu nowego `interior.pdf`, gdy różni się od wgranego;
+- `keywords`, `price`, `aplus` i opis działają jak przed publikacją.
+
+W tabeli porównawczej A+ (`aplus.comparison`) wystarczy katalog opublikowanej książki; ASIN program bierze z jej manifestu.
+
 ### Interfejs w przeglądarce (FR-25)
 
 Interfejs w Streamlit jest w dodatku `ui`, który instalujesz osobno:
@@ -270,7 +290,7 @@ uv run kdp-studio ui output/<książka>    # od razu otwarta książka
 
 Przeglądarka otworzy się sama, a UI zamkniesz przez Ctrl+C w terminalu. Zamknięcie kończy też trwający krok. UI zrobi nową książkę od tematu do `interior.pdf` i okładki, pokazuje książki, składa je (`finalize`), liczy cenę, poprawia pomysły i opis oraz generuje ponownie wybrane strony i grafiki kolumn A+. Każdy krok, który wywołuje API i kosztuje, rusza dopiero po potwierdzeniu planu z kosztem.
 
-Strona startowa to lista książek. Przy każdej widać profile, rynek, status, liczbę stron gotowych, surowych, czekających i nieudanych, koszt z limitem, okładkę, A+, długość opisu, cenę i datę zmiany. Listę posortujesz według daty zmiany, tematu albo kosztu i przefiltrujesz po statusie. Książka z uszkodzonym manifestem jest na końcu listy z opisem błędu.
+Strona startowa to lista książek. Przy każdej widać profile, rynek, status, liczbę stron gotowych, surowych, czekających i nieudanych, koszt z limitem, okładkę, A+, długość opisu, cenę i datę zmiany. Listę posortujesz według daty zmiany, tematu albo kosztu i przefiltrujesz po statusie oraz po publikacji (opublikowane albo w przygotowaniu); opublikowana książka ma znacznik „w sprzedaży” z ASIN-em. Książka z uszkodzonym manifestem jest na końcu listy z opisem błędu.
 
 Kliknięcie tematu otwiera stronę książki, która pokazuje:
 - strony z pomysłem, statusem, liczbą prób i wynikiem QA, a przed obróbką surowe grafiki;
@@ -286,6 +306,8 @@ Na stronie książki są też dwie karty z akcjami:
 **Nowa książka:** link „Nowa książka” na liście otwiera formularz: temat, wiek, styl i format (z opisami profili), liczba stron, rynek, druk, limit kosztu, strony wstępne, właściciel praw i okładka. Wartości startowe są z `config/settings.yaml`. „Sprawdź i pokaż plan” robi te same kontrole co `kdp-studio ideas` i pokazuje błędy przy polach, a potem plan z kosztem. „Potwierdź” zapisuje parametry w `ksiazki/<katalog książki>.yaml` (ten sam plik przyjmie `--config-file` w CLI) i wymyśla pomysły. Dalej prowadzi kreator nad kartami książki: grafiki, strony wstępne, składanie i okładka, każdy krok po planie z kosztem. Po każdym kroku wybierasz „Popraw” (karta z poprawkami), „Powtórz” (cały krok albo wybrane strony) albo „Dalej”. Książka otwarta później wraca do pierwszego niedokończonego kroku. Wszystko naraz (`generate`) zostaje w CLI.
 
 Strony do ponownego wygenerowania zaznaczysz w galerii (pole „Wygeneruj ponownie”), a grafiki kolumn A+ na karcie A+ Content. Nad galerią pojawi się wtedy ramka z opcjami QA i jakości. „Pokaż plan i koszt” pokazuje, co powstanie, szacowany koszt oraz wydatki i limit książki, nic jeszcze nie płacąc. Krok rusza dopiero po „Potwierdź”, tak jak `kdp-studio images --redo …` albo `kdp-studio aplus --redo-feature …`. Próby odrzucone przez QA i odłożone grafiki kolumn widać pod każdą stroną i kolumną.
+
+**Opublikowana książka:** przycisk „Opublikowano” w nagłówku książki otwiera formularz z ASIN-em, ISBN-em i datą (jak `kdp-studio published`). Potem nagłówek pokazuje „w sprzedaży” z linkiem do strony produktu oraz przyciski „Popraw” i „Cofnij oznaczenie”. Tytuł i podtytuł w formularzu metadanych są wtedy tylko do odczytu, a składanie z innym drukiem i nowa okładka wymagają zaznaczenia „Zmieniam mimo publikacji”. Tabela porównawcza A+ to wybór z opublikowanych książek, bez wpisywania ASIN-ów.
 
 Do listy wraca link „Wszystkie książki”. Inną książkę otworzysz też z pola po lewej albo w adresie: `/ksiazka?book=<nazwa katalogu>`. UI działa tylko na Twoim komputerze (`127.0.0.1`) i nie wysyła statystyk do twórców Streamlita. Samo `uv sync`, bez `--extra ui`, usuwa dodatek. Plan kolejnych etapów jest w [`docs/ui.md`](docs/ui.md).
 

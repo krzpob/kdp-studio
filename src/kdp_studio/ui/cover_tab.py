@@ -27,6 +27,7 @@ from kdp_studio.services.cover import CoverRequest, cover_plan
 from kdp_studio.services.errors import DataError
 from kdp_studio.services.state import BookState
 from kdp_studio.ui.labels import COVER_STATUS, badge, plain
+from kdp_studio.ui.published import FORCE_LABEL, force_box
 from kdp_studio.ui.redo import NoteProgress, RedoKind, image_options, plan_box
 
 NOUN = ("okładkę", "okładki", "okładek")
@@ -64,7 +65,8 @@ def cover_options(
     kind: RedoKind, config: AppConfig, state: BookState, busy: bool
 ) -> tuple[Any, ...]:
     """Opcje polecenia `cover`; zwraca (qa, jakość, kolor, wybór modelem, przód, miniatury,
-    tekst na tyle, pas na grzbiecie, szablon, kolor tytułu)."""
+    tekst na tyle, pas na grzbiecie, szablon, kolor tytułu, zgoda na okładkę opublikowanej
+    książki)."""
     section = state.manifest.input.cover or CoverInput()
     settings = config.settings.cover
     qa, quality = image_options(
@@ -136,6 +138,12 @@ def cover_options(
     template = str(st.session_state[template_key]).strip()
     if values["select"] and page != AUTO and thumbs:
         st.caption("Przód i miniatury są wybrane ręcznie, więc model z wizją ich nie zmieni.")
+    force = force_box(  # FR-28: okładka w KDP jest już wgrana
+        state,
+        kind.prefix,
+        "jej okładka jest już w KDP. Nowa musi mieć opublikowany tytuł, podtytuł i liczbę stron.",
+        busy,
+    )
     return (
         qa,
         quality,
@@ -147,11 +155,12 @@ def cover_options(
         values["spine_band"],
         template,
         str(st.session_state[title_key]),
+        force,
     )
 
 
 def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
-    qa, quality, color, select, page, thumbs, back_text, spine_band, template, title = values
+    qa, quality, color, select, page, thumbs, back_text, spine_band, template, title, force = values
     cover = CoverInput(
         qa=qa,
         image_quality=quality,
@@ -164,7 +173,12 @@ def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
         title_color=title,
         template=str(Path(template).expanduser()) if template else None,
     )
-    return CoverRequest(book=state.path, values=BookInput(cover=cover))
+    return CoverRequest(
+        book=state.path,
+        values=BookInput(cover=cover),
+        force=bool(force) and state.manifest.published is not None,
+        force_name=f"pole „{FORCE_LABEL}”",
+    )
 
 
 def cover_box(
@@ -188,6 +202,7 @@ def cover_box(
         "w CMYK do KDP. Okładka powstaje od nowa przy każdym uruchomieniu.",
         on_start=on_start,
         confirm="zrób okładkę",
+        allowed=lambda values: bool(values[-1]),
     )
 
 

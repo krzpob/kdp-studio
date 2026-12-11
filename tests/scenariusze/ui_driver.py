@@ -33,6 +33,7 @@ from kdp_studio.cli import EXIT_CODES, ExitCode
 from kdp_studio.pipeline.book import find_page
 from kdp_studio.pipeline.plan import CALL_LABELS
 from kdp_studio.services.common import open_book
+from kdp_studio.ui import published
 from kdp_studio.ui.aplus_tab import APLUS, TEXTS_EDIT, TEXTS_SAVE, text_key
 from kdp_studio.ui.book_limit import LIMIT_KEY
 from kdp_studio.ui.book_page import (
@@ -59,6 +60,7 @@ from kdp_studio.ui.ideas_tab import (
 from kdp_studio.ui.labels import STEP_DONE, STEP_ERRORS, STEP_PARTIAL
 from kdp_studio.ui.new_book_page import CHECK_KEY, CONFIRM_KEY, FIELDS
 from kdp_studio.ui.price_tab import MARKETS_KEY, market_key
+from kdp_studio.ui.published import force_key
 from kdp_studio.ui.redo import PAGES
 from kdp_studio.ui.step_panel import CLOSE_KEY, FINALIZE_KEY, OUTCOME_KEY, PANEL_KEY
 from kdp_studio.ui.wizard import COVER, DONE_KEY, FRONT, IMAGES
@@ -195,10 +197,12 @@ class UiDriver(CliDriver):
         self._click(f"{_css(FINALIZE_KEY)} button")
         return self._outcome()
 
-    def make_cover(self, front_page: int) -> Result:
+    def make_cover(self, front_page: int, *, force: bool = False) -> Result:
         """UI-7: karta „Okładka”: bez koloru i bez wyboru stron modelem, strona na przodzie,
-        plan bez kosztu i potwierdzenie."""
-        page = find_page(open_book(self._book_dir()).manifest, str(front_page))
+        plan bez kosztu i potwierdzenie. Opublikowana książka (UI-8): bez pola „Zmieniam mimo
+        publikacji” przycisk planu jest nieaktywny, co UI mówi zamiast błędu danych."""
+        manifest = open_book(self._book_dir()).manifest
+        page = find_page(manifest, str(front_page))
         if page is None:
             raise RuntimeError(f"książka nie ma strony {front_page}")
         self._open_book()
@@ -207,9 +211,34 @@ class UiDriver(CliDriver):
         self._toggle(_css(COVER_BOX.key("color")), on=False)
         self._toggle(_css(COVER_BOX.key("select")), on=False)
         self._select(_css(COVER_BOX.key("page")), page.name)
+        if manifest.published is not None:
+            if not force:
+                plan = self._find(f"{_css(COVER_BOX.key('plan'))} button")
+                if plan.is_enabled():
+                    raise RuntimeError("plan okładki opublikowanej książki bez potwierdzenia")
+                return Result(ExitCode.VALIDATION_ERROR, self._text(_css(COVER_BOX.prefix)))
+            self._check(_css(force_key(COVER_BOX.prefix)))
         self._click(f"{_css(COVER_BOX.key('plan'))} button")
         self._click(f"{_css(COVER_BOX.key('confirm'))} button")
         return self._outcome()
+
+    def mark_published(self, asin: str) -> Result:
+        """UI-8: przycisk „Opublikowano” w nagłówku książki, ASIN w formularzu i „Zapisz”."""
+        self._open_book()
+        self._click(f"{_css(published.OPEN)} button")
+        field = self._find(f"{_css(published.ASIN)} input")
+        self._replace_text(field, asin)
+        self._click(f"{_css(published.SAVE)} button")
+
+        def outcome() -> Result | None:
+            if self._all(_css(published.RESULT)):
+                return Result(ExitCode.OK, self._now(_css(published.RESULT)).text)
+            errors = self._all("[role=dialog] [data-testid=stAlertContentError]")
+            if errors:
+                return Result(ExitCode.VALIDATION_ERROR, "\n".join(e.text for e in errors))
+            return None
+
+        return self._wait(outcome, "wynik zapisu publikacji")
 
     def make_aplus(self) -> Result:
         """UI-7: karta „A+ Content”: plan z kosztem i potwierdzenie."""
