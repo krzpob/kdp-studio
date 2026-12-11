@@ -42,6 +42,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Chronione nazwy w scenach sprawdza FR-21. |
 | FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Chronione nazwy w opisach sprawdza FR-21. |
 | FR-28 | ⬜ | | Poza MVP. Zgłoszenie: #119. Opublikowana książka: `kdp-studio published` zapisuje ASIN (obowiązkowy), ISBN (opcjonalny) i datę publikacji; tytuł i podtytuł zablokowane twardo, okładka i liczba stron miękko (`--force`). ASIN do tabeli porównawczej A+ i UI. |
+| FR-29 | ⬜ | | Poza MVP. Zgłoszenie: #140. Kopia gotowej książki na rynek o innym języku (`kdp-studio market-copy`): wnętrze, grafiki okładki i A+ z oryginału, tytuł, podtytuł i słowa kluczowe pisane od nowa pod rynek, opis KDP i teksty A+ tłumaczone, teksty rysowane przez program renderowane od nowa. |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -1786,6 +1787,33 @@ Zgłoszenie: #119. Pomysł i decyzje z 02.12.2026. Po publikacji w KDP część 
 - **Blokady w UI to te same blokady usług:** w formularzu metadanych (UI-5) tytuł i podtytuł są tylko do odczytu, z wyjaśnieniem; wybór druku przy składaniu (UI-3) i okładka (UI-7) mają pole „Zmieniam mimo publikacji” (odpowiednik `--force`), bez którego przycisk jest nieaktywny; po zmianie wnętrza panel kroku przypomina o wgraniu nowego `interior.pdf`. Słowa kluczowe, opis, cena i A+ działają jak przed publikacją.
 - **Lista książek (UI-1):** znacznik „w sprzedaży” i filtr „opublikowane / w przygotowaniu”.
 - **Scenariusz (NFR-14):** `opublikowana-ksiazka.feature` z tagami `@cli @uslugi @ui`: oznaczenie książki z ASIN-em, odmowa nowej okładki bez `--force` i działające słowa kluczowe.
+
+### ⬜ FR-29: Kopia książki na inny rynek `market-copy` (poza MVP)
+
+Zgłoszenie: #140. Pomysł z 11.12.2026. Gotowa książka ma działać na innym rynku Amazona, np. niemiecka wersja książki z US, bez rysowania jej od nowa. Strony do kolorowania nie mają tekstu (D4, FR-14), więc wnętrze można wziąć z oryginału bez zmian; tłumaczenia wymagają tylko teksty, które widzi kupujący.
+
+**Dlaczego osobna książka.** KDP rozprowadza tę samą książkę papierową na wszystkie rynki, ale z jednym tytułem, opisem i językiem (FR-28). Niemiecki tytuł na amazon.de wymaga więc osobnej książki w KDP (język niemiecki, własny ASIN), a kopia w programie to osobny katalog z własnym manifestem.
+
+**Polecenie.** `kdp-studio market-copy <katalog> --market <RYNEK> [--plan [--json]] [--output-dir …] [--max-cost …]`:
+- **Tylko rynek o innym języku** (`markets.yaml` → `language`). Kopia US → UK, CA albo AU to kod 1 z wyjaśnieniem: oryginał i tak sprzedaje się na tych rynkach, a druga angielska książka z inną pisownią byłaby duplikatem. Rynek bez potrzebnych znaków w czcionce (dziś JP) to kod 1 jak w FR-19.
+- **Źródło musi być gotowe:** wszystkie strony `ok` (FR-17). Okładka, strony wstępne i A+ są opcjonalne: kopia dostaje to, co ma oryginał.
+- **Katalog kopii** jak dla nowej książki (FR-08, przyrostek `_<RYNEK>`); istniejący katalog to kod 1. `--plan` pokazuje wywołania i koszt bez zapisu (#90).
+
+**Co powstaje dla rynku docelowego** (jedno wywołanie modelu tekstowego, koszt w `ideas.cost_usd` kopii, limit z FR-10):
+- **Tytuł, podtytuł i 7 słów kluczowych są pisane od nowa, nie tłumaczone** (decyzja z 11.12.2026), z tymi samymi zasadami co przy generowaniu (`METADATA_RULES`, `KEYWORD_RULES`: długość, podtytuł jako jedna fraza odbiorców z `terms` rynku, przymiotniki stylu, słowa kluczowe jako frazy, które na tym rynku wpisują kupujący, z planem ról i wymogiem nowego słowa względem tytułu i podtytułu). Model dostaje treść książki (strony w kolejności druku, `theme_anchors`, wiek, styl, liczba stron) i oryginalny tytuł z podtytułem tylko jako opis obietnicy książki: nowy tytuł musi obiecywać to samo, bo wnętrze jest to samo, ale ma brzmieć jak tytuł napisany na ten rynek. Kontrola `keyword_support()` (motywy na co najmniej 2 stronach) działa jak w FR-03.
+- **Teksty A+ są tłumaczone** (`aplus/texts.yaml`, łącznie z tekstami alternatywnymi grafik), z kontrolą zakazanych słów w języku rynku (`aplus_texts.<język>`) i limitami długości jak w FR-24.
+- **Opis KDP jest tłumaczony** (decyzja z 11.12.2026), spójnie z nowym tytułem: części `headline`, `about`, `benefits`, `closing` w tym samym wywołaniu, z tymi samymi zasadami co przy generowaniu (tylko `<b>`/`<i>`/`<u>`, `content_issues()`); `description` i `description.html` program składa z nich jak w FR-03, a listę faktów z manifestu dostaje z `texts.listing` rynku docelowego.
+- Kontrola nazw chronionych (FR-21) i znaków czcionki (FR-19) obejmuje wszystkie nowe i przetłumaczone teksty; błąd po jednej ponownej próbie to `ProviderError`.
+
+**Co jest kopiowane z oryginału bez wywołań API:**
+- `ideas.json` (sceny zostają po angielsku, bo trafiają tylko do promptów), `raw/`, `svg/`, strony `page_XX.png` i `interior.pdf` z tymi samymi sumami SHA-256; manifest kopii ma te same strony ze statusem `ok`, `input.market` rynku docelowego i sekcję `source` (katalog i rynek oryginału, `copied_at`). Koszt kopii zaczyna się od zera.
+- **Teksty rysowane przez program są renderowane od nowa** z tych samych grafik, bez modelu: strona tytułowa i „This book belongs to…” (`terms` rynku), prawa autorskie i instrukcja (`texts` w `markets.yaml`, FR-23) oraz okładka: pokolorowany przód i namalowany tył z `cover/raw/` zostają, a tytuł, podtytuł, grzbiet i opcjonalny tekst tyłu program rysuje czcionką rynku (`AppConfig.for_market()`). Geometria okładki się nie zmienia, bo liczba stron jest ta sama. QA okładki (FR-15) i stron wstępnych nie jest powtarzane, bo grafiki są te same.
+- **A+:** grafiki są kopiowane (nie mają tekstu); `aplus.html` powstaje od nowa z przetłumaczonymi tekstami. Tabela porównawcza (FR-24) zostaje pusta do uzupełnienia książkami z rynku docelowego.
+- **Cena** (FR-16) jest liczona dla rynku docelowego przy `finalize` kopii.
+
+**Po kopii** każdy krok działa na kopii jak na zwykłej książce (np. `keywords`, `cover --force`, `aplus`), a zmiany w oryginale jej nie dotyczą. `published` (FR-28) oznacza każdą z nich osobno, z własnym ASIN-em.
+
+**Usługa i UI.** `services/market_copy.py` (`market_copy()`, `market_copy_plan()`), pod blokadą katalogu kopii i z odczytem oryginału bez blokady zapisu. W UI (FR-25) przycisk „Kopia na inny rynek” na stronie książki: wybór rynku (tylko rynki o innym języku niż oryginał), plan z kosztem, potwierdzenie, krok w osobnym procesie jak inne kroki (UI-3), po zakończeniu przejście do kopii. Scenariusz NFR-14 `kopia-na-rynek.feature` (`@cli @uslugi @ui`): kopia US → DE ma te same strony, niemiecki tytuł i teksty A+, a kopia US → UK jest odrzucona.
 
 ## 7. Profile (konfiguracja YAML)
 
