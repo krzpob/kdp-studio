@@ -42,7 +42,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Chronione nazwy w scenach sprawdza FR-21. |
 | FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Chronione nazwy w opisach sprawdza FR-21. |
 | FR-28 | ⬜ | | Poza MVP. Zgłoszenie: #119. Opublikowana książka: `kdp-studio published` zapisuje ASIN (obowiązkowy), ISBN (opcjonalny) i datę publikacji; tytuł i podtytuł zablokowane twardo, okładka i liczba stron miękko (`--force`). ASIN do tabeli porównawczej A+ i UI. |
-| FR-29 | ⬜ | | Poza MVP. Zgłoszenie: #140. Kopia gotowej książki na rynek o innym języku (`kdp-studio market-copy`): wnętrze, grafiki okładki i A+ z oryginału, tłumaczone tytuł, podtytuł, opis KDP i teksty A+, teksty rysowane przez program renderowane od nowa. Do decyzji: słowa kluczowe. |
+| FR-29 | ⬜ | | Poza MVP. Zgłoszenie: #140. Kopia gotowej książki na rynek o innym języku (`kdp-studio market-copy`): wnętrze, grafiki okładki i A+ z oryginału, tytuł, podtytuł i słowa kluczowe pisane od nowa pod rynek, opis KDP i teksty A+ tłumaczone, teksty rysowane przez program renderowane od nowa. |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -1795,12 +1795,11 @@ Zgłoszenie: #140. Pomysł z 11.12.2026. Gotowa książka ma działać na innym 
 - **Źródło musi być gotowe:** wszystkie strony `ok` (FR-17). Okładka, strony wstępne i A+ są opcjonalne: kopia dostaje to, co ma oryginał.
 - **Katalog kopii** jak dla nowej książki (FR-08, przyrostek `_<RYNEK>`); istniejący katalog to kod 1. `--plan` pokazuje wywołania i koszt bez zapisu (#90).
 
-**Co jest tłumaczone** (jedno wywołanie modelu tekstowego, koszt w `ideas.cost_usd` kopii, limit z FR-10):
-- **Tytuł i podtytuł** na rynek docelowy, z tymi samymi zasadami co przy generowaniu (`METADATA_RULES`: długość, podtytuł jako jedna fraza odbiorców z `terms` rynku, przymiotniki stylu); to tłumaczenie z dopasowaniem do wyszukiwań rynku, nie słowo w słowo.
-- **Teksty A+** (`aplus/texts.yaml`, łącznie z tekstami alternatywnymi grafik), z kontrolą zakazanych słów w języku rynku (`aplus_texts.<język>`) i limitami długości jak w FR-24.
-- **Opis KDP** (decyzja z 11.12.2026): części `headline`, `about`, `benefits`, `closing` w tym samym wywołaniu, z tymi samymi zasadami co przy generowaniu (tylko `<b>`/`<i>`/`<u>`, `content_issues()`); `description` i `description.html` program składa z nich jak w FR-03, a listę faktów z manifestu dostaje z `texts.listing` rynku docelowego.
-- **Słowa kluczowe, do decyzji przed implementacją:** w języku oryginału szkodziłyby wyszukiwaniu na rynku docelowym. Propozycja: nie tłumaczyć, tylko wygenerować nowy zestaw 7 fraz z `KEYWORD_RULES` dla rynku docelowego (frazy, które tam wpisują kupujący), jak w `kdp-studio keywords`, w tym samym wywołaniu.
-- Kontrola nazw chronionych (FR-21) i znaków czcionki (FR-19) obejmuje przetłumaczone teksty; błąd po jednej ponownej próbie to `ProviderError`.
+**Co powstaje dla rynku docelowego** (jedno wywołanie modelu tekstowego, koszt w `ideas.cost_usd` kopii, limit z FR-10):
+- **Tytuł, podtytuł i 7 słów kluczowych są pisane od nowa, nie tłumaczone** (decyzja z 11.12.2026), z tymi samymi zasadami co przy generowaniu (`METADATA_RULES`, `KEYWORD_RULES`: długość, podtytuł jako jedna fraza odbiorców z `terms` rynku, przymiotniki stylu, słowa kluczowe jako frazy, które na tym rynku wpisują kupujący, z planem ról i wymogiem nowego słowa względem tytułu i podtytułu). Model dostaje treść książki (strony w kolejności druku, `theme_anchors`, wiek, styl, liczba stron) i oryginalny tytuł z podtytułem tylko jako opis obietnicy książki: nowy tytuł musi obiecywać to samo, bo wnętrze jest to samo, ale ma brzmieć jak tytuł napisany na ten rynek. Kontrola `keyword_support()` (motywy na co najmniej 2 stronach) działa jak w FR-03.
+- **Teksty A+ są tłumaczone** (`aplus/texts.yaml`, łącznie z tekstami alternatywnymi grafik), z kontrolą zakazanych słów w języku rynku (`aplus_texts.<język>`) i limitami długości jak w FR-24.
+- **Opis KDP jest tłumaczony** (decyzja z 11.12.2026), spójnie z nowym tytułem: części `headline`, `about`, `benefits`, `closing` w tym samym wywołaniu, z tymi samymi zasadami co przy generowaniu (tylko `<b>`/`<i>`/`<u>`, `content_issues()`); `description` i `description.html` program składa z nich jak w FR-03, a listę faktów z manifestu dostaje z `texts.listing` rynku docelowego.
+- Kontrola nazw chronionych (FR-21) i znaków czcionki (FR-19) obejmuje wszystkie nowe i przetłumaczone teksty; błąd po jednej ponownej próbie to `ProviderError`.
 
 **Co jest kopiowane z oryginału bez wywołań API:**
 - `ideas.json` (sceny zostają po angielsku, bo trafiają tylko do promptów), `raw/`, `svg/`, strony `page_XX.png` i `interior.pdf` z tymi samymi sumami SHA-256; manifest kopii ma te same strony ze statusem `ok`, `input.market` rynku docelowego i sekcję `source` (katalog i rynek oryginału, `copied_at`). Koszt kopii zaczyna się od zera.
