@@ -514,6 +514,17 @@ class SpineBandSettings(_Strict):
     color_rgb: tuple[ColorChannel, ColorChannel, ColorChannel] | None = None  # ręczny kolor
 
 
+TitleColorMode = Literal["palette", "config"]  # kolor tytułu z palety przodu albo z ustawień
+
+
+class TitlePaletteSettings(_Strict):
+    """Kolor tytułu z grafiki (#135): warunki koloru z palety przodu."""
+
+    min_chroma: Annotated[float, Field(ge=0)] = 35  # nasycenie w Lab
+    min_share: Annotated[float, Field(ge=0, le=1)] = 0.01  # udział koloru na przodzie
+    min_delta_e: Annotated[float, Field(ge=0)] = 25  # różnica od tła pasa tytułu
+
+
 class CoverSettings(_Strict):
     """Nasze ustawienia okładki (FR-15)."""
 
@@ -525,7 +536,18 @@ class CoverSettings(_Strict):
     thumbnail_check_px: Annotated[int, Field(gt=0)] = 160
     title_band: Annotated[float, Field(gt=0.1, lt=0.6)] = 0.3  # górna część przodu na tytuł
     subtitle_scale: Annotated[float, Field(gt=0, le=1)] = 0.45  # podtytuł względem tytułu
+    # Rozmiar odniesienia: od niego zaczyna tekst grzbietu, a tytuł przodu nie może być mniejszy
+    # niż 35% tej wartości. Rozmiar tytułu przodu wynika z title_width i wysokości pasa (#135).
     title_font_pt: Annotated[float, Field(gt=0)] = 64
+    title_width: Annotated[float, Field(gt=0, le=1)] = 0.8  # udział szerokości przodu
+    title_width_min: Annotated[float, Field(gt=0, le=1)] = 0.7  # mniej to ostrzeżenie
+    title_color: TitleColorMode = "palette"  # --title-color
+    title_palette: TitlePaletteSettings = TitlePaletteSettings()
+    # Paleta przodu: odcienie bliżej niż palette_merge_delta_e to jeden kolor; liczą się kolory
+    # z udziałem co najmniej palette_min_share, a więcej niż palette_max_colors to ostrzeżenie.
+    palette_min_share: Annotated[float, Field(gt=0, lt=1)] = 0.03
+    palette_merge_delta_e: Annotated[float, Field(ge=0)] = 30
+    palette_max_colors: Annotated[int, Field(ge=1)] = 6
     spine_font_min_pt: Annotated[float, Field(gt=0)] = 7
     seam_band_in: Annotated[float, Field(ge=0)] = 0.1
     seam_max_delta_e: Annotated[float, Field(gt=0)] = 10
@@ -546,7 +568,9 @@ class CoverSettings(_Strict):
         "Color this black-and-white coloring book page as the front cover of a children's "
         "coloring book. Keep every black outline exactly where it is: do not move, redraw, "
         "remove or add lines. Fill all shapes with vivid but print-friendly colors (no neon, "
-        "no fluorescent colors). Fill the empty band at the top with a calm, simple background "
+        "no fluorescent colors). Use a limited palette of 3 to 6 main colors that contrast "
+        "strongly with each other, not many similar shades. Fill the empty band at the top "
+        "with a calm, simple background "
         "such as sky or a soft gradient that continues the scene, with no objects in it. "
         "Extend the background to all four edges of the image. No text, no letters, no title, "
         "no logos, no frame, no border."
@@ -594,6 +618,8 @@ class CoverSettings(_Strict):
             raise ValueError(f"cover.outpaint_prompt: nieznane pole {e}; dozwolone: {names}") from e
         if self.back_text_min_pt > self.back_text_pt:
             raise ValueError("cover.back_text_min_pt nie może być większy niż back_text_pt")
+        if self.title_width_min > self.title_width:
+            raise ValueError("cover.title_width_min nie może być większy niż title_width")
         return self
 
 

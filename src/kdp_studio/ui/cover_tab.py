@@ -1,5 +1,6 @@
 """Okładka z opcjami (FR-25, UI-7; FR-15): strony, kolor, tekst na tyle, pas na grzbiecie,
-szablon KDP, QA i jakość, potem plan z kosztem i „Potwierdź”.
+kolor tytułu, szablon KDP, QA i jakość, potem plan z kosztem i „Potwierdź”. Pod ramką
+podsumowanie z miniaturką jak w wynikach Amazona, szerokością tytułu i paletą (UI-7a, #135).
 
 Te same widżety ma karta „Okładka” i krok okładki w kreatorze (UI-6), każde z własnym
 przedrostkiem kluczy. Wartości startowe są z parametrów książki (`manifest.input.cover`),
@@ -14,11 +15,16 @@ from pathlib import Path
 from typing import Any
 
 import streamlit as st
+from PIL import Image
 
 from kdp_studio.book_input import BookInput, CoverInput
-from kdp_studio.config import AppConfig
+from kdp_studio.config import AppConfig, CoverSettings
 from kdp_studio.pipeline.book import find_page
+from kdp_studio.pipeline.cover_colors import hex_color
+from kdp_studio.pipeline.manifest import CoverInfo
+from kdp_studio.services.common import read_config
 from kdp_studio.services.cover import CoverRequest, cover_plan
+from kdp_studio.services.errors import DataError
 from kdp_studio.services.state import BookState
 from kdp_studio.ui.labels import COVER_STATUS, badge, plain
 from kdp_studio.ui.redo import NoteProgress, RedoKind, image_options, plan_box
@@ -27,6 +33,9 @@ NOUN = ("okładkę", "okładki", "okładek")
 FREE = "Okładka bez koloru: program składa szkic bez wywołań API, bez kosztu."
 COVER = RedoKind("cover", "cover", "cover", NOUN, "Okładka", "z ponowieniami", free=FREE)
 AUTO = "auto"  # strona przodu, którą wybierze program albo model z wizją
+TITLE_COLORS = {"palette": "z grafiki", "config": "z ustawień"}  # --title-color
+THUMB_KEY = "cover_thumb"
+PALETTE_KEY = "cover_palette"
 
 
 def ready_pages(state: BookState) -> list[str]:
@@ -55,7 +64,7 @@ def cover_options(
     kind: RedoKind, config: AppConfig, state: BookState, busy: bool
 ) -> tuple[Any, ...]:
     """Opcje polecenia `cover`; zwraca (qa, jakość, kolor, wybór modelem, przód, miniatury,
-    tekst na tyle, pas na grzbiecie, szablon)."""
+    tekst na tyle, pas na grzbiecie, szablon, kolor tytułu)."""
     section = state.manifest.input.cover or CoverInput()
     settings = config.settings.cover
     qa, quality = image_options(
@@ -99,6 +108,20 @@ def cover_options(
             placeholder="wybierze program",
             disabled=busy,
         )
+    title_key = kind.key("title_color")
+    # Także None: Streamlit potrafi zostawić pusty stan kontrolki, która znikła z karty.
+    if st.session_state.get(title_key) not in TITLE_COLORS:
+        st.session_state[title_key] = section.title_color or settings.title_color
+    st.segmented_control(
+        "Kolor tytułu",
+        list(TITLE_COLORS),
+        key=title_key,
+        format_func=TITLE_COLORS.__getitem__,
+        required=True,
+        help="Z grafiki: nasycony kolor z pokolorowanego przodu, inny niż tło za tytułem. "
+        "Z ustawień: cover.title_fill_rgb i subtitle_fill_rgb. Obrys liter zawsze czarny.",
+        disabled=busy,
+    )
     template_key = kind.key("template")
     st.session_state.setdefault(template_key, section.template or "")
     st.text_input(
@@ -123,11 +146,12 @@ def cover_options(
         values["back_text"],
         values["spine_band"],
         template,
+        str(st.session_state[title_key]),
     )
 
 
 def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
-    qa, quality, color, select, page, thumbs, back_text, spine_band, template = values
+    qa, quality, color, select, page, thumbs, back_text, spine_band, template, title = values
     cover = CoverInput(
         qa=qa,
         image_quality=quality,
@@ -137,6 +161,7 @@ def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
         thumbnails=list(thumbs) or None,
         back_text=back_text,
         spine_band=spine_band,
+        title_color=title,
         template=str(Path(template).expanduser()) if template else None,
     )
     return CoverRequest(book=state.path, values=BookInput(cover=cover))
@@ -183,3 +208,72 @@ def cover_summary(state: BookState) -> None:
         st.warning(plain(f"QA okładki: {cover.qa.summary()}"))
     if cover.error is not None:
         st.error(plain(cover.error))
+
+
+def _swatch(rgb: tuple[int, int, int], label: str) -> str:
+    """Próbka koloru w HTML; tekst to tylko liczby z manifestu (kolor i udział)."""
+    return (
+        '<span style="display:inline-flex;align-items:center;gap:.35em;margin-right:1em">'
+        f'<span style="width:1.4em;height:1.4em;border:1px solid #888;border-radius:3px;'
+        f'background:{hex_color(rgb)}"></span>{label}</span>'
+    )
+
+
+def _thumbnail(state: BookState, cover: CoverInfo) -> None:
+    """Miniaturka przodu w prawdziwym rozmiarze i 2×, bez skalowania przez przeglądarkę."""
+    path = state.file(cover.files.thumb if cover.files is not None else None)
+    if path is None:
+        return
+    try:
+        data = path.read_bytes()
+        with Image.open(path) as img:
+            width = img.width
+    except OSError as e:
+        st.error(plain(f"nie można odczytać {path.name}: {e}"))
+        return
+    with st.container(key=THUMB_KEY, horizontal=True, vertical_alignment="bottom"):
+        st.image(data, width=width, caption=f"{width} px")
+        st.image(data, width=2 * width, caption="2×")
+    st.caption("Tak okładka wygląda w wynikach wyszukiwania Amazona.")
+
+
+def _title_and_palette(cover: CoverInfo, settings_min: float, max_colors: int) -> None:
+    if cover.title_width is not None:
+        text = f"Tytuł zajmuje {cover.title_width:.0%} szerokości przodu."
+        if cover.title_width < settings_min:
+            st.warning(plain(f"{text} Zalecane co najmniej {settings_min:.0%}."))
+        else:
+            st.caption(plain(text))
+    colors = cover.title_colors
+    if colors is not None:
+        origin = TITLE_COLORS[colors.source]
+        st.html(
+            f"<div>Kolory tytułu ({origin}): "
+            + _swatch(colors.title, f"tytuł {hex_color(colors.title)}")
+            + _swatch(colors.subtitle, f"podtytuł {hex_color(colors.subtitle)}")
+            + "</div>"
+        )
+    if cover.palette:
+        with st.container(key=PALETTE_KEY):
+            swatches = "".join(
+                _swatch(c.rgb, f"{hex_color(c.rgb)} {c.share:.0%}") for c in cover.palette
+            )
+            st.html(f"<div>Paleta przodu ({len(cover.palette)}): {swatches}</div>")
+            if len(cover.palette) > max_colors:
+                st.warning(
+                    f"Przód ma {len(cover.palette)} głównych kolorów (zalecane 3–{max_colors}): "
+                    "w miniaturze może wyglądać na przeładowany."
+                )
+
+
+def cover_details(state: BookState) -> None:
+    """Okładka pod miniaturkę (UI-7a): miniaturka, szerokość tytułu, jego kolory i paleta."""
+    cover = state.manifest.cover
+    if cover is None or cover.status == "failed":
+        return
+    try:
+        settings = read_config().settings.cover
+    except DataError:  # błąd konfiguracji pokazuje ramka okładki; tu progi domyślne
+        settings = CoverSettings()
+    _thumbnail(state, cover)
+    _title_and_palette(cover, settings.title_width_min, settings.palette_max_colors)

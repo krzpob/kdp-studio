@@ -100,12 +100,15 @@ uv run kdp-studio belongs-to output/<książka> --remove
 
 ```bash
 uv run kdp-studio cover output/<książka> [--cover-page 07] [--thumbnails 03,12,21] \
-  [--template PAPERBACK_8.500x8.500_104_BW_WHITE_en_US.png] [--qa] [--back-text] [--spine-band]
+  [--template PAPERBACK_8.500x8.500_104_BW_WHITE_en_US.png] [--qa] [--back-text] [--spine-band] \
+  [--title-color palette|config]
 ```
 
 `cover` składa okładkę paperback do KDP w `output/<książka>/cover/`. Wymiary (grzbiet z liczby stron, spad, linie zgięcia, strefy bezpieczne, pole kodu kreskowego) liczy wzorami KDP. Opcjonalny szablon z kalkulatora okładek KDP tylko je sprawdza: szablon dla innej liczby stron albo innego formatu to błąd.
 
 Przód powstaje ze szkicu: grafika wybranej strony z pustym pasem u góry trafia do modelu obrazu jako referencja. Model ją koloruje i dorysowuje tło do krawędzi spadu. Program nakłada na kolor ostre kontury 300 DPI, jeśli kontury modelu się nie przesunęły, a potem wpisuje tytuł i podtytuł czcionką Fredoka: kolorowe litery z czarnym obrysem. Sprawdza też, czy tytuł jest czytelny w miniaturze 160 px z wyników Amazon. Kolorowanie to jedna płatna grafika (plus ponowienia przy błędach) i liczy się do `--max-cost`. `--no-color` daje bezpłatny szkic.
+
+Przód jest projektowany pod miniaturkę z wyników wyszukiwania. Tytuł zajmuje ok. 80% szerokości przodu (`cover.title_width`): krótki rośnie, długi maleje albo dzieli się na dwie linie, a granicą jest wysokość pasa tytułu. Litery dostają kolor z pokolorowanej grafiki: nasycony, inny niż tło za tytułem i stabilny w druku (podtytuł drugi taki kolor albo biel); `--title-color config` wraca do kolorów z `cover.title_fill_rgb` i `subtitle_fill_rgb`. Prompt kolorowania prosi o 3–6 mocno kontrastujących kolorów, a program liczy główne kolory przodu (`cover.palette` w manifeście) i ostrzega, gdy jest ich więcej niż 6. `cover/thumb.png` to przód w szerokości 160 px, tak jak w wynikach Amazona; z `--qa` model z wizją ocenia też tę miniaturkę.
 
 Bez `--cover-page` i `--thumbnails` strony proponuje model z wizją: program składa arkusz kontaktowy z ponumerowanymi miniaturami gotowych stron (`cover/raw/contact_sheet.png`), a model wybiera przód, miniatury tyłu i uzasadnia wybór. `--no-select-pages` bierze pierwszą stronę i strony rozłożone po książce.
 

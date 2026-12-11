@@ -18,13 +18,19 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 from PIL import Image
 
 from kdp_studio.book_input import CoverInput
 from kdp_studio.characters import image_anchors
-from kdp_studio.config import CMYK_PROFILE_ENV, AppConfig, CmykSettings, ConfigError
+from kdp_studio.config import (
+    CMYK_PROFILE_ENV,
+    AppConfig,
+    CmykSettings,
+    ConfigError,
+    TitleColorMode,
+)
 from kdp_studio.models import BookIdeas, BookSpec
 from kdp_studio.observability import (
     LoggedImageProvider,
@@ -35,7 +41,14 @@ from kdp_studio.observability import (
 from kdp_studio.pipeline import cmyk
 from kdp_studio.pipeline.book import BookError, find_page, load_ideas, spec_from_manifest
 from kdp_studio.pipeline.cost import CostTracker, format_usd
-from kdp_studio.pipeline.cover import CoverBuild, CoverError, build_cover, front_crop, preview
+from kdp_studio.pipeline.cover import (
+    CoverBuild,
+    CoverError,
+    build_cover,
+    front_crop,
+    preview,
+    thumbnail,
+)
 from kdp_studio.pipeline.cover_back import EDGE_STRIP_IN, BackPainter
 from kdp_studio.pipeline.cover_band import choose_band, overlap_problem
 from kdp_studio.pipeline.cover_colors import hex_color
@@ -70,11 +83,13 @@ from kdp_studio.pipeline.manifest import (
     CoverFiles,
     CoverFrontInfo,
     CoverInfo,
+    CoverPaletteColor,
     CoverSceneInfo,
     CoverSeamInfo,
     CoverSelectionInfo,
     CoverSpineBandInfo,
     CoverTemplateInfo,
+    CoverTitleColors,
     Manifest,
     ManifestPage,
     ManifestWriter,
@@ -110,6 +125,7 @@ _log = logging.getLogger(__name__)
 COVER_DIR = "cover"
 
 Converter = Callable[[CmykSettings], cmyk.CmykConverter]
+TITLE_COLORS: tuple[TitleColorMode, ...] = get_args(TitleColorMode)
 
 
 # --- Kontrole bez wywołań API --------------------------------------------------------------------
@@ -210,6 +226,7 @@ class CoverSetup:
     back_text: bool
     spine_band: bool
     quality: str
+    title_color: TitleColorMode = "palette"
 
     @property
     def needs_vision(self) -> bool:
@@ -239,11 +256,16 @@ def cover_setup(
     quality: str,
     converter: Converter = cmyk.converter_from,
     manual: bool = False,
+    title_color: TitleColorMode | None = None,
 ) -> CoverSetup:
     """Flagi okładki (domyślnie z settings.yaml) i kontrole bez wywołań API."""
     settings = config.settings.cover
     if not settings.title_font_path.is_file():
         raise DataError([f"brak czcionki tytułu {settings.title_font_path} (cover.title_font)"])
+    if title_color not in (None, *TITLE_COLORS):
+        raise DataError(
+            [f"--title-color: nieznana wartość {title_color!r}; dozwolone: palette, config"]
+        )
     band = settings.spine_band.enabled if spine_band is None else spine_band
     problem = overlap_problem(config.settings.kdp_cover, settings) if band else None
     if problem is not None:
@@ -260,6 +282,7 @@ def cover_setup(
         back_text=settings.back_text if back_text is None else back_text,
         spine_band=band,
         quality=quality,
+        title_color=settings.title_color if title_color is None else title_color,
     )
 
 
@@ -311,6 +334,7 @@ class CoverRun:
     back_text: bool = False
     costs: CostTracker | None = None
     cost_start: float = 0.0  # wydatki uruchomienia przed okładką (generate --cover)
+    title_color: TitleColorMode = "palette"
 
 
 def _spend(costs: CostTracker, model: str, usage: Usage) -> None:
@@ -364,6 +388,7 @@ def cover_run(
         back_text=setup.back_text,
         costs=costs,
         cost_start=costs.spent if costs is not None else 0.0,
+        title_color=setup.title_color,
     )
     if images is not None and costs is not None:
         raw_dir = target / COVER_DIR / RAW_DIR
@@ -489,8 +514,8 @@ class _QaOutcome:
         return self.error is None and (self.result is None or self.result.passed)
 
 
-def _cover_qa(run: CoverRun, rgb: Image.Image, build: CoverBuild) -> _QaOutcome:
-    """QA gotowej okładki (`--qa`)."""
+def _cover_qa(run: CoverRun, rgb: Image.Image, build: CoverBuild, thumb: Image.Image) -> _QaOutcome:
+    """QA gotowej okładki (`--qa`), z miniaturką przodu (kryterium `thumbnail`)."""
     assert run.vision is not None and run.costs is not None
     if run.costs.over_budget():
         return _QaOutcome(None, "przekroczony limit kosztu przed QA okładki", None, budget=True)
@@ -503,10 +528,11 @@ def _cover_qa(run: CoverRun, rgb: Image.Image, build: CoverBuild) -> _QaOutcome:
         build.back_text,
         ideas.get(run.pick.front.idea_id),
         spine_band=build.spine_band is not None,
+        thumbnail_px=thumb.width,
     )
     run.progress.info("Sprawdzam okładkę (QA)…")
     try:
-        result, usage = check_cover(run.vision, rgb, instructions)
+        result, usage = check_cover(run.vision, rgb, instructions, thumb)
     except ProviderError as e:
         return _QaOutcome(None, str(e), None, fatal=e.fatal)
     run.costs.add("qa", run.vision.model, usage)
@@ -598,6 +624,12 @@ def make_cover(run: CoverRun) -> CoverResult:
             paint_back=painter,
             back_text=run.ideas.book.description if run.back_text else None,
             spine_band=None if painter is None else lambda: painter.band,
+            title_color=run.title_color,
+            print_delta=partial(
+                cmyk.print_delta_e,
+                converter=run.converter,
+                max_ink_pct=settings.cmyk.max_total_ink_pct,
+            ),
         )
     except (CoverColorError, CoverBudgetError, ProviderError) as e:
         cost = _record_failed_cover(run, e, selection_info)
@@ -620,7 +652,8 @@ def make_cover(run: CoverRun) -> CoverResult:
     out = target / COVER_DIR
     out.mkdir(exist_ok=True)
     rgb = cmyk.rgb_preview(build.layers.color, build.layers.black, build.layers.paper)
-    qa = _cover_qa(run, rgb, build) if run.qa else _QaOutcome(None, None, None)
+    thumb = thumbnail(front_crop(rgb, geometry), settings.thumbnail_check_px)
+    qa = _cover_qa(run, rgb, build, thumb) if run.qa else _QaOutcome(None, None, None)
     result = cmyk.compose_cmyk(
         build.layers.color,
         build.layers.black,
@@ -659,11 +692,14 @@ def make_cover(run: CoverRun) -> CoverResult:
         proof=f"{COVER_DIR}/cover_proof.png",
         gamut=f"{COVER_DIR}/cover_gamut.png",
         preview=f"{COVER_DIR}/cover_preview.png",
+        thumb=f"{COVER_DIR}/thumb.png",
     )
     dpi = (geometry.dpi, geometry.dpi)
     write_cmyk_pdf(target / files.pdf, result.image, geometry.size_in, geometry.bleed)
     rgb.save(target / files.png, dpi=dpi)
     front_crop(rgb, geometry).save(target / files.front, dpi=dpi)
+    assert files.thumb is not None
+    thumb.save(target / files.thumb)
     proof.save(target / files.proof, dpi=dpi)
     gamut.save(target / files.gamut, dpi=dpi)
     preview(rgb, geometry, run.template).save(target / files.preview, dpi=dpi)
@@ -686,6 +722,9 @@ def make_cover(run: CoverRun) -> CoverResult:
         back=_back_info(target, painter, build),
         spine_band=_spine_band_info(run, build),
         back_text=build.back_text,
+        title_width=build.title_width,
+        title_colors=_title_colors_info(build),
+        palette=[CoverPaletteColor(rgb=c.rgb, share=c.share) for c in build.palette],
         qa=qa.result,
         qa_error=qa.error,
         qa_usage=qa.usage,
@@ -726,6 +765,9 @@ def make_cover(run: CoverRun) -> CoverResult:
         back_painted=build.back_painted,
         seam_passed=info.back.seam_passed if info.back is not None else None,
         spine_band=None if info.spine_band is None else info.spine_band.rgb,
+        title_width=build.title_width,
+        title_colors=None if info.title_colors is None else info.title_colors.model_dump(),
+        palette=[hex_color(c.rgb) for c in build.palette],
         qa_pass=qa.result.passed if qa.result is not None else None,
         cost_usd=info.cost_usd,
     )
@@ -734,7 +776,8 @@ def make_cover(run: CoverRun) -> CoverResult:
     progress.info(f"Okładka do KDP: {target / files.pdf}")
     progress.info(
         f"Podglądy: {target / files.preview} (strefy), {target / files.proof} (symulacja druku), "
-        f"{target / files.gamut} (zmiany kolorów), {target / files.front} (przód)."
+        f"{target / files.gamut} (zmiany kolorów), {target / files.front} (przód), "
+        f"{target / files.thumb} (miniaturka jak w wynikach Amazona)."
     )
     progress.info(
         "Pamiętaj: druk różni się od ekranu, więc ostateczną kontrolą kolorów jest egzemplarz "
@@ -812,9 +855,20 @@ def _report(
     if run.costs is not None:
         progress.info(_cover_cost_text(run, info.cost_usd))
     progress.info(
-        f"Tytuł w miniaturze {settings.thumbnail_check_px} px: litery {build.title_thumb_px:g} px, "
+        f"Tytuł: {build.title_width:.0%} szerokości przodu; w miniaturze "
+        f"{settings.thumbnail_check_px} px litery {build.title_thumb_px:g} px, "
         f"kontrast {build.title_contrast:g}:1."
     )
+    colors = build.title_colors
+    if colors is not None:
+        origin = "z grafiki" if colors.source == "palette" else "z ustawień"
+        progress.info(
+            f"Kolory tytułu {origin}: tytuł {hex_color(colors.title)}, "
+            f"podtytuł {hex_color(colors.subtitle)}."
+        )
+    if build.palette:
+        shown = ", ".join(f"{hex_color(c.rgb)} {c.share:.0%}" for c in build.palette)
+        progress.info(f"Paleta przodu ({len(build.palette)}): {shown}.")
     if run.template_info is not None:
         name = run.template.name if run.template else ""
         progress.info(f"Szablon KDP {name}: zgodny z geometrią.")
@@ -851,6 +905,19 @@ def _front_info(
         info.register_cc = build.register_cc
         info.title_thumb_px, info.title_contrast = build.title_thumb_px, build.title_contrast
     return info
+
+
+def _title_colors_info(build: CoverBuild) -> CoverTitleColors | None:
+    colors = build.title_colors
+    if colors is None:
+        return None
+    return CoverTitleColors(
+        title=colors.title,
+        subtitle=colors.subtitle,
+        source=colors.source,
+        title_delta_e=colors.title_delta_e,
+        title_share=colors.title_share,
+    )
 
 
 def _spine_band_info(run: CoverRun, build: CoverBuild) -> CoverSpineBandInfo | None:
@@ -921,7 +988,8 @@ def _back_info(
 @dataclass(frozen=True, kw_only=True)
 class CoverRequest(Request):
     """Z `values` liczą się `image_provider`, `log_level` i sekcja `cover` (strony, szablon,
-    kolor, wybór stron, tekst na tyle, pas na grzbiecie, QA, jakość, limit kosztu)."""
+    kolor, wybór stron, tekst na tyle, pas na grzbiecie, kolor tytułu, QA, jakość, limit
+    kosztu)."""
 
     book: Path
 
@@ -984,6 +1052,7 @@ def _setup(
         image_quality(config, section.image_quality),
         converter,
         manual=bool(cover_page and thumbnails),
+        title_color=section.title_color,
     )
     check_glyphs(config, manifest.input.market, "cover", cover_texts(book, setup.back_text))
     if manifest.status != "completed":

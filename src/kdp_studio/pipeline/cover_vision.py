@@ -225,7 +225,9 @@ def analyze_front(vision: VisionProvider, front: Image.Image, bands: int) -> Fro
 
 # --- QA okładki ------------------------------------------------------------------------------
 
-CoverCriterion = Literal["text", "front_mismatch", "style_mismatch", "protected_character", "other"]
+CoverCriterion = Literal[
+    "text", "front_mismatch", "style_mismatch", "thumbnail", "protected_character", "other"
+]
 
 
 class CoverQAIssue(BaseModel):
@@ -265,8 +267,9 @@ program printed on purpose: {allowed}. Garbled pseudo-letters in the illustratio
 - front_mismatch: the front cover illustration does not show this scene: {scene}
 - style_mismatch: the back cover and spine look like a different picture than the front (other \
 style, palette or lighting), or there is a visible hard seam or color jump at the spine.
-- protected_character: anything on the cover resembles a well-known character, mascot, toy or \
-logo from films, series, games, books, toys or brands. Say in the detail what it resembles.
+{thumbnail}- protected_character: anything on the cover resembles a well-known character, \
+mascot, toy or logo from films, series, games, books, toys or brands. Say in the detail what it \
+resembles.
 - other: any other defect a buyer would notice (broken or deformed subject, cut-off subject \
 on the front, illustration covering the title).
 
@@ -274,6 +277,15 @@ Calibration: the black-and-white framed thumbnails of inner pages on the back ar
 {band} A typical good cover passes; do not reject for matters of taste. When it fails, list every \
 problem, each detail in Polish, briefly, pointing to where it is.
 """
+
+QA_THUMBNAIL = """\
+- thumbnail: judge the small picture in the white strip below the cover: it is the front cover \
+shrunk to {width} pixels wide, exactly as buyers see it in Amazon search results. Reject when the \
+title cannot be read at that size, the main subject cannot be recognized, or the front looks \
+cluttered there (too many objects or colors to tell what the book is about). The small picture \
+is not part of the printed cover: judge all other criteria on the full cover only.
+"""
+THUMBNAIL_GAP_PX = 24  # biały pas między okładką a miniaturką w obrazie do QA
 
 QA_SPINE_BAND = (
     " The plain solid-color vertical band over the spine is intended too: its sharp edges and "
@@ -288,7 +300,10 @@ def qa_instructions(
     back_text: bool,
     idea: PageIdea | None,
     spine_band: bool = False,
+    thumbnail_px: int | None = None,
 ) -> str:
+    """Instrukcje QA okładki; `thumbnail_px`: pod okładką leży miniaturka przodu tej szerokości
+    (kryterium `thumbnail`, #135)."""
     allowed = [f'the title "{title}" on the front']
     if subtitle:
         allowed.append(f'the subtitle "{subtitle}" on the front')
@@ -298,15 +313,33 @@ def qa_instructions(
         allowed.append("a short description of the book on the back")
     scene = f"{idea.title}. {idea.scene}" if idea is not None else "the chosen inner page"
     band = QA_SPINE_BAND if spine_band else ""
-    return QA_INSTRUCTIONS.format(allowed="; ".join(allowed), scene=scene, band=band)
+    thumbnail = "" if thumbnail_px is None else QA_THUMBNAIL.format(width=thumbnail_px)
+    return QA_INSTRUCTIONS.format(
+        allowed="; ".join(allowed), scene=scene, band=band, thumbnail=thumbnail
+    )
+
+
+def with_thumbnail(cover: Image.Image, thumb: Image.Image) -> Image.Image:
+    """Okładka i pod nią, w białym pasie, miniaturka przodu w prawdziwym rozmiarze."""
+    gap = THUMBNAIL_GAP_PX
+    sheet = Image.new("RGB", (cover.width, cover.height + thumb.height + 2 * gap), "white")
+    sheet.paste(cover.convert("RGB"), (0, 0))
+    sheet.paste(thumb.convert("RGB"), ((cover.width - thumb.width) // 2, cover.height + gap))
+    return sheet
 
 
 def check_cover(
-    vision: VisionProvider, cover: Image.Image, instructions: str
+    vision: VisionProvider,
+    cover: Image.Image,
+    instructions: str,
+    thumb: Image.Image | None = None,
 ) -> tuple[CoverQAResult, Usage]:
+    """QA okładki; `thumb` (miniaturka przodu) trafia pod okładkę bez skalowania."""
     scale = min(1.0, QA_WIDTH_PX / cover.width)
     size = (round(cover.width * scale), round(cover.height * scale))
     small = cover.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    if thumb is not None:
+        small = with_thumbnail(small, thumb)
     verdict, usage = vision.assess(png_bytes(small), instructions, _LLMCoverVerdict)
     issues = list(verdict.issues)
     if not verdict.passed and not issues:

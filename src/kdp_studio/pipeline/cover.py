@@ -7,9 +7,10 @@ i poza polem kodu kreskowego, tekst grzbietu w strefie bezpiecznej grzbietu.
 Przód: szkic z czarno-białą grafiką wybranej strony w dolnej części i pustym pasem u góry.
 Etap 2: model koloruje szkic (`colorize`), program nakłada na kolor ostre kontury 300 DPI,
 jeśli kontury modelu się zgadzają, a na końcu wpisuje tytuł (wypełnienie w kolorze, obrys
-czarny K100) i sprawdza jego czytelność w miniaturze. Bez `colorize` przód zostaje szkicem na
-białym tle. Etap 3: tło tyłu i grzbietu z modelu (`paint_back`, przód jako referencja) i
-opcjonalny opis na tyle (`back_text`) nad miniaturami.
+czarny K100) i sprawdza jego czytelność w miniaturze. Tytuł zajmuje `title_width` szerokości
+przodu, a jego kolor pochodzi z palety pokolorowanego przodu (`title_color: palette`, #135).
+Bez `colorize` przód zostaje szkicem na białym tle. Etap 3: tło tyłu i grzbietu z modelu
+(`paint_back`, przód jako referencja) i opcjonalny opis na tyle (`back_text`) nad miniaturami.
 """
 
 from __future__ import annotations
@@ -24,9 +25,19 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from kdp_studio.config import CoverSettings
-from kdp_studio.pipeline.cover_band import SpineBand
-from kdp_studio.pipeline.cover_colors import hex_color
+from kdp_studio.config import CoverSettings, TitleColorMode
+from kdp_studio.pipeline.cover_band import (
+    RGB,
+    PaletteColor,
+    PrintDelta,
+    SpineBand,
+    TitleColors,
+    choose_title_colors,
+    config_title_colors,
+    main_palette,
+    sample_pixels,
+)
+from kdp_studio.pipeline.cover_colors import band_colors, hex_color
 from kdp_studio.pipeline.cover_geometry import CoverGeometry, RectPx
 from kdp_studio.pipeline.fonts import load_font
 from kdp_studio.pipeline.registration import ecc_affine, warp_back
@@ -39,6 +50,7 @@ MIN_TITLE_SCALE = 0.35  # tytuł nie mniejszy niż 35% rozmiaru z konfiguracji
 CONTOUR_DARK = 110  # piksel obrazu modelu ciemniejszy niż to liczy się jako kontur
 CONTOUR_CHECK_PX = 800  # szerokość, przy której porównuje się kontury
 CONTOUR_BLUR_PX = 3.0  # rozmycie masek konturów przed dopasowaniem przodu (przy CONTOUR_CHECK_PX)
+TITLE_BACKGROUND_BANDS = 3  # tło pasa tytułu: mediany tylu pasów poziomych (gradient nieba)
 
 
 class CoverError(Exception):
@@ -78,6 +90,9 @@ class CoverBuild:
     back_text: bool = False  # opis z metadanych na tyle
     spine_band: SpineBand | None = None  # pas na grzbiecie zamiast wygładzonego styku
     spine_contrast: float | None = None  # kontrast WCAG tekstu grzbietu z pasem
+    palette: list[PaletteColor] = field(default_factory=list)  # główne kolory przodu (#135)
+    title_colors: TitleColors | None = None  # wypełnienie tytułu i podtytułu
+    title_width: float = 0.0  # szerokość tytułu względem szerokości przodu (#135)
 
 
 # --- Pomocnicze ----------------------------------------------------------------------------
@@ -176,29 +191,43 @@ def _fit_font(
     return font
 
 
+def _fit_width(settings: CoverSettings, text: str, max_width: int) -> ImageFont.FreeTypeFont:
+    """Największa czcionka, w której napis ma najwyżej `max_width` px (w obie strony)."""
+    reference = load_font(settings.title_font_path, 100, settings.title_font_variation)
+    x0, _, x1, _ = reference.getbbox(text)
+    start = max(1, math.ceil(100 * max_width / max(1.0, x1 - x0)) + 2)
+    return _fit_font(settings, text, start, max_width)
+
+
 def _title_lines(
-    settings: CoverSettings, title: str, size: int, max_width: int
+    settings: CoverSettings, title: str, max_width: int, max_height: int, extra: float
 ) -> list[tuple[str, ImageFont.FreeTypeFont]]:
-    """Tytuł w jednej linii, a gdy wyszedłby za mały, w dwóch (podział przy spacji)."""
-    one = _fit_font(settings, title, size, max_width)
+    """Tytuł w jednej linii albo w dwóch (podział przy spacji), najszersza linia na
+    `max_width`. Wygrywa układ z największymi literami po zmieszczeniu w `max_height` (wysokość
+    pasa; `extra`: wysokość reszty bloku względem rozmiaru liter, np. podtytuł i odstępy).
+    Jedna linia zostaje, dopóki jej litery mają co najmniej 70% wielkości najlepszego podziału;
+    podział po dwukropku dostaje lekką premię, bo czyta się naturalnie."""
+
+    def letters(lines: list[tuple[str, ImageFont.FreeTypeFont]]) -> float:
+        size = float(lines[0][1].size)
+        heights = sum(f.getbbox(t)[3] - f.getbbox(t)[1] for t, f in lines)
+        height = heights + size * (0.1 * (len(lines) - 1) + extra)
+        return size * min(1.0, max_height / height) if height > 0 else size
+
+    one = [(title, _fit_width(settings, title, max_width))]
     words = title.split()
-    if one.size >= size * 0.7 or len(words) < 2:
-        return [(title, one)]
     best: list[tuple[str, ImageFont.FreeTypeFont]] = []
-    best_size = 0
+    best_size = 0.0
     colon = next((i + 1 for i, w in enumerate(words[:-1]) if w.endswith(":")), None)
     for cut in range(1, len(words)):
-        lines = [" ".join(words[:cut]), " ".join(words[cut:])]
-        fonts = [_fit_font(settings, line, size, max_width) for line in lines]
-        smallest = int(min(f.size for f in fonts))
-        if cut == colon:  # podział po dwukropku czyta się naturalnie: lekka premia
-            smallest = int(smallest * 1.15)
-        if smallest > best_size:
-            best_size = smallest
-            real = int(min(f.size for f in fonts))
-            uniform = load_font(settings.title_font_path, real, settings.title_font_variation)
-            best = [(line, uniform) for line in lines]
-    return best if best_size > one.size else [(title, one)]
+        parts = [" ".join(words[:cut]), " ".join(words[cut:])]
+        size = int(min(_fit_width(settings, part, max_width).size for part in parts))
+        uniform = load_font(settings.title_font_path, size, settings.title_font_variation)
+        lines = [(part, uniform) for part in parts]
+        found = letters(lines) * (1.15 if cut == colon else 1.0)
+        if found > best_size:
+            best, best_size = lines, found
+    return one if not best or letters(one) >= 0.7 * best_size else best
 
 
 def place_front_art(
@@ -264,6 +293,7 @@ def _paste_text(
 class TitleInfo:
     placements: dict[str, RectPx]
     letter_height_px: int  # najmniejsza wysokość liter tytułu na okładce
+    width_share: float  # szerokość tytułu (z obrysem) względem szerokości przodu po przycięciu
 
 
 def place_titles(
@@ -272,26 +302,35 @@ def place_titles(
     settings: CoverSettings,
     title: str,
     subtitle: str,
+    fills: tuple[RGB, RGB] | None = None,
 ) -> TitleInfo:
-    """Tytuł i podtytuł w pasie u góry przodu: wypełnienie `title_fill_rgb`, obrys czarny K100."""
+    """Tytuł i podtytuł w pasie u góry przodu: wypełnienie `fills` (domyślnie `title_fill_rgb`
+    i `subtitle_fill_rgb`), obrys czarny K100.
+
+    Najszersza linia tytułu zajmuje `title_width` szerokości przodu po przycięciu (#135):
+    krótki tytuł rośnie, długi maleje albo dzieli się na dwie linie. Granicą jest wysokość
+    pasa tytułu: gdy blok się nie mieści, wszystko maleje proporcjonalnie."""
     left, top, right, bottom = geometry.px(geometry.key_front)
     band = top + round((bottom - top) * settings.title_band)
     width = right - left
-    size = round(settings.title_font_pt / POINTS_PER_INCH * geometry.dpi)
+    trim_width = round(geometry.trim_in[0] * geometry.dpi)
+    reference = round(settings.title_font_pt / POINTS_PER_INCH * geometry.dpi)
     radius = round(settings.title_outline_pt / POINTS_PER_INCH * geometry.dpi)
-
-    lines = _title_lines(settings, title, size, width - 2 * radius)
-    if min(f.size for _, f in lines) < size * MIN_TITLE_SCALE:
+    max_width = min(width, round(trim_width * settings.title_width)) - 2 * radius
+    extra = 0.3 + settings.subtitle_scale * 1.3 if subtitle else 0.0  # odstępy i podtytuł
+    lines = _title_lines(settings, title, max(1, max_width), band - top, extra)
+    size = int(lines[0][1].size)
+    if size < reference * MIN_TITLE_SCALE:
         raise CoverError("tytuł nie mieści się na przodzie okładki (za długi)")
     texts = [_outlined(line, font, radius) for line, font in lines]
     sub_text = None
     if subtitle:
         sub_radius = max(1, round(radius * settings.subtitle_scale))
-        sub_font = _fit_font(
-            settings, subtitle, round(size * settings.subtitle_scale), width - 2 * sub_radius
-        )
+        # Od większego z rozmiarów: długi tytuł maleje do title_width, a podtytuł nie musi.
+        sub_size = round(max(size, reference) * settings.subtitle_scale)
+        sub_font = _fit_font(settings, subtitle, sub_size, width - 2 * sub_radius)
         sub_text = _outlined(subtitle, sub_font, sub_radius)
-    line_gap = round(0.1 * lines[0][1].size)
+    line_gap = round(0.1 * size)
 
     def total() -> int:
         height = sum(t.outline.shape[0] for t in texts) + line_gap * (len(texts) - 1)
@@ -308,10 +347,10 @@ def place_titles(
     placements: dict[str, RectPx] = {}
     y = top + max(0, band - top - total()) // 2
     rects = []
-    fill = settings.title_fill_rgb
+    title_fill, subtitle_fill = fills or (settings.title_fill_rgb, settings.subtitle_fill_rgb)
     for text in texts:
         w = text.outline.shape[1]
-        rects.append(_paste_text(layers, text, (left + (width - w) // 2, y), fill))
+        rects.append(_paste_text(layers, text, (left + (width - w) // 2, y), title_fill))
         y += text.outline.shape[0] + line_gap
     placements["title"] = (
         min(r[0] for r in rects),
@@ -323,9 +362,14 @@ def place_titles(
         y += line_gap
         w = sub_text.outline.shape[1]
         placements["subtitle"] = _paste_text(
-            layers, sub_text, (left + (width - w) // 2, y), settings.subtitle_fill_rgb
+            layers, sub_text, (left + (width - w) // 2, y), subtitle_fill
         )
-    return TitleInfo(placements=placements, letter_height_px=min(t.letter_height for t in texts))
+    rect = placements["title"]
+    return TitleInfo(
+        placements=placements,
+        letter_height_px=min(t.letter_height for t in texts),
+        width_share=round((rect[2] - rect[0]) / trim_width, 3),
+    )
 
 
 # --- Kolor przodu (etap 2) -------------------------------------------------------------------
@@ -651,12 +695,15 @@ def build_cover(
     paint_back: PaintBack | None = None,
     back_text: str | None = None,
     spine_band: Callable[[], SpineBand | None] | None = None,
+    title_color: TitleColorMode = "config",
+    print_delta: PrintDelta | None = None,
 ) -> CoverBuild:
     """Okładka w warstwach. `colorize(szkic przodu) -> obraz RGB` to kolor z modelu (etap 2);
     bez niego przód zostaje szkicem na białym tle. `paint_back(gotowy przód) -> tył z
     grzbietem` (etap 3) działa tylko po pokolorowaniu przodu. `back_text`: opis na tyle.
     `spine_band` (po `paint_back`): pas na grzbiecie albo None, gdy styk jest dobry lub
-    wygładzony."""
+    wygładzony. `title_color`: kolor tytułu z palety pokolorowanego przodu (`palette`, ze
+    zmianą w druku z `print_delta`) albo z ustawień."""
     layers = CoverLayers.blank(geometry.size_px)
     with Image.open(front_page) as img:
         front = img.convert("L")
@@ -711,11 +758,51 @@ def build_cover(
         )
         build.back_text = True
 
-    titles = place_titles(layers, geometry, settings, title, subtitle)
+    colors = _title_colors(build, geometry, settings, title_color, print_delta)
+    build.title_colors = colors
+    titles = place_titles(
+        layers, geometry, settings, title, subtitle, (colors.title, colors.subtitle)
+    )
     build.placements.update(titles.placements)
     check_readability(build, geometry, settings, titles)
     check_placements(build, geometry)
     return build
+
+
+def _title_colors(
+    build: CoverBuild,
+    geometry: CoverGeometry,
+    settings: CoverSettings,
+    mode: TitleColorMode,
+    print_delta: PrintDelta | None,
+) -> TitleColors:
+    """Paleta pokolorowanego przodu (przed tytułem) i kolory tytułu (#135).
+
+    Bez koloru z modelu przód to szkic na białym tle: palety nie ma, kolory z ustawień."""
+    if not build.colorized:
+        return config_title_colors(settings)
+    front = np.asarray(flatten(build.layers, geometry.px(geometry.front_panel)))
+    pixels = sample_pixels(front)
+    build.palette = main_palette(pixels, settings.palette_min_share, settings.palette_merge_delta_e)
+    if len(build.palette) > settings.palette_max_colors:
+        build.warnings.append(
+            f"przód ma {len(build.palette)} głównych kolorów (zalecane 3–"
+            f"{settings.palette_max_colors}): w miniaturze może wyglądać na przeładowany"
+        )
+    if mode == "config":
+        return config_title_colors(settings)
+    left, top, right, bottom = geometry.px(geometry.key_front)
+    band = top + round((bottom - top) * settings.title_band)
+    region = np.asarray(flatten(build.layers, (left, top, right, band)))
+    background = band_colors(region, TITLE_BACKGROUND_BANDS)
+    chosen = choose_title_colors(pixels, background, settings, print_delta)
+    if chosen is None:
+        build.warnings.append(
+            "żaden kolor przodu nie nadaje się na tytuł (nasycony, inny niż tło pasa tytułu, "
+            "stabilny w druku): tytuł w kolorach z ustawień (cover.title_fill_rgb)"
+        )
+        return config_title_colors(settings)
+    return chosen
 
 
 def check_readability(
@@ -725,14 +812,20 @@ def check_readability(
     left, _, right, _ = geometry.px(geometry.front_panel)
     scale = settings.thumbnail_check_px / (right - left)
     build.title_thumb_px = round(titles.letter_height_px * scale, 1)
-    build.title_contrast = round(
-        title_contrast(build.layers, titles.placements["title"], settings.title_fill_rgb), 2
-    )
+    fill = settings.title_fill_rgb if build.title_colors is None else build.title_colors.title
+    build.title_contrast = round(title_contrast(build.layers, titles.placements["title"], fill), 2)
+    build.title_width = titles.width_share
+    if build.title_width < settings.title_width_min:
+        build.warnings.append(
+            f"tytuł zajmuje {build.title_width:.0%} szerokości przodu (zalecane ≥ "
+            f"{settings.title_width_min:.0%}): ogranicza go wysokość pasa tytułu "
+            "(cover.title_band)"
+        )
     if build.title_thumb_px < settings.thumbnail_min_text_px:
         build.warnings.append(
             f"tytuł w miniaturze {settings.thumbnail_check_px} px ma litery wysokości "
             f"{build.title_thumb_px:g} px (zalecane ≥ {settings.thumbnail_min_text_px:g} px): "
-            "skróć tytuł albo zwiększ title_font_pt"
+            "skróć tytuł albo zwiększ cover.title_band"
         )
     if build.title_contrast < settings.title_min_contrast:
         build.warnings.append(
@@ -814,3 +907,9 @@ def front_crop(cover: Image.Image, geometry: CoverGeometry) -> Image.Image:
     """Sam przód po przycięciu (`front.png`, np. do reklam)."""
     _, top, right, bottom = geometry.trim_box
     return cover.crop(geometry.px((geometry.folds_x[1], top, right, bottom)))
+
+
+def thumbnail(front: Image.Image, width: int) -> Image.Image:
+    """Przód po przycięciu zmniejszony do `width` px (`thumb.png`, jak w wynikach Amazona)."""
+    height = max(1, round(front.height * width / front.width))
+    return front.convert("RGB").resize((width, height), Image.Resampling.LANCZOS)

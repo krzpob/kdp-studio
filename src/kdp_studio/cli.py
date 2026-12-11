@@ -389,6 +389,15 @@ SpineBandOpt = Annotated[
         "kolorowej okładce. Domyślnie cover.spine_band.enabled.",
     ),
 ]
+TitleColorOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--title-color",
+        help="Kolor tytułu na przodzie: palette (kolor z pokolorowanej grafiki, nasycony i inny "
+        "niż tło za tytułem) albo config (cover.title_fill_rgb i subtitle_fill_rgb). Domyślnie "
+        "cover.title_color.",
+    ),
+]
 BookArg = Annotated[Path, typer.Argument(help="Katalog książki (z kroku kdp-studio ideas).")]
 SidedOpt = Annotated[
     bool | None,
@@ -1165,6 +1174,7 @@ def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) 
             cover.spine_band,
             _quality(config, cover.image_quality),
             _converter,
+            title_color=cover.title_color,
         )
     )
 
@@ -1354,6 +1364,7 @@ def cover(
     qa: CoverQaOpt = None,
     back_text: BackTextOpt = None,
     spine_band: SpineBandOpt = None,
+    title_color: TitleColorOpt = None,
     image_provider: ImageProviderOpt = None,
     image_quality: QualityOpt = None,
     max_cost: MaxCostOpt = None,
@@ -1377,6 +1388,7 @@ def cover(
                 select_pages=select_pages,
                 back_text=back_text,
                 spine_band=spine_band,
+                title_color=title_color,
                 qa=qa,
                 image_quality=image_quality,
                 max_cost=max_cost,

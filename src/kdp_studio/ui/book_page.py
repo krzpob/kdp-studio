@@ -36,7 +36,7 @@ from kdp_studio.services.state import (
 )
 from kdp_studio.ui.aplus_tab import aplus_box, preview, texts_editor
 from kdp_studio.ui.book_limit import LIMIT_KEY, LIMIT_LABEL, current_limit, limit_editor
-from kdp_studio.ui.cover_tab import COVER, cover_box, cover_summary
+from kdp_studio.ui.cover_tab import COVER, cover_box, cover_details, cover_summary
 from kdp_studio.ui.front_tab import front_boxes
 from kdp_studio.ui.ideas_tab import IDEAS_TAB, ideas_tab, metadata_editor
 from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, plain
@@ -287,6 +287,7 @@ def _front_pages(state: BookState, busy: bool) -> None:
 def _cover(state: BookState, busy: bool) -> None:
     cover_box(COVER, state, "**Nowa okładka**", busy)  # UI-7: opcje, plan i koszt
     cover_summary(state)
+    cover_details(state)  # UI-7a: miniaturka, szerokość i kolory tytułu, paleta
     files = None if state.manifest.cover is None else state.manifest.cover.files
     if files is None:
         st.info(
