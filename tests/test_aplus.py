@@ -390,6 +390,38 @@ def test_italian_and_spanish_banned_phrases(
         assert any(h.startswith(hit) for h in hits), hits
 
 
+@pytest.mark.parametrize(
+    ("lang", "text", "banned"),
+    [
+        ("en", "The best gift for Christmas", True),
+        ("en", "Best buy for summer vacation", True),
+        ("en", "The ideal birthday present", True),
+        ("en", "A gift idea for young artists", False),
+        ("pl", "Najlepszy prezent na święta", True),
+        ("pl", "Najlepszy zakup na wakacje", True),
+        ("pl", "Idealny prezent na urodziny", True),
+        ("pl", "Sprawdzi się jako prezent", False),
+        ("pl", "Dobry pomysł na prezent dla małej artystki", False),
+        ("de", "Das beste Geschenk zu Weihnachten", True),
+        ("de", "Ideales Geschenk zum Geburtstag", True),
+        ("de", "Ein schönes Geschenk für kleine Künstler", False),
+        ("it", "Il miglior regalo per Natale", True),
+        ("it", "Il regalo ideale per il compleanno", True),
+        ("it", "Può essere un bel regalo", False),
+        ("es", "El mejor regalo para Navidad", True),
+        ("es", "Su mejor regalo de cumpleaños", True),
+        ("es", "El regalo ideal de cumpleaños", True),
+        ("es", "Puede ser un bonito regalo", False),
+    ],
+)
+def test_gift_only_without_superlative(
+    repo_config: AppConfig, lang: str, text: str, banned: bool
+) -> None:
+    """„Najlepszy prezent na …” jest zakazany przy każdej okazji; sam prezent przechodzi."""
+    hits = banned_hits([text], repo_config.markets.aplus_texts[lang].banned)
+    assert bool(hits) is banned, hits
+
+
 def test_limits_clip_and_drop_facts(repo_config: AppConfig) -> None:
     limits = repo_config.settings.aplus.limits
     copy = AplusCopy(
