@@ -94,7 +94,15 @@ from kdp_studio.services.common import (
 from kdp_studio.services.errors import BudgetExceededError, DataError, ProviderFailedError
 from kdp_studio.services.fonts import check_glyphs
 from kdp_studio.services.progress import Progress, run_step, warn
-from kdp_studio.services.providers import REGISTRY, ProviderFactory, cost_limit, cost_tracker
+from kdp_studio.services.providers import (
+    REGISTRY,
+    ProviderFactory,
+    book_limit,
+    cost_limit,
+    cost_tracker,
+    given_limit,
+    save_limit,
+)
 from kdp_studio.validation import plural
 
 _log = logging.getLogger(__name__)
@@ -929,6 +937,8 @@ class _Setup:
     setup: CoverSetup
     template: Path | None
     template_info: CoverTemplateInfo | None
+    given: float | None  # limit podany w tym uruchomieniu (zostaje limitem książki)
+    limit: float  # limit kosztu kroku (FR-10, #128)
 
 
 def _setup(
@@ -948,6 +958,7 @@ def _setup(
     writer = open_book(book)
     manifest = writer.manifest
     check_book_file(resolved, manifest)
+    given = given_limit(resolved, "cover")
     config = config.for_market(manifest.input.market)  # czcionka tytułu rynku (FR-19)
     settings = config.settings
     geometry = cover_geometry(config, manifest)
@@ -990,6 +1001,8 @@ def _setup(
         setup,
         template,
         template_info,
+        given,
+        book_limit(config, manifest, given, "cover"),
     )
 
 
@@ -1020,9 +1033,7 @@ def cover_book(
         raise DataError([str(e)]) from e
     manifest = s.writer.manifest
     models = [p.model for p in (images, vision) if p is not None]
-    costs = (
-        cost_tracker(s.config, s.section.max_cost, models, manifest.cost_usd) if models else None
-    )
+    costs = cost_tracker(s.config, s.limit, models, manifest.cost_usd) if models else None
     prices = settings.api_pricing.models
     run = cover_run(
         request.book,
@@ -1039,6 +1050,7 @@ def cover_book(
         s.template_info,
     )
     with book_session(request.book, level):
+        save_limit(s.config, s.writer, s.given, progress, "cover")
         with run_step(progress, StepTimer(), "cover", run.costs):
             result = make_cover(run)
         if result.fatal:
@@ -1061,7 +1073,7 @@ def cover_plan(
     settings = s.config.settings
     image = settings.models.image if setup.color else None
     vision = settings.models.vision if setup.needs_vision else None
-    limit = cost_limit(s.config, s.section.max_cost, [m for m in (image, vision) if m is not None])
+    limit = cost_limit(s.config, s.limit, [m for m in (image, vision) if m is not None])
     estimator = Estimator(settings.api_pricing, settings.cost_estimate)
     items = cover_items(
         estimator,

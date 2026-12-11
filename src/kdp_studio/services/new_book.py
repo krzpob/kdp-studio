@@ -157,6 +157,7 @@ def manifest_input(
         config_file=None if file is None else file.info().model_dump(),
         overrides=resolved.overrides,
         logo_constraints=spec.logo_constraints,
+        section_limits=True,
     )
     return ManifestInput.model_validate(data)
 

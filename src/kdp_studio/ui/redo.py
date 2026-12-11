@@ -23,6 +23,7 @@ from kdp_studio.services.common import read_config
 from kdp_studio.services.errors import AppError
 from kdp_studio.services.images import ImagesRequest, images_plan
 from kdp_studio.services.state import BookState
+from kdp_studio.ui.book_limit import limit_editor
 from kdp_studio.ui.labels import calls_text, cost_range, plain
 from kdp_studio.ui.step_panel import step_runner
 from kdp_studio.validation import plural
@@ -261,6 +262,8 @@ def plan_box(
             st.button("Anuluj", key=kind.key("cancel"), on_click=_forget, args=(asked_key,))
             return
         show_plan(kind, step_plan, kind.free)
+        if step_plan.api_calls and step_plan.limit_reached:
+            limit_editor(state, busy, kind.key("limit"))
 
         def start() -> None:
             step_runner().start(state.path, kind.step, req)
@@ -339,8 +342,9 @@ def show_plan(kind: RedoKind, step_plan: StepPlan, empty: str | None = None) -> 
             st.info(plain(empty or "Plan nie ma wywołań API: nie ma czego generować ponownie."))
         elif step_plan.limit_reached:
             st.error(
-                "Książka wydała już swój limit kosztu, więc krok nie wystartuje. Podnieś limit "
-                "(max_cost_usd w settings.yaml albo --max-cost w CLI)."
+                "Książka wydała już swój limit kosztu, więc krok nie wystartuje. Podnieś go "
+                "polem poniżej albo „Limit kosztu” u góry strony; nowy limit obowiązuje "
+                "wszystkie następne kroki."
             )
         elif not step_plan.max_within_limit:
             st.warning("Górna granica przekracza limit: krok może stanąć na limicie kosztu.")

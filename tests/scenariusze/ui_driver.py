@@ -34,6 +34,7 @@ from kdp_studio.pipeline.book import find_page
 from kdp_studio.pipeline.plan import CALL_LABELS
 from kdp_studio.services.common import open_book
 from kdp_studio.ui.aplus_tab import APLUS, TEXTS_EDIT, TEXTS_SAVE, text_key
+from kdp_studio.ui.book_limit import LIMIT_KEY
 from kdp_studio.ui.book_page import (
     APLUS_TAB,
     COVER_TAB,
@@ -261,13 +262,30 @@ class UiDriver(CliDriver):
         ]
         units = {_usd(row[-1]) for row in rows}
         total = re.search(r"Szacowany koszt\s+\$([\d.]+)", self._text(box))
-        if len(units) != 1 or total is None:
-            raise RuntimeError(f"plan bez jednej ceny grafiki i sumy:\n{self._text(box)}")
+        limit = re.search(r"Limit książki\s+\$([\d.]+)", self._text(box))
+        if len(units) != 1 or total is None or limit is None:
+            raise RuntimeError(f"plan bez jednej ceny grafiki, sumy i limitu:\n{self._text(box)}")
         return Plan(
             pages=[int(row[0].removeprefix("page_")) for row in rows],
             cost_usd=float(total[1]),
             unit_cost_usd=units.pop(),
+            limit_usd=float(limit[1]),
         )
+
+    def change_limit(self, limit: str) -> Result:
+        """Pole „Limit kosztu” w nagłówku strony książki (#128)."""
+        self._open_book()
+        self._click(f"{_css(LIMIT_KEY)} button")
+        self._number(f"{LIMIT_KEY}_value", limit)
+        self._click(f"{_css(LIMIT_KEY + '_save')} button")
+        box = _css(f"{LIMIT_KEY}_result")
+
+        def outcome() -> str | None:
+            return self._now(box).text or None
+
+        text = self._wait(outcome, "wynik zapisu limitu")
+        code = ExitCode.VALIDATION_ERROR if "Nie zapisano" in text else ExitCode.OK
+        return Result(code, text)
 
     def redo_ideas(self, pages: list[int]) -> Result:
         """UI-5: pomysły wybrane na karcie „Pomysły”, plan z kosztem, potwierdzenie."""

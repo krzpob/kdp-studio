@@ -70,6 +70,15 @@ def finished_book(driver: Driver, pages: int) -> Before:
     return Before(_book(driver), driver.api_calls())
 
 
+@given(
+    parsers.parse("mam gotową książkę z {pages:d} grafikami i limitem {limit} USD"),
+    target_fixture="before",
+)
+def finished_book_with_limit(driver: Driver, pages: int, limit: str) -> Before:
+    _require_ok(driver.new_book("Dinozaury", pages, max_cost=limit))
+    return Before(_book(driver), driver.api_calls())
+
+
 @given("książka nie ma zapisanej ceny")
 def book_without_price(driver: Driver) -> None:
     driver.forget_price()
@@ -170,6 +179,11 @@ def redo_idea(driver: Driver, page: int) -> None:
 @when(parsers.parse("sprawdzam plan wymiany pomysłu strony {page:d}"), target_fixture="ideas_plan")
 def plan_redo_idea(driver: Driver, page: int) -> IdeasPlan:
     return driver.plan_redo_ideas([page])
+
+
+@when(parsers.parse("zmieniam limit książki na {limit} USD"))
+def change_limit(driver: Driver, limit: str) -> None:
+    _require_ok(driver.change_limit(limit))
 
 
 @when(parsers.parse("zmieniam tytuł książki na „{title}”"))
@@ -282,6 +296,11 @@ def nothing_changed(driver: Driver, before: Before) -> None:
 @then(parsers.re(r"plan wymienia strony (?P<pages>\d+(?: i \d+)*)"))
 def plan_lists_pages(plan: Plan, pages: str) -> None:
     assert plan.pages == [int(page) for page in pages.split(" i ")]
+
+
+@then(parsers.parse("plan liczy limit książki {limit} USD"))
+def plan_has_limit(plan: Plan, limit: str) -> None:
+    assert plan.limit_usd == pytest.approx(float(limit))
 
 
 @then("plan szacuje koszt na dwie grafiki")

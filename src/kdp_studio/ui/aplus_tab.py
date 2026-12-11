@@ -141,8 +141,6 @@ def _options(config: AppConfig, state: BookState, busy: bool) -> tuple[Any, ...]
 
 def _request(state: BookState, values: tuple[Any, ...]) -> AplusRequest:
     qa, quality, feature, color, chosen = values
-    inp = state.manifest.input
-    limit = inp.aplus.max_cost if inp.aplus and inp.aplus.max_cost else inp.max_cost
     books = []
     errors = []
     for name, asin in chosen:
@@ -157,7 +155,6 @@ def _request(state: BookState, values: tuple[Any, ...]) -> AplusRequest:
         feature_images=feature,
         qa=qa,
         image_quality=quality,
-        max_cost=limit,
         comparison=books or None,
     )
     return AplusRequest(book=state.path, values=BookInput(aplus=section))

@@ -50,6 +50,7 @@ class Plan:
     pages: list[int]  # strony, które krok wygeneruje
     cost_usd: float  # bez ponowień
     unit_cost_usd: float  # szacowany koszt jednej grafiki
+    limit_usd: float  # limit kosztu książki, który obowiązuje krok
 
 
 @dataclass(frozen=True)
@@ -101,6 +102,10 @@ class Driver(Protocol):
 
     def plan_redo_ideas(self, pages: list[int]) -> IdeasPlan:
         """Plan i szacowany koszt wymiany pomysłów wybranych stron, bez wywołań API."""
+        ...
+
+    def change_limit(self, limit: str) -> Result:
+        """Nowy limit kosztu książki dla następnych kroków (#128)."""
         ...
 
     def rename_book(self, title: str) -> Result:

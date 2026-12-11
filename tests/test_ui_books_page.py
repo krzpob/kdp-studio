@@ -150,7 +150,7 @@ def test_parts_not_made_yet(template: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert text.count("[brak]") == 3  # okładka, A+ i opis
     assert (
         "[nie policzona (price albo finalize)]" in text
-        and "limit niezapisany" in text
+        and "limit z settings.yaml" in text
         and "jednostronny" in text
     )
     assert "[trwa krok]" in text

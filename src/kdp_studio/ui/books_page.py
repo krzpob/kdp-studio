@@ -136,7 +136,7 @@ def _details(manifest: Manifest) -> dict[str, str]:
     inp = manifest.input
     statuses = [page.status for page in manifest.pages]
     pages = ", ".join(f"{label} {statuses.count(s)}" for s, label in PAGE_COUNTS.items())
-    limit = "niezapisany" if inp.max_cost is None else format_usd(inp.max_cost)
+    limit = "z settings.yaml" if inp.max_cost is None else format_usd(inp.max_cost)
     cover, aplus = manifest.cover, manifest.aplus
     description, pricing = manifest.description, manifest.pricing
     return {

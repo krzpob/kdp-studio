@@ -67,10 +67,13 @@ from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.services.providers import (
     REGISTRY,
     ProviderFactory,
+    book_limit,
     cost_limit,
     cost_tracker,
+    given_limit,
     image_providers,
     models_of,
+    save_limit,
     spent_text,
 )
 from kdp_studio.validation import plural
@@ -159,10 +162,11 @@ def images_book(
         setup.qa,
         factory,
     )
-    costs = cost_tracker(
-        config, resolved.input.max_cost, models_of(images, vision), writer.manifest.cost_usd
-    )
+    given = given_limit(resolved)
+    limit = book_limit(config, writer.manifest, given)
+    costs = cost_tracker(config, limit, models_of(images, vision), writer.manifest.cost_usd)
     with book_session(request.book, level):
+        save_limit(config, open_book(request.book), given, progress)
         with run_step(progress, StepTimer(), "images", costs):
             result = images_step(
                 config,
@@ -193,7 +197,9 @@ def images_plan(config: AppConfig, request: ImagesRequest) -> StepPlan:
     models = settings.models
     vision = models.vision if setup.qa else None
     limit = cost_limit(
-        config, resolved.input.max_cost, [m for m in (models.image, vision) if m is not None]
+        config,
+        book_limit(config, manifest, given_limit(resolved)),
+        [m for m in (models.image, vision) if m is not None],
     )
     estimator = Estimator(settings.api_pricing, settings.cost_estimate)
     ideas = _checked_ideas(config, request.book, manifest)
