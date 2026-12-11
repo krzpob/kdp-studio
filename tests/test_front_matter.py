@@ -124,6 +124,23 @@ def test_texts_follow_the_market_locale(repo_config: AppConfig) -> None:
         front_texts(repo_config, "FR")
 
 
+@pytest.mark.parametrize(
+    ("market", "heading", "rights"),
+    [
+        ("IT", "PRIMA DI INIZIARE", "Tutti i diritti riservati."),
+        ("ES", "ANTES DE EMPEZAR", "Todos los derechos reservados."),
+    ],
+)
+def test_italian_and_spanish_texts(
+    repo_config: AppConfig, market: str, heading: str, rights: str
+) -> None:
+    texts = front_texts(repo_config, market)  # #142
+    assert texts.language == market.lower()
+    assert texts.instructions["heading"] == heading
+    first = copyright_paragraphs(texts, "short", 2026, "Mira Blue")[0]
+    assert first == f"© 2026 Mira Blue. {rights}"
+
+
 @pytest.mark.parametrize("variant", ["minimal", "short", "full"])
 def test_copyright_variants(repo_config: AppConfig, variant: str) -> None:
     texts = front_texts(repo_config, "PL")

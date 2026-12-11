@@ -370,6 +370,52 @@ texts:
       benefits_kids: "Warum Kinder und Eltern es lieben"
       benefits_adults: "Warum du es lieben wirst"
 
+  it:                                     # #142: do przejrzenia przez osobę znającą włoski
+    copyright:
+      minimal: "© {year} {owner}. Tutti i diritti riservati."
+      short: |
+        © {year} {owner}. Tutti i diritti riservati.
+        Nessuna parte di questa pubblicazione può essere riprodotta o distribuita senza il previo consenso scritto del titolare dei diritti, salvo nei casi consentiti dalla legge.
+      full: |
+        © {year} {owner}. Tutti i diritti riservati.
+        Nessuna parte di questa pubblicazione può essere riprodotta, memorizzata in un sistema di recupero o trasmessa in qualsiasi forma o con qualsiasi mezzo, elettronico, meccanico, mediante fotocopie, registrazioni o altro, senza il previo consenso scritto del titolare dei diritti. Sono fatti salvi gli usi consentiti dalla legge.
+    instructions:
+      heading: PRIMA DI INIZIARE
+      intro: "Grazie per aver acquistato il mio libro! Il tuo sostegno è davvero importante per me. Prima di iniziare a colorare, leggi qui:"
+      section: Qualità della carta
+      body: "Prova prima i tuoi colori. Per evitare che il colore passi sulla pagina successiva, metti un foglio di carta più spessa dietro la pagina che stai colorando."
+    listing:
+      pages_single: "{pages} disegni da colorare stampati su un solo lato, così i pennarelli non passano sul disegno successivo"
+      pages_double: "{pages} disegni da colorare"
+      size: "Formato grande {trim_cm}, carta bianca"
+      first_page_title: "Una pagina del titolo da colorare"
+      first_page_belongs_to: "Una pagina «Questo libro appartiene a…» dove scrivere il proprio nome"
+      instructions: "Una pagina di consigli dove provare prima i propri colori"
+      benefits_kids: "Perché piace a bambini e genitori"
+      benefits_adults: "Perché ti piacerà"
+  es:                                     # #142: do przejrzenia przez osobę znającą hiszpański
+    copyright:
+      minimal: "© {year} {owner}. Todos los derechos reservados."
+      short: |
+        © {year} {owner}. Todos los derechos reservados.
+        Ninguna parte de esta publicación puede reproducirse ni distribuirse sin el permiso previo por escrito del titular de los derechos, salvo en los casos permitidos por la ley.
+      full: |
+        © {year} {owner}. Todos los derechos reservados.
+        Ninguna parte de esta publicación puede reproducirse, almacenarse en un sistema de recuperación ni transmitirse de ninguna forma ni por ningún medio, ya sea electrónico, mecánico, mediante fotocopia, grabación u otros, sin el permiso previo por escrito del titular de los derechos. Quedan a salvo los usos permitidos por la ley.
+    instructions:
+      heading: ANTES DE EMPEZAR
+      intro: "¡Gracias por comprar mi libro! Tu apoyo significa mucho para mí. Antes de empezar a colorear, lee esto:"
+      section: Calidad del papel
+      body: "Prueba primero tus colores. Para que la tinta no traspase a la página siguiente, coloca una hoja de papel más grueso detrás de la página que estás coloreando."
+    listing:
+      pages_single: "{pages} dibujos para colorear impresos por una sola cara, para que los rotuladores no traspasen al dibujo siguiente"
+      pages_double: "{pages} dibujos para colorear"
+      size: "Formato grande {trim_cm}, papel blanco"
+      first_page_title: "Una portadilla para colorear"
+      first_page_belongs_to: "Una página «Este libro pertenece a…» para escribir el nombre"
+      instructions: "Una página de consejos para probar primero tus colores"
+      benefits_kids: "Por qué les encanta a niños y padres"
+      benefits_adults: "Por qué te encantará"
 # A+ Content (FR-24): zakazane sformułowania według języka (albo odmiany, np. en-GB) i etykiety
 # wierszy tabeli porównawczej. Zasady: https://kdp.amazon.com/en_US/help/topic/G4WB7VPPEAREHAAD
 # (sprawdzone 24.11.2026). Grupy: time (nacisk czasem), occasion (święto jako termin albo okazja
@@ -420,3 +466,31 @@ aplus_texts:
       age: Alter
       pages: Malvorlagen
       size: Format
+  it:
+    banned:
+      time: [ora, adesso, nuovo, nuova, nuovi, nuove, novità, "il più recente", "la più recente", "da oggi", "solo oggi"]
+      occasion:
+        phrases: ["per le feste", "per Natale", "regalo di Natale", "idea regalo", "idee regalo", "calza della Befana", "sotto l'albero", "per le vacanze"]
+        holidays: [Natale, Pasqua, Halloween, "San Valentino", "Festa della Mamma", "Festa del Papà", Befana, Epifania, Capodanno]
+        context: [regalo, regali, prima, entro, ordina, ordinare, compra, acquista, offerta, consegna, "in tempo"]
+        window: 3
+      claims: [perfetto, perfetta, perfetti, perfette, "il migliore", "la migliore", "i migliori", "le migliori", "numero uno", "#1", bestseller, garantito, garantita, garanzia, "consigliato da", testato, premiato]
+      sales: [gratis, gratuito, gratuita, omaggio, bonus, sconto, offerta, prezzo, "compra ora", "aggiungi al carrello", "spedizione gratuita", economico, affare]
+    chart:
+      age: Età
+      pages: Disegni da colorare
+      size: Formato
+  es:
+    banned:
+      time: [ahora, nuevo, nueva, nuevos, nuevas, novedad, "el más reciente", "la más reciente", "desde hoy", "solo hoy"]
+      occasion:
+        phrases: ["para Navidad", "estas fiestas", "regalo de Navidad", "idea de regalo", "ideas de regalo", "regalo de Reyes", "para Reyes", "carta a los Reyes", "para las vacaciones"]
+        holidays: [Navidad, Nochebuena, "Reyes Magos", "Día de Reyes", Pascua, "Semana Santa", Halloween, "San Valentín", "Día de la Madre", "Día del Padre", Nochevieja]
+        context: [regalo, regalos, antes, hasta, pide, pedir, compra, comprar, oferta, envío, entrega, "a tiempo"]
+        window: 3
+      claims: [perfecto, perfecta, perfectos, perfectas, "el mejor", "la mejor", "los mejores", "las mejores", "número uno", "#1", "más vendido", bestseller, garantizado, garantizada, garantía, "recomendado por", probado, premiado]
+      sales: [gratis, gratuito, gratuita, descuento, oferta, rebaja, rebajas, precio, "compra ya", "comprar ahora", "añadir al carrito", "envío gratis", barato, barata, chollo]
+    chart:
+      age: Edad
+      pages: Dibujos para colorear
+      size: Formato

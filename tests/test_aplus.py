@@ -359,6 +359,32 @@ def test_polish_holiday_as_occasion(repo_config: AppConfig) -> None:
     assert banned_hits(["Kolorowanka z Mikołajem i reniferami"], banned) == []
 
 
+@pytest.mark.parametrize(
+    ("lang", "text", "hit"),
+    [
+        ("it", "Libro da colorare con Babbo Natale e le renne", None),
+        ("it", "Idea regalo per Natale", "święto"),
+        ("it", "Ordina prima della Befana", "święto"),
+        ("it", "Il migliore libro da colorare", "przechwałka"),
+        ("it", "Un libro migliore per la sera", None),
+        ("it", "Spedizione gratuita", "sprzedaż"),
+        ("es", "Libro para colorear con los Reyes Magos y sus camellos", None),
+        ("es", "Regalo de Reyes para niños", "święto"),
+        ("es", "Pide antes de Navidad", "święto"),
+        ("es", "El mejor libro para colorear", "przechwałka"),
+        ("es", "Envío gratis", "sprzedaż"),
+    ],
+)
+def test_italian_and_spanish_banned_phrases(
+    repo_config: AppConfig, lang: str, text: str, hit: str | None
+) -> None:
+    hits = banned_hits([text], repo_config.markets.aplus_texts[lang].banned)  # #142
+    if hit is None:
+        assert hits == []
+    else:
+        assert any(h.startswith(hit) for h in hits), hits
+
+
 def test_limits_clip_and_drop_facts(repo_config: AppConfig) -> None:
     limits = repo_config.settings.aplus.limits
     copy = AplusCopy(

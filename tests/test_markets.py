@@ -18,6 +18,7 @@ from kdp_studio.models import BookMetadata, BookSpec, KeywordPlan
 from kdp_studio.pipeline.book import spec_from_manifest
 from kdp_studio.pipeline.cmyk import NaiveConverter
 from kdp_studio.pipeline.fonts import missing_chars
+from kdp_studio.pipeline.front_matter import front_texts
 from kdp_studio.pipeline.ideas import apply_spelling
 from kdp_studio.pipeline.manifest import Manifest
 from kdp_studio.pipeline.qa import belongs_to_instructions
@@ -215,6 +216,15 @@ def test_every_market_but_japan_has_its_letters(repo_config: AppConfig) -> None:
         font = repo_config.for_market(key).settings.belongs_to_page.font_path
         missing = missing_chars(font, market.required_chars())
         assert bool(missing) == (key == "JP"), (key, missing)
+
+
+@pytest.mark.parametrize("market", ["PL", "DE", "IT", "ES"])
+def test_front_texts_fit_their_fonts(repo_config: AppConfig, market: str) -> None:
+    texts = front_texts(repo_config, market)  # #142: Noto Sans i czcionka napisów rynku
+    body = " ".join([*texts.copyright.values(), *texts.instructions.values()])
+    assert missing_chars(repo_config.settings.front_matter.text_font_path, body) == ""
+    heading = repo_config.for_market(market).settings.cover.title_font_path
+    assert missing_chars(heading, texts.instructions["heading"]) == ""
 
 
 def test_polish_book_gets_the_belongs_to_page(monkeypatch: pytest.MonkeyPatch) -> None:
