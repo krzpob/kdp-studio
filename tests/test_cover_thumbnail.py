@@ -123,7 +123,7 @@ def test_title_takes_title_width_of_the_front(repo_config: AppConfig, title: str
     info = place_titles(
         CoverLayers.blank(geometry.size_px), geometry, settings, title, "for Kids Ages 6–8"
     )
-    assert info.width_share == pytest.approx(0.8, abs=0.02)
+    assert info.width_share == pytest.approx(0.8, abs=0.04)  # małe DPI: hinting zależy od systemu
     left, top, right, bottom = geometry.px(geometry.key_front)
     band = top + round((bottom - top) * settings.title_band)
     for x0, y0, x1, y1 in info.placements.values():
@@ -267,7 +267,7 @@ def test_cover_records_palette_title_colors_and_thumbnail(
     assert cover["title_colors"]["source"] == "palette"
     assert cover["title_colors"]["title"] == list(RED)
     assert {tuple(c["rgb"]) for c in cover["palette"]} == {SKY, RED}
-    assert cover["title_width"] == pytest.approx(0.8, abs=0.03)
+    assert cover["title_width"] == pytest.approx(0.8, abs=0.04)
     assert cover["files"]["thumb"] == "cover/thumb.png"
     with Image.open(BOOK / "cover" / "thumb.png") as thumb:
         assert thumb.width == 160

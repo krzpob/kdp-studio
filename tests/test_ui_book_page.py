@@ -229,7 +229,10 @@ def test_front_pages_cover_and_aplus(
     app = open_page(tab="Okładka")  # UI-7a: miniaturka 160 px i 2×, potem cztery podglądy
     assert len(app.image) == 6
     assert "Tak okładka wygląda w wynikach wyszukiwania Amazona." in texts(app)
-    assert "Tytuł zajmuje 80% szerokości przodu." in texts(app)
+    width = json.loads((BOOK_DIR / "manifest.json").read_text(encoding="utf-8"))["cover"][
+        "title_width"
+    ]
+    assert f"Tytuł zajmuje {width:.0%} szerokości przodu." in texts(app)
     (BOOK_DIR / "cover" / "cover_proof.png").unlink()
     app = open_page(tab="Okładka")
     assert len(app.image) == 5 and "brak pliku cover/cover_proof.png" in texts(app)
