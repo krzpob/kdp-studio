@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import streamlit as st
-from pydantic import ValidationError
 
 from kdp_studio.book_input import AplusBookInput, BookInput
 from kdp_studio.config import AplusComparisonBook, AppConfig
@@ -29,8 +28,8 @@ from kdp_studio.services.aplus import (
     save_aplus_texts,
 )
 from kdp_studio.services.common import read_config
-from kdp_studio.services.errors import AppError, DataError
-from kdp_studio.services.state import BookState, book_names
+from kdp_studio.services.errors import AppError
+from kdp_studio.services.state import BookState, book_list
 from kdp_studio.ui.aplus_view import PHONE_PX, editor_page
 from kdp_studio.ui.ideas_tab import NOT_SAVED, SAVED, SaveNotes
 from kdp_studio.ui.labels import plain
@@ -54,10 +53,6 @@ DESKTOP, PHONE, COPY = "Komputer", "Telefon", "Do kopiowania"
 _FOR = "aplus_texts_for"  # książka i suma texts.yaml, z których są pola formularza
 _RESULT = "aplus_texts_result"
 _TEXT_PREFIX = "aplus_text_"
-
-
-def asin_key(name: str) -> str:
-    return APLUS.key(f"asin_{name}")
 
 
 def text_key(path: str) -> str:
@@ -94,8 +89,15 @@ def aplus_box(state: BookState, busy: bool) -> None:
     )
 
 
-def _other_books(state: BookState) -> list[str]:
-    return [name for name in book_names(state.path.parent) if name != state.path.name]
+def _published_books(state: BookState) -> dict[str, str]:
+    """Inne książki z tego katalogu, oznaczone jako opublikowane (FR-28): nazwa → ASIN.
+    Tabela porównawcza bierze ASIN z ich manifestów, więc nic się nie wpisuje ręcznie."""
+    books = {}
+    for summary in book_list(state.path.parent):
+        manifest = summary.manifest
+        if summary.name != state.path.name and manifest and manifest.published is not None:
+            books[summary.name] = manifest.published.asin
+    return books
 
 
 def _options(config: AppConfig, state: BookState, busy: bool) -> tuple[Any, ...]:
@@ -117,39 +119,34 @@ def _options(config: AppConfig, state: BookState, busy: bool) -> tuple[Any, ...]
             disabled=busy,
         )
         st.toggle("Pokolorowana strona w kolumnie", key=color_key, disabled=busy)
-    others = _other_books(state)
-    given = {Path(book.book).name: book.asin for book in previous.comparison or []}
+    others = _published_books(state)
+    given = [Path(book.book).name for book in previous.comparison or []]
     value = st.session_state.get(COMPARE_KEY, [name for name in given if name in others])
     st.session_state[COMPARE_KEY] = [name for name in value if name in others]
     st.multiselect(
-        "Tabela porównawcza: Twoje książki w KDP (2–6 razem z tą, każda z ASIN)",
-        others,
+        "Tabela porównawcza: Twoje opublikowane książki (2–6 razem z tą)",
+        list(others),
         key=COMPARE_KEY,
+        format_func=lambda name: f"{name} ({others[name]})",
         max_selections=5,
         placeholder="bez tabeli (zamiast niej drugi mockup)",
+        help="Lista pokazuje książki oznaczone przyciskiem „Opublikowano”; ASIN program "
+        "bierze z ich manifestów.",
         disabled=busy,
     )
-    chosen = []
-    for name in st.session_state[COMPARE_KEY]:
-        key = asin_key(name)
-        st.session_state.setdefault(key, given.get(name, ""))
-        st.text_input(f"ASIN: {name}", key=key, max_chars=10, disabled=busy)
-        chosen.append((name, str(st.session_state[key]).strip().upper()))
+    if not others:
+        st.caption(
+            "Tabela porównawcza potrzebuje innych książek oznaczonych jako opublikowane "
+            "(przycisk „Opublikowano” na ich stronie)."
+        )
+    chosen = tuple(str(name) for name in st.session_state[COMPARE_KEY])
     feature = bool(st.session_state[feature_key])
-    return qa, quality, feature, bool(st.session_state[color_key]), tuple(chosen)
+    return qa, quality, feature, bool(st.session_state[color_key]), chosen
 
 
 def _request(state: BookState, values: tuple[Any, ...]) -> AplusRequest:
     qa, quality, feature, color, chosen = values
-    books = []
-    errors = []
-    for name, asin in chosen:
-        try:
-            books.append(AplusComparisonBook(asin=asin, book=str(state.path.parent / name)))
-        except ValidationError:
-            errors.append(f"ASIN książki {name}: 10 wielkich liter i cyfr, np. B0ABCDEFGH")
-    if errors:
-        raise DataError(errors)
+    books = [AplusComparisonBook(book=str(state.path.parent / name)) for name in chosen]
     section = AplusBookInput(
         color_page=color,
         feature_images=feature,

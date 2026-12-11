@@ -60,6 +60,7 @@ from kdp_studio.services.providers import (
     save_limit,
     text_provider,
 )
+from kdp_studio.services.published import warn_published
 
 _log = logging.getLogger(__name__)
 
@@ -146,6 +147,7 @@ def _prepare(config: AppConfig, request: AplusRequest, progress: Progress) -> _P
     if blockers:
         raise DataError(blockers)
     ideas = load_book_ideas(request.book)
+    warn_published(progress, manifest, ideas.book)
     market = config.markets.markets[manifest.input.market]
     aplus_texts = config.markets.aplus_for(market.locale)
     if aplus_texts is None:

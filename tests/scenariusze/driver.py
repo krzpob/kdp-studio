@@ -42,6 +42,8 @@ class BookState:
     cover_front: str | None = None  # strona na przodzie okładki; None: okładki nie ma
     cover_thumb_px: int | None = None  # szerokość cover/thumb.png (#135); None: nie ma pliku
     aplus_headline: str | None = None  # nagłówek modułu z okładkami w manifeście (FR-24)
+    published_asin: str | None = None  # ASIN z wpisu publikacji (FR-28); None: bez wpisu
+    keywords: tuple[str, ...] = ()  # słowa kluczowe z ideas.json
 
 
 @dataclass(frozen=True)
@@ -117,8 +119,17 @@ class Driver(Protocol):
         """Gotowe strony i wnętrze z obecnych grafik, bez wywołań API."""
         ...
 
-    def make_cover(self, front_page: int) -> Result:
-        """Okładka bez koloru (bez modeli) z wybraną stroną na przodzie."""
+    def make_cover(self, front_page: int, *, force: bool = False) -> Result:
+        """Okładka bez koloru (bez modeli) z wybraną stroną na przodzie; `force`: także
+        opublikowanej książki (FR-28)."""
+        ...
+
+    def mark_published(self, asin: str) -> Result:
+        """Książka opublikowana w KDP z tym ASIN-em, bez wywołań API (FR-28)."""
+        ...
+
+    def new_keywords(self) -> Result:
+        """Nowe słowa kluczowe od modelu tekstu; tytuł i podtytuł zostają."""
         ...
 
     def make_aplus(self) -> Result:

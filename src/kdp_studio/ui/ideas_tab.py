@@ -341,9 +341,19 @@ def metadata_editor(state: BookState, busy: bool) -> None:
     if not edit.open:
         return
     with edit:
+        published = state.manifest.published
+        locked = busy or published is not None  # FR-28: KDP nie zmieni tytułu ani podtytułu
+        if published is not None:
+            st.info(
+                plain(
+                    f"Książka jest w sprzedaży (ASIN {published.asin}): tytułu i podtytułu nie "
+                    "zmienisz, bo KDP ich nie zmieni; inny tytuł to nowa książka. Słowa "
+                    "kluczowe i opis możesz poprawiać."
+                )
+            )
         with st.form(METADATA_FORM, border=False):
-            st.text_input("Tytuł", key=META_KEYS["title"], disabled=busy)
-            st.text_input("Podtytuł", key=META_KEYS["subtitle"], disabled=busy)
+            st.text_input("Tytuł", key=META_KEYS["title"], disabled=locked)
+            st.text_input("Podtytuł", key=META_KEYS["subtitle"], disabled=locked)
             st.text_area(
                 "Słowa kluczowe, po jednym w wierszu (najwyżej 7)",
                 key=META_KEYS["keywords"],

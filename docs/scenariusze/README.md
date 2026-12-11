@@ -104,6 +104,7 @@ Funkcja: Ponowne generowanie wybranych stron
 | [`poprawki-pomyslow.feature`](poprawki-pomyslow.feature) | Plan wymiany pomysłu z kosztem bez zmian w książce, nowy pomysł strony z nową grafiką (`ideas --redo`, potem `images --redo`) i poprawiony tytuł w opisie KDP bez kosztów (CLI: ręczna edycja `ideas.json` i `finalize`; usługi i UI: `save_ideas()`) | FR-17, FR-03 |
 | [`okladka-i-aplus.feature`](okladka-i-aplus.feature) | Okładka bez koloru z wybraną stroną na przodzie (bez kosztu) i poprawiony nagłówek A+, który zostaje, gdy A+ powstaje jeszcze raz (CLI: ręczna edycja `aplus/texts.yaml`; usługi i UI: `save_aplus_texts()`) | FR-15, FR-24, FR-25 |
 | [`cena.feature`](cena.feature) | Koszt druku i cena minimalna gotowej książki oraz zapis sprawdzonej ceny w książce, która jej nie miała (tylko CLI i usługi, bo karta „Cena” nic nie zapisuje) | FR-16 |
+| [`opublikowana-ksiazka.feature`](opublikowana-ksiazka.feature) | Oznaczenie gotowej książki ASIN-em (CLI `published`, UI przycisk „Opublikowano”), odmowa nowej okładki bez potwierdzenia (CLI i usługi: kod 1; UI: nieaktywny przycisk planu bez „Zmieniam mimo publikacji”), okładka z potwierdzeniem i nowe słowa kluczowe bez blokady | FR-28, FR-25 |
 
 ## Etapy
 

@@ -201,7 +201,27 @@ def test_status_filter(three_books: None, monkeypatch: pytest.MonkeyPatch) -> No
     assert book_links(app) == ["Zebry", "Tygrysy", "a_zepsuta"]
 
     app.multiselect(key=books_page.STATUS_KEY).set_value(["failed"]).run()
-    assert not book_links(app) and "Żadna książka nie ma wybranego statusu" in texts(app)
+    assert not book_links(app) and "Żadna książka nie spełnia wybranych warunków" in texts(app)
+
+
+def test_published_filter_and_badge(template: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FR-28: znacznik „w sprzedaży” i filtr opublikowane / w przygotowaniu."""
+    entry = {
+        "asin": "B0TEST0001",
+        "market": "US",
+        "date": "2026-12-01",
+        "title": "Dinos",
+        "subtitle": "",
+        "pages_in_book": 26,
+    }
+    _book(template, "b1", "Zebry", lambda data: data.update(published=entry))
+    _book(template, "b2", "Świnki")
+    app = _open(monkeypatch)
+    assert "w sprzedaży" in texts(app) and "ASIN B0TEST0001, od 2026-12-01" in texts(app)
+    app.selectbox(key=books_page.PUBLISHED_KEY).select(books_page.ON_SALE).run()
+    assert book_links(app) == ["Zebry"]
+    app.selectbox(key=books_page.PUBLISHED_KEY).select(books_page.IN_PROGRESS).run()
+    assert book_links(app) == ["Świnki"]
 
 
 # --- Przejścia między stronami ---------------------------------------------------------------

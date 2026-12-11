@@ -314,17 +314,34 @@ def test_aplus_options_go_into_the_request(aplus_book: Path, open_tab: Open, job
     assert section["max_cost"] is None  # limit książki z manifestu (#128)
 
 
-def test_aplus_comparison_asin_is_checked(aplus_book: Path, open_tab: Open) -> None:
-    other = BOOK_DIR.parent / "inna_ksiazka"
-    other.mkdir()
-    (other / "manifest.json").write_text("{}", encoding="utf-8")
+def test_aplus_comparison_offers_published_books(
+    aplus_book: Path, open_tab: Open, job: Job
+) -> None:
+    """FR-28: tabela porównawcza to wybór z opublikowanych książek, ASIN z ich manifestów."""
+    for name, asin in (("sprzedana", "B0TEST0002"), ("w_pracy", None)):
+        other = BOOK_DIR.parent / name
+        other.mkdir()
+        data = json.loads((BOOK_DIR / "manifest.json").read_text(encoding="utf-8"))
+        if asin is not None:
+            data["published"] = {
+                "asin": asin,
+                "market": "US",
+                "date": "2026-12-01",
+                "title": "Dinos",
+                "subtitle": "",
+                "pages_in_book": 26,
+            }
+        (other / "manifest.json").write_text(json.dumps(data), encoding="utf-8")
+    sent = job()
     kind = aplus_tab.APLUS
     app = open_tab(book_page.APLUS_TAB)
-    app.multiselect(key=aplus_tab.COMPARE_KEY).set_value(["inna_ksiazka"]).run()
-    app.text_input(key=aplus_tab.asin_key("inna_ksiazka")).input("zly").run()
+    compare = app.multiselect(key=aplus_tab.COMPARE_KEY)
+    assert compare.options == ["sprzedana (B0TEST0002)"]
+    compare.set_value(["sprzedana"]).run()
     app = _click(app, kind.key("plan"))
-    assert "ASIN książki inna_ksiazka: 10 wielkich liter" in texts(app)
-    assert kind.key("confirm") not in _keys(app)
+    _click(app, kind.key("confirm"))
+    books = _sent(sent)["request"]["values"]["aplus"]["comparison"]
+    assert [(b["asin"], Path(b["book"]).name) for b in books] == [(None, "sprzedana")]
 
 
 def _open_texts(open_tab: Open) -> AppTest:

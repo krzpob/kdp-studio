@@ -20,7 +20,7 @@ from kdp_studio.pipeline.manifest import Manifest, ManifestWriter, sha256_bytes
 from kdp_studio.pipeline.output import IDEAS_FILE
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from kdp_studio.pipeline.plan import CALL_LABELS
-from tests.conftest import llm_ideas_response, scene_tags
+from tests.conftest import keyword_entries, llm_ideas_response, scene_tags
 from tests.scenariusze.driver import (
     NEW_IDEA_SCENE,
     BookState,
@@ -40,6 +40,16 @@ PRICE_LINE = re.compile(
 
 
 # Odpowiedź modelu tekstu w kroku A+ (FR-24): nagłówki, kolumny i teksty alternatywne.
+# Nowe słowa kluczowe od fałszywego modelu tekstu (`keywords`).
+NEW_KEYWORDS = [
+    "dinosaur coloring book for toddlers",
+    "coloring book for kids ages 2-4",
+    "preschool coloring book",
+    "birthday gifts for dino fans",
+    "big dinosaur coloring pages",
+    "jungle dinosaur coloring book",
+    "volcano coloring pages",
+]
 APLUS_TEXTS: dict[str, Any] = {
     "header": {
         "headline": "Dinosaurs to Color",
@@ -94,6 +104,13 @@ def cover_thumb_px(book: Path, manifest: Manifest) -> int | None:
         return None
     with Image.open(path) as img:
         return int(img.width)
+
+
+def keywords_of(book: Path) -> tuple[str, ...]:
+    path = book / IDEAS_FILE
+    if not path.is_file():
+        return ()
+    return tuple(json.loads(path.read_text(encoding="utf-8"))["book"]["keywords"])
 
 
 def aplus_headline(manifest: Manifest) -> str | None:
@@ -205,10 +222,17 @@ class CliDriver:
     def finish_book(self) -> Result:
         return self._run("finalize", str(self._book_dir()))
 
-    def make_cover(self, front_page: int) -> Result:
+    def make_cover(self, front_page: int, *, force: bool = False) -> Result:
         book = str(self._book_dir())
         args = ["--cover-page", str(front_page), "--no-color", "--no-select-pages"]
-        return self._run("cover", book, *args)
+        return self._run("cover", book, *args, *(["--force"] if force else []))
+
+    def mark_published(self, asin: str) -> Result:
+        return self._run("published", str(self._book_dir()), "--asin", asin)
+
+    def new_keywords(self) -> Result:
+        self._fakes.answer("_LLMKeywords", {"keywords": keyword_entries(NEW_KEYWORDS)})
+        return self._run("keywords", str(self._book_dir()))
 
     def make_aplus(self) -> Result:
         self._fakes.answer("_AplusTexts", APLUS_TEXTS)
@@ -261,6 +285,8 @@ class CliDriver:
             cover_front=None if manifest.cover is None else manifest.cover.front_page,
             cover_thumb_px=cover_thumb_px(book, manifest),
             aplus_headline=aplus_headline(manifest),
+            published_asin=None if manifest.published is None else manifest.published.asin,
+            keywords=keywords_of(book),
         )
 
     def api_calls(self) -> int:

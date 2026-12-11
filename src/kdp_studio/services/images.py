@@ -48,6 +48,7 @@ from kdp_studio.pipeline.plan import images_plan as images_plan_items
 from kdp_studio.pipeline.postprocess import PagePostprocessor
 from kdp_studio.pipeline.prompts import PromptBuilder
 from kdp_studio.pipeline.protected import book_names
+from kdp_studio.pipeline.published import pages_reminder
 from kdp_studio.pipeline.qa import QAChecker
 from kdp_studio.pipeline.worker import PageJob, PageOutcome, PageWorker, ReservePool
 from kdp_studio.providers.base import ImageProvider, VisionProvider
@@ -76,6 +77,7 @@ from kdp_studio.services.providers import (
     save_limit,
     spent_text,
 )
+from kdp_studio.services.published import warn_published
 from kdp_studio.validation import plural
 
 _log = logging.getLogger(__name__)
@@ -292,9 +294,13 @@ def images_step(
     manifest = writer.manifest
     spec = spec_from_manifest(manifest)
     ideas = _checked_ideas(config, target, manifest)
+    warn_published(progress, manifest, ideas.book)
     if never_generated(manifest):
         sync_order(manifest, ideas)
     if redo:
+        reminder = pages_reminder(manifest)
+        if reminder is not None:
+            warn(progress, [reminder])
         writer.mark_regenerate(redo)
         log_event(_log, logging.INFO, "pages_redo", pages=[writer.page(n).name for n in redo])
 

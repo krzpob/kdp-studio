@@ -94,6 +94,19 @@ def book_with_cover_and_aplus(driver: Driver) -> Before:
     return Before(_book(driver), driver.api_calls())
 
 
+@given("książka ma okładkę", target_fixture="before")
+def book_with_cover(driver: Driver) -> Before:
+    """Okładka bez koloru ze stroną 1 na przodzie (bez API)."""
+    _require_ok(driver.make_cover(1))
+    return Before(_book(driver), driver.api_calls())
+
+
+@given(parsers.parse("książka jest opublikowana z ASIN {asin}"), target_fixture="before")
+def published_book(driver: Driver, asin: str) -> Before:
+    _require_ok(driver.mark_published(asin))
+    return Before(_book(driver), driver.api_calls())
+
+
 def own_scenes(count: int) -> list[str]:
     return [f"lisek niesie koszyk numer {i}" for i in range(1, count + 1)]
 
@@ -201,6 +214,24 @@ def finish_book(driver: Driver) -> Result:
 )
 def make_cover(driver: Driver, page: int) -> Result:
     return driver.make_cover(page)
+
+
+@when(
+    parsers.parse("mimo publikacji robię okładkę bez koloru z przodem ze strony {page:d}"),
+    target_fixture="result",
+)
+def make_cover_anyway(driver: Driver, page: int) -> Result:
+    return driver.make_cover(page, force=True)
+
+
+@when(parsers.parse("oznaczam książkę jako opublikowaną z ASIN {asin}"), target_fixture="result")
+def mark_published(driver: Driver, asin: str) -> Result:
+    return driver.mark_published(asin)
+
+
+@when("proszę o nowe słowa kluczowe", target_fixture="result")
+def new_keywords(driver: Driver) -> Result:
+    return driver.new_keywords()
 
 
 @when(parsers.parse("zmieniam nagłówek A+ na „{headline}”"))
@@ -398,3 +429,14 @@ def cover_thumb_is(driver: Driver, width: int) -> None:
 @then(parsers.parse("A+ Content ma nagłówek „{headline}”"))
 def aplus_headline_is(driver: Driver, headline: str) -> None:
     assert _book(driver).aplus_headline == headline
+
+
+@then(parsers.parse("książka jest w sprzedaży z ASIN {asin}"))
+def book_is_published(driver: Driver, asin: str) -> None:
+    assert _book(driver).published_asin == asin
+
+
+@then("książka ma nowe słowa kluczowe")
+def book_has_new_keywords(driver: Driver, before: Before) -> None:
+    keywords = _book(driver).keywords
+    assert keywords and keywords != before.book.keywords

@@ -23,8 +23,9 @@ LIMIT_KEY = "book_limit"  # klucze widżetów (NFR-14): `<key>_value`, `<key>_sa
 LIMIT_LABEL = "Limit kosztu"
 
 
-class _Notes:
-    """Port `Progress` zapisu: komunikat usługi trafia pod przycisk."""
+class Notes:
+    """Port `Progress` krótkiego zapisu w procesie strony: komunikaty usługi trafiają pod
+    przycisk (limit kosztu, publikacja FR-28)."""
 
     def __init__(self) -> None:
         self.lines: list[str] = []
@@ -99,7 +100,7 @@ def limit_editor(state: BookState, busy: bool, key: str = LIMIT_KEY) -> None:
 
 
 def _save(state: BookState, value_key: str, key: str) -> None:
-    notes = _Notes()
+    notes = Notes()
     value = st.session_state.get(value_key)
     try:
         changed = set_book_limit(read_config(), state.path, float(value or 0), notes)

@@ -30,6 +30,7 @@ from kdp_studio.ui.labels import (
     plain,
     printing,
 )
+from kdp_studio.ui.published import force_box
 from kdp_studio.ui.step_runner import Interrupted, Outcome, StepRun, StepRunner
 from kdp_studio.validation import plural
 
@@ -67,13 +68,28 @@ def finalize_tab(state: BookState, busy: bool) -> None:
 
     def start() -> None:
         values = BookInput(single_sided=st.session_state[SIDED_KEY])
-        request = FinalizeRequest(book=state.path, values=values)
+        request = FinalizeRequest(book=state.path, values=values, force=forced)
         step_runner().start(state.path, "finalize", request)
 
     st.radio(
         "Druk", [True, False], format_func=printing, key=SIDED_KEY, horizontal=True, disabled=busy
     )
-    st.button("Złóż książkę", key=FINALIZE_KEY, type="primary", on_click=start, disabled=busy)
+    forced = False
+    allowed = True
+    if st.session_state[SIDED_KEY] != single_sided:  # FR-28: zmiana druku opublikowanej
+        allowed = forced = force_box(
+            state,
+            "finalize",
+            "zmiana druku zmienia liczbę stron, grzbiet i okładkę, a KDP sprawdzi książkę od nowa.",
+            busy,
+        )
+    st.button(
+        "Złóż książkę",
+        key=FINALIZE_KEY,
+        type="primary",
+        on_click=start,
+        disabled=busy or not allowed,
+    )
     if busy:
         st.caption("Książka jest zajęta: poczekaj na koniec trwającego kroku.")
 

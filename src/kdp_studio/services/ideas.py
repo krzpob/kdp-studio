@@ -44,6 +44,7 @@ from kdp_studio.pipeline.output import IDEAS_FILE, PROMPTS_FILE, write_json_atom
 from kdp_studio.pipeline.plan import Estimator, PlanItem, StepPlan
 from kdp_studio.pipeline.prompts import PromptBuilder
 from kdp_studio.pipeline.protected import book_names, ideas_problems
+from kdp_studio.pipeline.published import metadata_errors, pages_reminder
 from kdp_studio.providers.base import ProviderError, TextProvider
 from kdp_studio.services.common import (
     Request,
@@ -65,6 +66,7 @@ from kdp_studio.services.providers import (
     save_limit,
     text_provider,
 )
+from kdp_studio.services.published import warn_published
 from kdp_studio.validation import plural
 
 _log = logging.getLogger(__name__)
@@ -161,6 +163,16 @@ def save_ideas(config: AppConfig, request: SaveIdeasRequest, progress: Progress)
             old = None  # zapis może naprawić plik zepsuty ręczną edycją
         ideas = _validated(request.ideas)
         metadata = old is None or ideas.book != old.book
+        published = manifest.published
+        if published is not None:  # FR-28: tytuł i podtytuł zablokowane w KDP
+            before = (
+                (published.title, published.subtitle)
+                if old is None
+                else (old.book.title, old.book.subtitle)
+            )
+            locked = metadata_errors(manifest, before, (ideas.book.title, ideas.book.subtitle))
+            if locked:
+                raise DataError([f"metadane: {line}" for line in locked])
         if metadata:
             book, problems = edited_metadata(ideas.book)
             if problems:
@@ -329,6 +341,10 @@ def _redo_step(
     writer = open_book(target)  # pod blokadą: stan sprzed chwili mógł się zmienić
     spec = spec_from_manifest(writer.manifest)
     setup = _redo_setup(request, review, writer.manifest)
+    warn_published(progress, writer.manifest, setup.ideas.book)
+    reminder = pages_reminder(writer.manifest)
+    if reminder is not None:
+        warn(progress, [reminder])
     ids = setup.ids
     progress.info(
         f"Wymyślam {plural(len(ids), 'nowy pomysł', 'nowe pomysły', 'nowych pomysłów')} "

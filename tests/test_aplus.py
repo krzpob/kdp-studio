@@ -293,6 +293,28 @@ def test_comparison_chart_from_other_manifests(
     assert "B0TEST0001" in (book / "aplus.html").read_text(encoding="utf-8")
 
 
+def test_comparison_takes_asin_from_published_books(
+    book: Path, text: FakeTextProvider, tmp_path: Path
+) -> None:
+    """FR-28: katalog opublikowanej książki wystarczy, ASIN jest w jej manifeście."""
+    kotki, misie = (
+        "output/kotki_przedszkole_kawaii_letter",
+        "output/misie_przedszkole_kawaii_letter",
+    )
+    for theme in ("Kotki", "Misie"):
+        other = ["generate", "--theme", theme, "--age", "przedszkole", "--style", "kawaii"]
+        assert main([*other, "--pages", "12"]) == ExitCode.OK
+    assert main(["published", kotki, "--asin", "B0KOTKI001"]) == ExitCode.OK
+    assert main(["published", ARG, "--asin", "B0DINO0001"]) == ExitCode.OK
+    path = tmp_path / "k.yaml"
+    entries = [{"book": kotki}, {"book": misie}]  # misie bez publikacji i bez ASIN
+    path.write_text(yaml.safe_dump({"aplus": {"comparison": entries}}), encoding="utf-8")
+    assert main(["aplus", ARG, "--config-file", str(path)]) == ExitCode.OK
+    aplus = _manifest()["aplus"]
+    assert [c["asin"] for c in aplus["chart"]] == ["B0DINO0001", "B0KOTKI001"]
+    assert any("misie" in w and "brak ASIN" in w for w in aplus["warnings"])
+
+
 def test_color_page_uses_the_image_model_once(book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeImageProvider(size=(64, 80))
     monkeypatch.setattr(cli, "create_image_provider", lambda name, model: fake)

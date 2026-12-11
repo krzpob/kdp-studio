@@ -29,6 +29,7 @@ from kdp_studio.pipeline.manifest import (
     sha256_bytes,
 )
 from kdp_studio.pipeline.output import IDEAS_FILE, LOG_FILE, REJECTED_DIR
+from kdp_studio.pipeline.published import interior_reminder, title_warnings
 from kdp_studio.services.common import open_book
 from kdp_studio.services.errors import DataError
 
@@ -202,7 +203,7 @@ def book_state(book: Path) -> BookState:
             for page in manifest.front_matter.pages()
         ],
         interior=_existing(book / INTERIOR_FILE),
-        warnings=_warnings(manifest),
+        warnings=_warnings(manifest) + _published_warnings(book, manifest, ideas),
         ideas_sha256=ideas_sha256,
         features=[
             FeatureState(
@@ -295,6 +296,13 @@ def _warnings(manifest: Manifest) -> list[str]:
         problems = [aplus.error] if aplus.error else []
         lines += [f"A+: {line}" for line in [*problems, *aplus.warnings]]
     return lines
+
+
+def _published_warnings(book: Path, manifest: Manifest, ideas: BookIdeas | None) -> list[str]:
+    """Opublikowana książka (FR-28): tytuł różny od opublikowanego, wnętrze do wgrania."""
+    lines = [] if ideas is None else title_warnings(manifest, ideas.book.title, ideas.book.subtitle)
+    reminder = interior_reminder(book, manifest)
+    return lines if reminder is None else [*lines, reminder]
 
 
 def _existing(path: Path) -> Path | None:

@@ -224,9 +224,12 @@ def plan_box(
     help_text: str,
     on_start: Callable[[], None] = lambda: None,
     confirm: str = "wygeneruj",
+    allowed: Callable[[tuple[Any, ...]], bool] = lambda values: True,
 ) -> None:
     """Opcje płatnego kroku, „Pokaż plan i koszt”, plan i „Potwierdź” (zasada 4 z docs/ui.md).
-    `heading` to Markdown nagłówka ramki, `selection` to wybór, którego zmiana chowa plan."""
+    `heading` to Markdown nagłówka ramki, `selection` to wybór, którego zmiana chowa plan.
+    `allowed` False (np. opublikowana książka bez „Zmieniam mimo publikacji”, FR-28) wyłącza
+    przycisk planu."""
     try:
         config = read_config()
     except AppError as e:
@@ -250,7 +253,7 @@ def plan_box(
                 icon=":material/request_quote:",
                 on_click=_ask,
                 args=(asked_key,),
-                disabled=busy,
+                disabled=busy or not allowed(values),
             )
             return
         try:

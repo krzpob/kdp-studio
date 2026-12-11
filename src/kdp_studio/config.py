@@ -738,7 +738,8 @@ class AplusFeatures(_Strict):
 
 
 class AplusComparisonBook(_Strict):
-    asin: Annotated[str, Field(pattern=r"^[A-Z0-9]{10}$")]
+    # None: ASIN z manifestu opublikowanej książki (`kdp-studio published`, FR-28)
+    asin: Annotated[str, Field(pattern=r"^[A-Z0-9]{10}$")] | None = None
     book: str  # katalog książki (z manifest.json), względny wobec katalogu roboczego
 
 
