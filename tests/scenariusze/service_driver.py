@@ -39,6 +39,7 @@ from kdp_studio.services.ideas import (
     save_ideas,
 )
 from kdp_studio.services.images import ImagesRequest, images_book, images_plan
+from kdp_studio.services.market_copy import MarketCopyRequest, market_copy
 from kdp_studio.services.new_book import NewBookRequest, new_book
 from kdp_studio.services.price import PriceRequest, price_book
 from kdp_studio.services.providers import ProviderFactory, set_book_limit
@@ -260,10 +261,11 @@ class ServiceDriver(CliDriver):
         quote = price_book(load_config(), request, RecordedProgress()).markets[0].quote
         return Price(quote.cost_display, quote.min_price, quote.currency)
 
-    def book_state(self) -> BookState | None:
-        book = self._find_book()
-        if book is None:
-            return None
+    def market_copy(self, market: str) -> Result:
+        request = MarketCopyRequest(book=self._book_dir(), market=market)
+        return self._call(lambda c, p: market_copy(c, request, p, cli._factory()))
+
+    def _state_of(self, book: Path) -> BookState:
         state = book_state(book)
         pricing, published = state.manifest.pricing, state.manifest.published
         return BookState(
@@ -291,4 +293,5 @@ class ServiceDriver(CliDriver):
             aplus_headline=aplus_headline(state.manifest),
             published_asin=None if published is None else published.asin,
             keywords=() if state.ideas is None else tuple(state.ideas.book.keywords),
+            title=None if state.ideas is None else state.ideas.book.title,
         )

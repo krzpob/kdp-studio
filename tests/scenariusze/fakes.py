@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 from kdp_studio.providers.base import ImageRequest, ImageResult
 from kdp_studio.providers.fake import FakeImageProvider, FakeTextProvider
 from kdp_studio.providers.fake_file import calls_path
-from tests.conftest import llm_ideas_response
+from tests.conftest import llm_ideas_response, market_copy_response
 
 IMAGE_SIZE = (96, 128)
 IMAGES_IN_FILE = 60  # z zapasem na książkę z 24 grafikami, strony wstępne i poprawki
@@ -90,7 +90,11 @@ class FileFakes:
             (directory / name).write_bytes(numbered_png(number, IMAGE_SIZE))
         self._data: dict[str, Any] = {
             # Weryfikacja bez werdyktów zostawia wszystkie pomysły (FR-03a).
-            "text": {"_LLMIdeas": llm_ideas_response(300), "_Review": {"verdicts": []}},
+            "text": {
+                "_LLMIdeas": llm_ideas_response(300),
+                "_Review": {"verdicts": []},
+                "_LLMMarketCopy": market_copy_response(),
+            },
             "images": images,
         }
         self._save()

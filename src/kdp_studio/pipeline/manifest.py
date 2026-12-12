@@ -472,6 +472,14 @@ class PublishedInfo(_Model):
     recorded_at: str = Field(default_factory=_now)
 
 
+class SourceInfo(_Model):
+    """Skąd wzięła się kopia na inny rynek (FR-29, `kdp-studio market-copy`)."""
+
+    book: str  # katalog oryginału, ścieżka bezwzględna
+    market: str
+    copied_at: str = Field(default_factory=_now)
+
+
 class Manifest(_Model):
     tool: str = "kdp-studio"
     version: str = __version__
@@ -492,6 +500,7 @@ class Manifest(_Model):
     description: DescriptionInfo | None = None  # FR-03: opis do KDP
     pricing: PricingInfo | None = None  # FR-16: po `price` albo kroku 3
     published: PublishedInfo | None = None  # FR-28: po `kdp-studio published`
+    source: SourceInfo | None = None  # FR-29: oryginał, gdy książka jest kopią na inny rynek
     ai_disclosure: str = AI_DISCLOSURE
 
     @property

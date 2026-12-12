@@ -154,6 +154,7 @@ from kdp_studio.services.images import (
     images_plan,
     images_step,
 )
+from kdp_studio.services.market_copy import MarketCopyRequest, market_copy, market_copy_plan
 from kdp_studio.services.new_book import (
     NewBookRequest,
     book_spec,
@@ -222,6 +223,7 @@ STEP_LABELS = {
     "cover": "okładka",
     "aplus": "A+ Content",
     "keywords": "słowa kluczowe",
+    "market-copy": "kopia na inny rynek",
 }
 COST_LABELS = {"ideas": "pomysły", "images": "grafiki", "qa": "QA", "aplus": "teksty A+"}
 
@@ -1475,6 +1477,50 @@ def published(
         raise _fail(["podaj --asin (ASIN książki z KDP), albo --remove"])
     request = PublishedRequest(book=book, asin=asin, isbn=isbn, date=date_, values=values)
     mark_published(config, request, PROGRESS)
+
+
+@app.command("market-copy")
+def market_copy_command(
+    book: BookArg,
+    market: Annotated[
+        str,
+        typer.Option(
+            help="Rynek kopii z config/markets.yaml, o innym języku niż rynek książki, np. DE."
+        ),
+    ],
+    output_dir: Annotated[
+        Path | None,
+        typer.Option(
+            help="Katalog, w którym powstaje katalog kopii. Domyślnie ten, w którym leży oryginał."
+        ),
+    ] = None,
+    max_cost: Annotated[
+        float | None,
+        typer.Option(help="Limit kosztu API kopii w USD (FR-10). Domyślnie z settings.yaml."),
+    ] = None,
+    plan: PlanOpt = False,
+    as_json: JsonOpt = False,
+    log_level: LogLevelOpt = None,
+) -> None:
+    """Kopia gotowej książki na rynek o innym języku (FR-29): te same strony i grafiki okładki,
+    tytuł i słowa kluczowe napisane od nowa, opis i teksty A+ przetłumaczone jednym wywołaniem
+    modelu tekstowego. Oryginał się nie zmienia."""
+    config = read_config()
+    request = MarketCopyRequest(
+        book=book,
+        market=market,
+        values=_cli_input(
+            output_dir=None if output_dir is None else str(output_dir),
+            max_cost=max_cost,
+            log_level=log_level,
+        ),
+    )
+    if _plan_wanted(plan, as_json):
+        progress = _plan_progress(as_json)
+        _show_plan(market_copy_plan(config, request, progress, _converter), as_json)
+    result = market_copy(config, request, PROGRESS, _factory(), _converter)
+    if not result.complete:
+        raise typer.Exit(ExitCode.PARTIAL)
 
 
 # --- Koszt druku, cena minimalna i tantiemy (FR-16) --------------------------------------------

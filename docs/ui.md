@@ -51,6 +51,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-7a ✅ | Okładka pod miniaturkę, część 1 (FR-15 #135): kolor tytułu, podgląd miniaturki w rozmiarze z wyników Amazona, paleta i szerokość tytułu | #135 | tak |
 | UI-7b | Okładka pod miniaturkę, część 2 (FR-15 #137): układ przodu `full`, `partial`, `grid` w karcie okładki i kroku 5 kreatora | #137 | tak |
 | UI-8 ✅ | Opublikowana książka (FR-28): przycisk „Opublikowano” z formularzem ASIN i ISBN, znacznik „w sprzedaży”, blokady tytułu, podtytułu, okładki i druku na stronach UI; po usłudze i poleceniu `published` (PR #145) | #119 | tak (`published`) |
+| UI-9 ✅ | Kopia na inny rynek (FR-29): przycisk na stronie książki, wybór rynku o innym języku, plan z kosztem, po kroku przejście do kopii (PR #NNN) | #140 | tak (`market-copy`) |
 
 ### UI-2: podgląd książki (zrobione)
 
@@ -157,6 +158,14 @@ Część GUI zgłoszenia #137 (FR-15, „Okładka pod miniaturkę”, punkt 5), 
 - **Blokady:** tytuł i podtytuł w formularzu metadanych są tylko do odczytu; składanie z innym drukiem i nowa okładka wymagają zaznaczenia „Zmieniam mimo publikacji” (`--force`).
 - **Klucze widżetów (NFR-14):** `published_open`, `published_asin`, `published_isbn`, `published_date`, `published_save`, `published_result`, `published_badge`, `published_edit`, `published_remove` (okienko z potwierdzeniem `published_remove_confirm`), `published_force` z przedrostkiem karty: `finalize_published_force`, `cover_published_force`, `wizard_cover_published_force`. Filtr listy: `books_published`.
 - **Jak działa:** formularz to `st.dialog`, otwierany flagą w stanie sesji (przycisk „Opublikowano” albo „Popraw”) i zamykany po udanym zapisie albo zamknięciu okna (`on_dismiss`). Błąd danych trafia pod pole, którego dotyczy (`--asin`, `--isbn`, `--date`). Pole „Zmieniam mimo publikacji” przy składaniu pojawia się tylko przy zmianie druku, a przy okładce zawsze; bez niego przycisk składania albo planu okładki jest nieaktywny. Tabela porównawcza A+ wybiera z opublikowanych książek z tego samego katalogu (nazwa i ASIN), ASIN-ów się nie wpisuje.
+
+### UI-9: kopia na inny rynek (zrobione)
+
+- **Przycisk** „Kopia na inny rynek” w nagłówku książki, aktywny, gdy wszystkie strony są gotowe. Otwiera pod nagłówkiem ramkę z wyborem rynku: tylko rynki, na które kopia może powstać (inny język, znaki w czcionce, tłumaczenia stron wstępnych; `copy_markets()`).
+- **Plan i potwierdzenie** jak w UI-4: `market_copy_plan()` w procesie strony, potem krok `market-copy` w osobnym procesie. Plan mówi, co kopia dostanie z oryginału bez kosztu i czego w niej zabraknie.
+- **Przebieg kroku należy do katalogu kopii**, nie oryginału. W karcie przeglądarki, która go uruchomiła, strona oryginału pokazuje do końca kroku sam postęp, a potem otwiera kopię z wynikiem. Błąd zostaje na stronie oryginału do zamknięcia.
+- **Strona kopii** podaje pod nagłówkiem, z jakiej książki i rynku powstała (sekcja `source`).
+- **Klucze widżetów (NFR-14):** `market_copy_open`, `market_copy_market`, a w ramce `market_copy` jak w UI-4: `market_copy_plan`, `market_copy_cost`, `market_copy_confirm`, `market_copy_cancel`.
 
 **Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala (spełnione, #93). UI-7 dokłada resztę poleceń (spełnione, #94).
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, get_args
 
 import streamlit as st
@@ -225,11 +226,14 @@ def plan_box(
     on_start: Callable[[], None] = lambda: None,
     confirm: str = "wygeneruj",
     allowed: Callable[[tuple[Any, ...]], bool] = lambda values: True,
+    run_on: Callable[[StepPlan], Path] | None = None,
+    on_target: Callable[[Path], None] = lambda target: None,
 ) -> None:
     """Opcje płatnego kroku, „Pokaż plan i koszt”, plan i „Potwierdź” (zasada 4 z docs/ui.md).
     `heading` to Markdown nagłówka ramki, `selection` to wybór, którego zmiana chowa plan.
     `allowed` False (np. opublikowana książka bez „Zmieniam mimo publikacji”, FR-28) wyłącza
-    przycisk planu."""
+    przycisk planu. `run_on`: katalog kroku, gdy to nie ta książka (kopia na inny rynek,
+    FR-29); dostaje go też `on_target` po starcie."""
     try:
         config = read_config()
     except AppError as e:
@@ -269,8 +273,10 @@ def plan_box(
             limit_editor(state, busy, kind.key("limit"))
 
         def start() -> None:
-            step_runner().start(state.path, kind.step, req)
+            target = state.path if run_on is None else run_on(step_plan)
+            step_runner().start(target, kind.step, req)
             on_start()
+            on_target(target)
             _forget(asked_key)
 
         paid = bool(step_plan.api_calls)

@@ -908,6 +908,44 @@ class _BadResponse(Exception):
         self.feedback = feedback
 
 
+def checked_metadata(
+    spec: BookSpec, config: AppConfig, raw: _LLMBook, last: bool, usage: Usage
+) -> tuple[BookMetadata, list[str]]:
+    """Metadane po kontroli FR-03 i ostrzeżenia; `_BadResponse`, gdy trzeba ponowić. Wspólne
+    dla nowej książki i kopii na inny rynek (FR-29)."""
+    try:
+        book, html_problems = _metadata(raw)
+    except ValidationError as e:
+        fields = ", ".join(str(err["loc"][0]) for err in e.errors())
+        raise _BadResponse(f"niepoprawne metadane książki ({fields})", usage) from e
+    length = len(book.title) + len(book.subtitle)
+    if length > KDP_TITLE_MAX_CHARS:
+        raise _BadResponse(
+            f"tytuł i podtytuł mają razem {length} znaków (KDP: najwyżej {KDP_TITLE_MAX_CHARS})",
+            usage,
+        )
+    parts = description_parts_length(book)
+    if parts > KDP_DESCRIPTION_MAX_CHARS - FACTS_RESERVE_CHARS:
+        raise _BadResponse(
+            f"części opisu mają {parts} znaków ze znacznikami; z faktami przekroczą "
+            f"limit KDP {KDP_DESCRIPTION_MAX_CHARS}",
+            usage,
+        )
+    if html_problems and not last:
+        raise _BadResponse("niedozwolony HTML w opisie: " + ", ".join(html_problems), usage)
+
+    warnings: list[str] = []
+    if html_problems:
+        warnings.append("opis: usunięty niedozwolony HTML (" + ", ".join(html_problems) + ")")
+    market = config.markets.markets[spec.market]
+    book, changes = apply_spelling(book, market.spelling)
+    if changes:
+        counts = Counter(changes)
+        listed = ", ".join(f"{c} ({n}×)" if n > 1 else c for c, n in counts.items())
+        warnings.append(f"pisownia rynku {spec.market} w metadanych: {listed}")
+    return book, warnings + metadata_warnings(book, spec, config)
+
+
 PROTECTED_FEEDBACK = """
 Your previous answer was rejected because it used protected names: {problems}. Never write \
 these names anywhere in the metadata, theme_anchors or scenes; write for the generic theme.
@@ -1088,39 +1126,7 @@ class IdeaGenerator:
     def _checked_metadata(
         self, spec: BookSpec, raw: _LLMBook, last: bool, usage: Usage
     ) -> tuple[BookMetadata, list[str]]:
-        """Metadane po kontroli FR-03 i ostrzeżenia; `_BadResponse`, gdy trzeba ponowić."""
-        try:
-            book, html_problems = _metadata(raw)
-        except ValidationError as e:
-            fields = ", ".join(str(err["loc"][0]) for err in e.errors())
-            raise _BadResponse(f"niepoprawne metadane książki ({fields})", usage) from e
-        length = len(book.title) + len(book.subtitle)
-        if length > KDP_TITLE_MAX_CHARS:
-            raise _BadResponse(
-                f"tytuł i podtytuł mają razem {length} znaków "
-                f"(KDP: najwyżej {KDP_TITLE_MAX_CHARS})",
-                usage,
-            )
-        parts = description_parts_length(book)
-        if parts > KDP_DESCRIPTION_MAX_CHARS - FACTS_RESERVE_CHARS:
-            raise _BadResponse(
-                f"części opisu mają {parts} znaków ze znacznikami; z faktami przekroczą "
-                f"limit KDP {KDP_DESCRIPTION_MAX_CHARS}",
-                usage,
-            )
-        if html_problems and not last:
-            raise _BadResponse("niedozwolony HTML w opisie: " + ", ".join(html_problems), usage)
-
-        warnings: list[str] = []
-        if html_problems:
-            warnings.append("opis: usunięty niedozwolony HTML (" + ", ".join(html_problems) + ")")
-        market = self.config.markets.markets[spec.market]
-        book, changes = apply_spelling(book, market.spelling)
-        if changes:
-            counts = Counter(changes)
-            listed = ", ".join(f"{c} ({n}×)" if n > 1 else c for c, n in counts.items())
-            warnings.append(f"pisownia rynku {spec.market} w metadanych: {listed}")
-        return book, warnings + metadata_warnings(book, spec, self.config)
+        return checked_metadata(spec, self.config, raw, last, usage)
 
     def generate_more(
         self,

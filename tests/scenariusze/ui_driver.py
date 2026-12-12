@@ -11,6 +11,7 @@ generowane przez Streamlita ani położenie na stronie.
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from decimal import Decimal
@@ -33,7 +34,7 @@ from kdp_studio.cli import EXIT_CODES, ExitCode
 from kdp_studio.pipeline.book import find_page
 from kdp_studio.pipeline.plan import CALL_LABELS
 from kdp_studio.services.common import open_book
-from kdp_studio.ui import published
+from kdp_studio.ui import market_copy, published
 from kdp_studio.ui.aplus_tab import APLUS, TEXTS_EDIT, TEXTS_SAVE, text_key
 from kdp_studio.ui.book_limit import LIMIT_KEY
 from kdp_studio.ui.book_page import (
@@ -71,6 +72,7 @@ from tests.scenariusze.fakes import Fakes
 
 PAGE_TIMEOUT_S = 30
 STEP_TIMEOUT_S = 120
+LIST_OPEN_S = 2  # tyle czeka na pozycje listy, zanim kliknie ją ponownie
 IDLE = {"initial", "notRunning"}  # data-test-script-state bez trwającego przebiegu
 # Streamlit podmienia elementy przy każdym odświeżeniu strony, więc próbę trzeba powtórzyć.
 RETRY = (
@@ -174,8 +176,7 @@ class UiDriver(CliDriver):
     def _profile(self, name: str, key: str) -> None:
         """Profil z listy; pozycja ma postać „Nazwa · klucz”."""
         box = _css(FIELDS[name])
-        self._click(f"{box} [role=combobox]")
-        self._click("[role=option]", lambda option: option.text.endswith(f"· {key}"))
+        self._pick(f"{box} [role=combobox]", lambda option: option.text.endswith(f"· {key}"))
         # Wybrana pozycja to wartość pola wyszukiwania, a nie tekst elementu.
         chosen = f"{box} input"
         self._wait(
@@ -240,6 +241,30 @@ class UiDriver(CliDriver):
 
         return self._wait(outcome, "wynik zapisu publikacji")
 
+    def market_copy(self, market: str) -> Result:
+        """FR-29: „Kopia na inny rynek” w nagłówku książki, rynek, plan i potwierdzenie. Rynku
+        o tym samym języku nie ma na liście, co UI mówi zamiast błędu danych."""
+        self._open_book()
+        self._find(f"{_css(TABS_KEY)} [role=tab]")  # panel starego kroku jest przed kartami
+        self._close_old_result()
+        self._click(f"{_css(market_copy.OPEN_KEY)} button")
+        box = _css(market_copy.MARKET_KEY)
+        prefix = f"{market} ("
+        options = self._options(f"{box} [role=combobox]")
+        if not any(text.startswith(prefix) for text in options):
+            return Result(ExitCode.VALIDATION_ERROR, "\n".join(options))
+        self._pick(f"{box} [role=combobox]", lambda option: option.text.startswith(prefix))
+        self._wait(
+            lambda: (
+                (self._now(f"{box} input").get_attribute("value") or "").startswith(prefix) or None
+            ),
+            f"rynek {market}",
+        )
+        kind = market_copy.COPY
+        self._click(f"{_css(kind.key('plan'))} button")
+        self._click(f"{_css(kind.key('confirm'))} button")
+        return self._outcome()
+
     def make_aplus(self) -> Result:
         """UI-7: karta „A+ Content”: plan z kosztem i potwierdzenie."""
         self._fakes.answer("_AplusTexts", APLUS_TEXTS)
@@ -268,8 +293,7 @@ class UiDriver(CliDriver):
 
     def _select(self, box: str, text: str) -> None:
         """Pozycja listy wyboru o tekście `text`; wybrana to wartość pola wyszukiwania."""
-        self._click(f"{box} [role=combobox]")
-        self._click("[role=option]", lambda option: option.text == text)
+        self._pick(f"{box} [role=combobox]", lambda option: option.text == text)
         self._wait(
             lambda: (self._now(f"{box} input").get_attribute("value") or "") == text or None,
             f"{box}: {text}",
@@ -376,8 +400,7 @@ class UiDriver(CliDriver):
 
     def _choose(self, select: str, prefix: str) -> None:
         """Pozycja listy wielokrotnego wyboru, której tekst zaczyna się od `prefix`."""
-        self._click(f"{select} [role=combobox]")
-        self._click("[role=option]", lambda option: option.text.startswith(prefix))
+        self._pick(f"{select} [role=combobox]", lambda option: option.text.startswith(prefix))
         self._wait(lambda: prefix in self._now(select).text or None, f"wybrane: {prefix}")
 
     def _replace_text(self, field: WebElement, text: str) -> None:
@@ -429,8 +452,10 @@ class UiDriver(CliDriver):
     def book_price(self, market: str) -> Price:
         self._open_book()
         self._open_tab(PRICE_TAB)
-        self._click(f"{_css(MARKETS_KEY)} [role=combobox]")
-        self._click("[role=option]", lambda option: option.text.startswith(f"{market} ("))
+        self._pick(
+            f"{_css(MARKETS_KEY)} [role=combobox]",
+            lambda option: option.text.startswith(f"{market} ("),
+        )
 
         def read() -> re.Match[str] | None:
             if f"{market} (" not in self._now(_css(MARKETS_KEY)).text:
@@ -486,6 +511,45 @@ class UiDriver(CliDriver):
             return False
 
         self._wait(click, css)
+
+    def _list_opener(self, combobox: str) -> Callable[[], list[WebElement]]:
+        """Pozycje otwartej listy wyboru; zamkniętą otwiera. Odświeżenie strony po poprzedniej
+        zmianie potrafi zamknąć listę zaraz po kliknięciu, więc próba się powtarza."""
+        clicked: float | None = None
+
+        def options() -> list[WebElement]:
+            nonlocal clicked
+            found = self._all("[role=option]")
+            now = time.monotonic()
+            waiting = clicked is not None and now - clicked < LIST_OPEN_S
+            if not found and not waiting and self._idle():
+                field = self._now(combobox)
+                self._browser.execute_script(
+                    "arguments[0].scrollIntoView({block: 'center'})", field
+                )
+                field.click()
+                clicked = now
+            return found
+
+        return options
+
+    def _options(self, combobox: str) -> list[str]:
+        """Teksty pozycji listy wyboru; lista zostaje otwarta."""
+        options = self._list_opener(combobox)
+        return self._wait(lambda: [o.text for o in options()] or None, f"lista {combobox}")
+
+    def _pick(self, combobox: str, matches: Callable[[WebElement], bool]) -> None:
+        """Klika pierwszą pasującą pozycję listy wyboru."""
+        options = self._list_opener(combobox)
+
+        def pick() -> bool:
+            for option in options():
+                if option.is_displayed() and matches(option):
+                    option.click()
+                    return True
+            return False
+
+        self._wait(lambda: pick() or None, f"pozycja listy {combobox}")
 
     def _wait[T](
         self, ready: Callable[[], T | None], what: str, timeout_s: float = PAGE_TIMEOUT_S

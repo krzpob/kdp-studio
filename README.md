@@ -232,7 +232,7 @@ Program liczy koszt każdego wywołania API z tokenów zwracanych przez API i ce
 uv run kdp-studio images output/<książka> --max-cost 10
 ```
 
-Zanim zapłacisz, sprawdź plan: `--plan` w `ideas` (nowa książka albo `--redo`), `images`, `belongs-to`, `front-matter`, `cover` i `aplus` wypisuje, co krok zrobi (pomysły z weryfikacją, strony do wygenerowania i dlaczego, strony wstępne, części okładki, teksty i kolumny A+) i ile to może kosztować. Nie wywołuje API, nie potrzebuje klucza i nie zmienia żadnego pliku książki; robi te same kontrole co krok, więc błąd w opcjach widać od razu. Koszt ma dwie liczby: bez ponowień (każda grafika udaje się za pierwszym razem) i górną granicę z ponowieniami po odrzuceniu przez QA. Plan pokazuje też, ile książka już wydała, i ostrzega, gdy górna granica przekracza limit. `--json` daje ten sam plan jako JSON (dla UI).
+Zanim zapłacisz, sprawdź plan: `--plan` w `ideas` (nowa książka albo `--redo`), `images`, `belongs-to`, `front-matter`, `cover`, `aplus` i `market-copy` wypisuje, co krok zrobi (pomysły z weryfikacją, strony do wygenerowania i dlaczego, strony wstępne, części okładki, teksty i kolumny A+) i ile to może kosztować. Nie wywołuje API, nie potrzebuje klucza i nie zmienia żadnego pliku książki; robi te same kontrole co krok, więc błąd w opcjach widać od razu. Koszt ma dwie liczby: bez ponowień (każda grafika udaje się za pierwszym razem) i górną granicę z ponowieniami po odrzuceniu przez QA. Plan pokazuje też, ile książka już wydała, i ostrzega, gdy górna granica przekracza limit. `--json` daje ten sam plan jako JSON (dla UI).
 
 ```bash
 uv run kdp-studio ideas --theme "Dinozaury" --age przedszkole --style kawaii --plan
@@ -277,6 +277,25 @@ Od tej chwili program pilnuje, żeby pliki nie rozjechały się z tym, co widzi 
 
 W tabeli porównawczej A+ (`aplus.comparison`) wystarczy katalog opublikowanej książki; ASIN program bierze z jej manifestu.
 
+### Kopia na inny rynek (FR-29)
+
+Gotową książkę wydasz w innym języku bez płacenia drugi raz za grafiki:
+
+```bash
+uv run kdp-studio market-copy output/<książka> --market DE --plan   # co powstanie i koszt, bez API
+uv run kdp-studio market-copy output/<książka> --market DE
+```
+
+Powstaje osobna książka w katalogu z przyrostkiem rynku (np. `…_de`), obok oryginału albo w `--output-dir`. Oryginał się nie zmienia.
+
+- **Od nowa, jednym wywołaniem modelu tekstowego:** tytuł, podtytuł i 7 słów kluczowych napisane dla kupujących na nowym rynku (nie tłumaczenie). Opis KDP i teksty A+ są przetłumaczone.
+- **Z oryginału, bez kosztu:** strony do kolorowania, grafiki stron wstępnych, okładki i A+. Program rysuje na nich od nowa tylko teksty w języku rynku, składa `interior.pdf` i liczy cenę.
+- **Do uzupełnienia:** tabela porównawcza A+ (książki z nowego rynku).
+
+Przed publikacją przeczytaj teksty: napisał je model. Kopia ma własny koszt, limit (`--max-cost`) i ASIN (`kdp-studio published`).
+
+Rynek musi mieć inny język niż oryginał. Książkę z US KDP sprzedaje też w UK, Kanadzie i Australii, więc kopia na te rynki byłaby duplikatem i program ją odrzuca. Potrzebne są też znaki w czcionce i tłumaczenia stron wstępnych w `config/markets.yaml`. Kopia bez okładki albo A+, których nie udało się złożyć, kończy się kodem 2 i mówi, jak je dokończyć.
+
 ### Interfejs w przeglądarce (FR-25)
 
 Interfejs w Streamlit jest w dodatku `ui`, który instalujesz osobno:
@@ -308,6 +327,8 @@ Na stronie książki są też dwie karty z akcjami:
 Strony do ponownego wygenerowania zaznaczysz w galerii (pole „Wygeneruj ponownie”), a grafiki kolumn A+ na karcie A+ Content. Nad galerią pojawi się wtedy ramka z opcjami QA i jakości. „Pokaż plan i koszt” pokazuje, co powstanie, szacowany koszt oraz wydatki i limit książki, nic jeszcze nie płacąc. Krok rusza dopiero po „Potwierdź”, tak jak `kdp-studio images --redo …` albo `kdp-studio aplus --redo-feature …`. Próby odrzucone przez QA i odłożone grafiki kolumn widać pod każdą stroną i kolumną.
 
 **Opublikowana książka:** przycisk „Opublikowano” w nagłówku książki otwiera formularz z ASIN-em, ISBN-em i datą (jak `kdp-studio published`). Potem nagłówek pokazuje „w sprzedaży” z linkiem do strony produktu oraz przyciski „Popraw” i „Cofnij oznaczenie”. Tytuł i podtytuł w formularzu metadanych są wtedy tylko do odczytu, a składanie z innym drukiem i nowa okładka wymagają zaznaczenia „Zmieniam mimo publikacji”. Tabela porównawcza A+ to wybór z opublikowanych książek, bez wpisywania ASIN-ów.
+
+**Kopia na inny rynek:** przycisk w nagłówku gotowej książki robi to samo co `kdp-studio market-copy`: wybierasz rynek, oglądasz plan z kosztem i potwierdzasz. Po zakończeniu otworzy się strona kopii.
 
 Do listy wraca link „Wszystkie książki”. Inną książkę otworzysz też z pola po lewej albo w adresie: `/ksiazka?book=<nazwa katalogu>`. UI działa tylko na Twoim komputerze (`127.0.0.1`) i nie wysyła statystyk do twórców Streamlita. Samo `uv sync`, bez `--extra ui`, usuwa dodatek. Plan kolejnych etapów jest w [`docs/ui.md`](docs/ui.md).
 

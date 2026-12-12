@@ -41,6 +41,7 @@ from kdp_studio.ui.front_tab import front_boxes
 from kdp_studio.ui.ideas_tab import IDEAS_TAB, ideas_tab, metadata_editor
 from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, plain
 from kdp_studio.ui.launch import UiArgs
+from kdp_studio.ui.market_copy import copy_box, copy_button, copy_progress, source_caption
 from kdp_studio.ui.media import inline_images, thumbnail
 from kdp_studio.ui.price_tab import price_tab
 from kdp_studio.ui.published import published_header, published_result
@@ -78,6 +79,8 @@ def book_page(args: UiArgs, books: st.Page) -> None:
     if name is None:
         return
     path = args.output_dir / name
+    if copy_progress(path, BOOK_PARAM):  # FR-29: ta sesja robi kopię tej książki
+        return
     run = step_runner().run_of(path)
     # Przed odczytem stanu: gdy krok skończy się w trakcie rysowania, strona ma stary stan,
     # więc musi dalej pokazywać trwający krok, a odświeży ją dopiero panel kroku.
@@ -163,6 +166,7 @@ def _header(state: BookState, running: bool) -> None:
     st.title(plain(manifest.input.theme if state.ideas is None else state.ideas.book.title))
     theme = plain(f"{state.path.name} · temat: {manifest.input.theme}")
     st.markdown(f"{badge(BOOK_STATUS[manifest.status])} {theme}")
+    source_caption(state)  # FR-29
     if state.busy and not running:
         st.info(
             "Na tej książce pracuje teraz inne uruchomienie KDP Studio. Odśwież stronę później. "
@@ -184,7 +188,9 @@ def _header(state: BookState, running: bool) -> None:
         ):
             limit_editor(state, state.busy or running)
         published_header(state, state.busy or running)  # FR-28 (UI-8)
+        copy_button(state, state.busy or running)  # FR-29
     published_result(state)
+    copy_box(state, state.busy or running)
     for line in state.ideas_errors:
         st.error(plain(line))
     if state.warnings:

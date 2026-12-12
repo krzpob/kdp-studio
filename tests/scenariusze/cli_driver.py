@@ -16,7 +16,7 @@ from kdp_studio.cli import ExitCode, main
 from kdp_studio.pipeline.aplus import APLUS_DIR, TEXTS_FILE
 from kdp_studio.pipeline.interior import INTERIOR_FILE
 from kdp_studio.pipeline.listing import DESCRIPTION_FILE
-from kdp_studio.pipeline.manifest import Manifest, ManifestWriter, sha256_bytes
+from kdp_studio.pipeline.manifest import MANIFEST_FILE, Manifest, ManifestWriter, sha256_bytes
 from kdp_studio.pipeline.output import IDEAS_FILE
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from kdp_studio.pipeline.plan import CALL_LABELS
@@ -106,17 +106,23 @@ def cover_thumb_px(book: Path, manifest: Manifest) -> int | None:
         return int(img.width)
 
 
-def keywords_of(book: Path) -> tuple[str, ...]:
+def metadata_of(book: Path) -> dict[str, Any]:
     path = book / IDEAS_FILE
     if not path.is_file():
-        return ()
-    return tuple(json.loads(path.read_text(encoding="utf-8"))["book"]["keywords"])
+        return {}
+    data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))["book"]
+    return data
 
 
 def aplus_headline(manifest: Manifest) -> str | None:
     """Nagłówek modułu z okładkami, który zapisał ostatni krok A+."""
     header = None if manifest.aplus is None else manifest.aplus.texts.header_fan
     return None if header is None else header.headline
+
+
+def _is_copy(book: Path) -> bool:
+    path = book / MANIFEST_FILE
+    return path.is_file() and json.loads(path.read_text(encoding="utf-8"))["source"] is not None
 
 
 class CliDriver:
@@ -230,6 +236,9 @@ class CliDriver:
     def mark_published(self, asin: str) -> Result:
         return self._run("published", str(self._book_dir()), "--asin", asin)
 
+    def market_copy(self, market: str) -> Result:
+        return self._run("market-copy", str(self._book_dir()), "--market", market)
+
     def new_keywords(self) -> Result:
         self._fakes.answer("_LLMKeywords", {"keywords": keyword_entries(NEW_KEYWORDS)})
         return self._run("keywords", str(self._book_dir()))
@@ -260,8 +269,16 @@ class CliDriver:
 
     def book_state(self) -> BookState | None:
         book = self._find_book()
-        if book is None:
-            return None
+        return None if book is None else self._state_of(book)
+
+    def copy_state(self) -> BookState | None:
+        copies = [book for book in self._books() if _is_copy(book)]
+        if len(copies) > 1:
+            raise RuntimeError(f"scenariusz ma więcej niż jedną kopię: {copies}")
+        return self._state_of(copies[0]) if copies else None
+
+    def _state_of(self, book: Path) -> BookState:
+        metadata = metadata_of(book)
         manifest = ManifestWriter.load(book).manifest
         interior = book / INTERIOR_FILE
         return BookState(
@@ -286,7 +303,8 @@ class CliDriver:
             cover_thumb_px=cover_thumb_px(book, manifest),
             aplus_headline=aplus_headline(manifest),
             published_asin=None if manifest.published is None else manifest.published.asin,
-            keywords=keywords_of(book),
+            keywords=tuple(metadata.get("keywords", ())),
+            title=metadata.get("title"),
         )
 
     def api_calls(self) -> int:
@@ -299,8 +317,12 @@ class CliDriver:
         self._last_stdout = captured.out
         return Result(code, captured.out + captured.err)
 
+    def _books(self) -> list[Path]:
+        return [p for p in OUTPUT_DIR.iterdir() if p.is_dir()] if OUTPUT_DIR.is_dir() else []
+
     def _find_book(self) -> Path | None:
-        books = [p for p in OUTPUT_DIR.iterdir() if p.is_dir()] if OUTPUT_DIR.is_dir() else []
+        """Książka scenariusza; kopię na inny rynek (FR-29) zwraca `copy_state()`."""
+        books = [book for book in self._books() if not _is_copy(book)]
         if len(books) > 1:
             raise RuntimeError(f"scenariusz ma więcej niż jedną książkę: {books}")
         return books[0] if books else None
