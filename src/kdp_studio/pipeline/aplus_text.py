@@ -241,11 +241,15 @@ A+ editor.
 # Zasady i limity pól: wspólne z tłumaczeniem tekstów na inny rynek (FR-29).
 APLUS_RULES = """Amazon A+ rules (strict, a breach gets the content rejected):
 - No time pressure or novelty: no words like "now", "new", "latest", "yet", "just released".
-- No holidays or seasons as a date or a reason to buy: never "gift", "holiday gift", "stocking
-  stuffer", "in time for Christmas", "before Easter", "holidays", "holiday season". A holiday may
-  appear only as the subject of the pictures (e.g. "Christmas scenes with Santa and reindeer").
-- No claims or awards: no "perfect", "best", "ultimate", "must-have", "#1", "top-rated",
-  "bestseller", no guarantees, no "recommended by", "approved", "tested".
+- No holidays or seasons as a date or a reason to buy: never "holiday gift", "Christmas gift",
+  "stocking stuffer", "in time for Christmas", "before Easter", "holidays", "holiday season". A
+  holiday may appear only as the subject of the pictures (e.g. "Christmas scenes with Santa and
+  reindeer").
+- No claims or awards: no "perfect", "ideal", "best", "ultimate", "must-have", "#1", "top-rated",
+  "bestseller", no guarantees, no "recommended by", "approved", "tested". Never "the best gift
+  for ...", "the perfect present for ...", "the best buy for ..." (any occasion: a holiday,
+  a birthday, vacation). Saying plainly that the book can be a gift is fine, without a
+  superlative and without a holiday.
 - No prices, discounts, "free", "bonus", "buy now", "add to cart", shipping or Kindle.
 - No references to customer reviews, ratings or other products.
 - Describe only what the book really contains; do not invent page counts or features.

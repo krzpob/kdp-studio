@@ -116,6 +116,9 @@ def test_fact_lines_follow_the_book(repo_config: AppConfig) -> None:
     ]
     pl = front_texts(repo_config, "PL").listing
     assert fact_lines(FACTS, pl)[1] == "Duży format 21,6 × 21,6 cm, biały papier"
+    it, es = (front_texts(repo_config, m).listing for m in ("IT", "ES"))  # #142
+    assert fact_lines(FACTS, it)[1] == "Formato grande 21,6 × 21,6 cm, carta bianca"
+    assert fact_lines(FACTS, es)[1] == "Formato grande 21,6 × 21,6 cm, papel blanco"
 
 
 def test_uk_spelling_in_facts(repo_config: AppConfig) -> None:

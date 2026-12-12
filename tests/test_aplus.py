@@ -359,6 +359,69 @@ def test_polish_holiday_as_occasion(repo_config: AppConfig) -> None:
     assert banned_hits(["Kolorowanka z Mikołajem i reniferami"], banned) == []
 
 
+@pytest.mark.parametrize(
+    ("lang", "text", "hit"),
+    [
+        ("it", "Libro da colorare con Babbo Natale e le renne", None),
+        ("it", "Idea regalo per Natale", "święto"),
+        ("it", "Ordina prima della Befana", "święto"),
+        ("it", "Solo fino a Natale", "święto"),
+        ("it", "Ordina in tempo per la Befana", "święto"),
+        ("it", "Disegni con la Befana e le calze", None),
+        ("it", "Il migliore libro da colorare", "przechwałka"),
+        ("it", "Un libro migliore per la sera", None),
+        ("it", "Spedizione gratuita", "sprzedaż"),
+        ("es", "Libro para colorear con los Reyes Magos y sus camellos", None),
+        ("es", "Regalo de Reyes para niños", "święto"),
+        ("es", "Pide antes de Navidad", "święto"),
+        ("es", "Solo hasta Navidad", "święto"),
+        ("es", "Pídelo a tiempo para Reyes", "święto"),
+        ("es", "El mejor libro para colorear", "przechwałka"),
+        ("es", "Envío gratis", "sprzedaż"),
+    ],
+)
+def test_italian_and_spanish_banned_phrases(
+    repo_config: AppConfig, lang: str, text: str, hit: str | None
+) -> None:
+    hits = banned_hits([text], repo_config.markets.aplus_texts[lang].banned)  # #142
+    if hit is None:
+        assert hits == []
+    else:
+        assert any(h.startswith(hit) for h in hits), hits
+
+
+@pytest.mark.parametrize(
+    ("lang", "text", "banned"),
+    [
+        ("en", "The best gift for Christmas", True),
+        ("en", "Best buy for summer vacation", True),
+        ("en", "The ideal birthday present", True),
+        ("en", "A gift idea for young artists", False),
+        ("pl", "Najlepszy prezent na święta", True),
+        ("pl", "Najlepszy zakup na wakacje", True),
+        ("pl", "Idealny prezent na urodziny", True),
+        ("pl", "Sprawdzi się jako prezent", False),
+        ("pl", "Dobry pomysł na prezent dla małej artystki", False),
+        ("de", "Das beste Geschenk zu Weihnachten", True),
+        ("de", "Ideales Geschenk zum Geburtstag", True),
+        ("de", "Ein schönes Geschenk für kleine Künstler", False),
+        ("it", "Il miglior regalo per Natale", True),
+        ("it", "Il regalo ideale per il compleanno", True),
+        ("it", "Può essere un bel regalo", False),
+        ("es", "El mejor regalo para Navidad", True),
+        ("es", "Su mejor regalo de cumpleaños", True),
+        ("es", "El regalo ideal de cumpleaños", True),
+        ("es", "Puede ser un bonito regalo", False),
+    ],
+)
+def test_gift_only_without_superlative(
+    repo_config: AppConfig, lang: str, text: str, banned: bool
+) -> None:
+    """„Najlepszy prezent na …” jest zakazany przy każdej okazji; sam prezent przechodzi."""
+    hits = banned_hits([text], repo_config.markets.aplus_texts[lang].banned)
+    assert bool(hits) is banned, hits
+
+
 def test_limits_clip_and_drop_facts(repo_config: AppConfig) -> None:
     limits = repo_config.settings.aplus.limits
     copy = AplusCopy(
