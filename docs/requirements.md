@@ -108,7 +108,7 @@ Wynik MVP to **jeden katalog** z grafikami i plikami metadanych. Każda grafika 
 | D4 | **Jedno wywołanie API = jedna grafika** | Doświadczenie z ChatGPT: proszony o serię model zaczyna generować „zestawy” (siatki, kolaże). Wywołania API są bezstanowe, więc problem znika, a spójność serii zapewnia wspólny blok stylu w promptach. |
 | D5 | **Pomysły na strony w jednym wywołaniu LLM** | Model widzi całą listę naraz i pilnuje, żeby sceny się nie powtarzały. Generuje też ok. 20% zapasu na strony odrzucone przez QA. |
 | D6 | **Wektoryzacja (potrace), a potem render do 300 DPI** | Modele zwracają ok. 1–1.5k px, a strona potrzebuje 2550+ px. Wektoryzacja daje idealnie ostre linie, czego zwykły upscale nie zapewnia. |
-| D7 | **Formaty: `letter` (8.5"×11", pion) i `square` (8.5"×8.5")** | Dwa najpopularniejsze formaty kolorowanek na KDP. Formatów poziomych KDP nie obsługuje w tym rozmiarze. |
+| D7 | **Formaty: `letter` (8.5"×11", pion), `square` (8.5"×8.5") i `a4` (8.27"×11.69", 21×29,7 cm, pion)** | Letter i kwadrat to najpopularniejsze formaty kolorowanek na KDP w USA; A4 jest standardowym formatem KDP i częstym na rynkach europejskich (np. kolorowanki na amazon.it). Formatów poziomych KDP nie obsługuje w tym rozmiarze. KDP drukuje letter i kwadrat do 590 stron, A4 do 780 (czarny druk, biały papier; `max_pages_in_book`). |
 | D8 | **Druk jednostronny** (grafika, potem pusta strona), od FR-22 domyślny, z opcją dwustronnego | Standard w kolorowankach, bo kredki i flamastry nie przebijają na następną grafikę. Wpływa na liczenie stron (FR-02). |
 | D9 | **PDF wnętrza składa program** (FR-22); wcześniej Canva | W MVP wnętrze składało się ręcznie w Canvie z pełnych stron PNG (Canva przyjmuje SVG tylko do 3 MB, 150–200 px szerokości i w profilu SVG 1.1, a gęsty line art z potrace przekracza te limity, więc dostaje PNG). Od FR-22 program pisze gotowy `interior.pdf` ze stronami wstępnymi (FR-23) i pustymi stronami. Strony PNG i `canva.md` zostają jako ręczna droga. |
 | D10 | **Geometria okładki liczona wzorami KDP**, nie odczytywana z szablonu przez LLM (FR-15) | Wymiary wynikają jednoznacznie z formatu i liczby stron (oprawa, papier i druk są stałe, FR-15), a pomyłka w jednej cyfrze odrzuca plik. Szablon KDP służy tylko do kontroli i podglądu, odczytywany deterministycznie po kolorach pikseli. Tekst na okładce wpisuje program, model obrazu rysuje tylko ilustracje. |
@@ -144,6 +144,7 @@ Parametry techniczne opisuje sekcja 9. Wszystkie parametry można też podać w 
 - Program liczy `pages_in_book = pages * 2 + front_matter_pages` (od FR-22: `front_matter_pages + pages × 2` przy druku jednostronnym albo `× 1` przy dwustronnym, zaokrąglone w górę do parzystej, a `front_matter_pages` wynika z FR-23; dotąd druk jednostronny, `front_matter_pages` z konfiguracji, domyślnie 2: strona tytułowa i „This book belongs to…”).
 - Jeśli `pages_in_book < 24` (minimum KDP dla paperbacka), program pokazuje ostrzeżenie z minimalną poprawną liczbą grafik. Z flagą `--strict` kończy się błędem.
 - Jeśli `pages_in_book` przekracza ostatni próg tabeli marginesów KDP (sekcja 7.4), program kończy się błędem walidacji.
+- Jeśli `pages_in_book` przekracza limit stron formatu (`max_pages_in_book` w profilu, sekcja 7.3: letter i kwadrat 590, A4 780), program kończy się błędem walidacji. Ta sama kontrola działa przy zmianie trybu druku w `finalize` (FR-22) i w `price` (FR-16).
 
 ### ✅ FR-03: Generowanie pomysłów i metadanych książki
 - **Jedno** wywołanie LLM ze strukturyzowanym wyjściem (JSON Schema lub structured outputs).
@@ -755,7 +756,7 @@ Program liczy koszt druku, cenę minimalną i tantiemy z tabel KDP i podpowiada 
 - Dane rynków są w `config/markets.yaml` (FR-19), który przepisuje dwie strony pomocy KDP. Każdy rynek ma źródło i datę sprawdzenia (`checked`):
   - **koszt druku** paperback, czarny atrament, papier biały: dla formatu regularnego i dużego, dla każdego rynku: koszt stały dla krótkich książek (24–110 stron, na Amazon.com.au 24–108) oraz koszt stały + koszt za stronę powyżej tego progu;
   - **progi tantiemy:** stawka 50% do ceny progowej włącznie, 60% od następnej ceny, plus cena maksymalna.
-- Format jest **duży**, gdy ma ponad 6.12" szerokości albo ponad 9" wysokości. Oba nasze formaty (letter i kwadrat 8.5") są duże.
+- Format jest **duży**, gdy ma ponad 6.12" szerokości albo ponad 9" wysokości. Wszystkie nasze formaty (letter, kwadrat 8.5" i A4) są duże.
 - Program nie pobiera tych stron automatycznie. Gdy dane mają ponad `stale_after_days` dni (domyślnie 180), pokazuje ostrzeżenie z linkami do aktualizacji.
 
 **Obliczenia**
@@ -1864,7 +1865,17 @@ square:            # 8.5" × 8.5"
   aspect: "1:1"
   safe_margin_in: 0.5
   composition_hint: "centered composition, one clear focal point (a character, a small group or a concentric design), main subjects fully inside the image, not cut off by the edges"
+a4:                # 8.27" × 11.69" (21 × 29,7 cm), pion
+  trim_in: [8.27, 11.69]
+  dpi: 300
+  page_px: [2481, 3507]
+  aspect: "17:24"         # 1088×1536 u OpenAI; A4 ma 1:1,414
+  safe_margin_in: 0.5
+  max_pages_in_book: 780
+  composition_hint: "vertical composition, main subjects fill most of the portrait frame, fully inside the image, not cut off by the edges"
 ```
+
+Każdy profil ma `max_pages_in_book`, limit stron KDP dla formatu przy czarnym druku na białym papierze (letter i kwadrat 590, A4 780). FR-02 zgłasza błąd, gdy książka go przekracza; bez pola obowiązuje tylko tabela marginesów (7.4).
 
 Bez spadu (bleed): grafika zawsze mieści się w obszarze bezpiecznym na białym tle.
 

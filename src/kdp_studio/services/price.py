@@ -256,7 +256,9 @@ def _planned_book(config: AppConfig, request: PriceRequest, progress: Progress) 
         single_sided=bool(inp.single_sided),
         market=inp.market,
     )
-    errors, warnings = check_page_count(book.images, book.front, book.single_sided, config)
+    errors, warnings = check_page_count(
+        book.images, book.front, book.single_sided, config, book.format
+    )
     if errors:
         raise DataError(errors)
     warn(progress, warnings)
