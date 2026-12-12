@@ -41,6 +41,7 @@ from kdp_studio.providers.retry import RetryPolicy, call_with_retries
 SIZES: dict[str, str] = {
     "1:1": "1024x1024",
     "3:4": "1152x1536",
+    "17:24": "1088x1536",  # A4 (1:1,414)
     "4:3": "1536x1152",
     "2:3": "1024x1536",
     "3:2": "1536x1024",

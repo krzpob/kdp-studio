@@ -8,7 +8,7 @@ import httpx2
 import openai
 import pytest
 
-from kdp_studio.config import ConfigError
+from kdp_studio.config import AppConfig, ConfigError
 from kdp_studio.providers.base import ImageRequest, ProviderError, Usage, png_dimensions
 from kdp_studio.providers.fake import make_png
 from kdp_studio.providers.openai_image import SIZES, OpenAIImageProvider
@@ -306,3 +306,12 @@ def test_rejected_mask_and_input_fidelity_are_dropped_and_remembered() -> None:
     _outpaint(provider)
     assert isinstance(images.calls[3]["mask"], openai.Omit)
     assert isinstance(images.calls[3]["input_fidelity"], openai.Omit)
+
+
+def test_every_format_has_an_openai_size(repo_config: AppConfig) -> None:
+    """Każdy profil formatu (też A4, 17:24) ma rozmiar obrazu u OpenAI, a proporcje rozmiaru
+    różnią się od strony najwyżej o 3% (letter z 3:4: 2,9%); resztę wyrównuje FR-06."""
+    for key, fmt in repo_config.formats.items():
+        width, height = (int(v) for v in SIZES[fmt.aspect].split("x"))
+        page = fmt.trim_in[0] / fmt.trim_in[1]
+        assert abs(width / height - page) / page < 0.03, key

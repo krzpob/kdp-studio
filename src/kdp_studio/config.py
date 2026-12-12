@@ -110,6 +110,7 @@ class FormatProfile(_Strict):
     aspect: Annotated[str, Field(pattern=r"^\d+:\d+$")]
     safe_margin_in: Annotated[float, Field(ge=0)]
     composition_hint: str
+    max_pages_in_book: Annotated[int, Field(gt=0)] | None = None  # limit KDP dla formatu
 
     @model_validator(mode="after")
     def _page_px_matches_trim(self) -> Self:

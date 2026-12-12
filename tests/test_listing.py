@@ -195,3 +195,9 @@ def test_finalize_writes_description_for_an_old_book(tmp_path: Path) -> None:
     assert main(["finalize", str(BOOK_DIR)]) == ExitCode.OK
     html = (BOOK_DIR / "description.html").read_text(encoding="utf-8")
     assert "<p>Big, friendly dinosaurs for little hands Simple" in html
+
+
+def test_a4_facts_in_centimetres(repo_config: AppConfig) -> None:
+    a4 = BookFacts(30, True, repo_config.formats["a4"].trim_in, "title", False, False)
+    pl = front_texts(repo_config, "PL").listing
+    assert fact_lines(a4, pl)[1] == "Duży format 21 × 29,7 cm, biały papier"
