@@ -47,13 +47,13 @@ def test_defaults_are_letter_and_30_pages(capsys: pytest.CaptureFixture[str]) ->
 
 
 def test_validation_errors_exit_1_and_go_to_stderr(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["generate", "--age", "x", "--format", "a4"]) == ExitCode.VALIDATION_ERROR
+    assert main(["generate", "--age", "x", "--format", "a5"]) == ExitCode.VALIDATION_ERROR
     out, err = capsys.readouterr()
     assert out == ""
     assert "Błąd: --theme" in err
     assert "Błąd: --age: nieznana wartość 'x'" in err
     assert "Błąd: --style: parametr wymagany" in err
-    assert "Dozwolone wartości: letter, square" in err
+    assert "Dozwolone wartości: a4, letter, square" in err
 
 
 def test_kdp_minimum_warning_keeps_exit_ok(capsys: pytest.CaptureFixture[str]) -> None:

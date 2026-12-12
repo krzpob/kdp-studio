@@ -230,7 +230,9 @@ def _set_sided(
     data = writer.manifest.input
     if single_sided is None or single_sided == data.single_sided:
         return
-    errors, warnings = check_page_count(data.pages, data.front_matter_pages, single_sided, config)
+    errors, warnings = check_page_count(
+        data.pages, data.front_matter_pages, single_sided, config, data.format
+    )
     errors += sided_errors(writer.manifest, force=force)
     if errors:
         raise DataError(errors)

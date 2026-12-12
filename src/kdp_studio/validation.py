@@ -46,10 +46,11 @@ def min_pages_for_kdp(front_matter_pages: int, single_sided: bool = True) -> int
 
 
 def check_page_count(
-    pages: int, front: int, single_sided: bool, config: AppConfig
+    pages: int, front: int, single_sided: bool, config: AppConfig, fmt: str | None = None
 ) -> tuple[list[str], list[str]]:
-    """FR-02: błędy i ostrzeżenia o liczbie stron książki (minimum KDP, tabela marginesów).
-    Komunikat o minimum zwraca jako ostrzeżenie; `--strict` robi z niego błąd."""
+    """FR-02: błędy i ostrzeżenia o liczbie stron książki (minimum KDP, tabela marginesów,
+    limit stron formatu `fmt`). Komunikat o minimum zwraca jako ostrzeżenie; `--strict` robi
+    z niego błąd."""
     errors: list[str] = []
     warnings: list[str] = []
     total = pages_in_book(pages, front, single_sided)
@@ -64,7 +65,14 @@ def check_page_count(
             f"Ustaw --pages na co najmniej {min_pages_for_kdp(front, single_sided)}"
         )
     max_pages = config.settings.kdp_margins.max_pages
-    if total > max_pages:
+    profile = config.formats.get(fmt) if fmt is not None else None
+    format_max = profile.max_pages_in_book if profile is not None else None
+    if format_max is not None and format_max < max_pages and total > format_max:
+        errors.append(
+            f"--pages: książka miałaby {plural(total, 'stronę', 'strony', 'stron')}, a KDP "
+            f"drukuje format {fmt} do {format_max} stron"
+        )
+    elif total > max_pages:
         errors.append(
             f"--pages: książka miałaby {plural(total, 'stronę', 'strony', 'stron')}, a tabela "
             f"marginesów KDP (kdp_margins w settings.yaml) kończy się na {max_pages}"
@@ -249,7 +257,7 @@ def validate_book_spec(
     if single_sided is None:
         single_sided = config.settings.interior.single_sided
     if pages_ok:
-        count_errors, count_warnings = check_page_count(pages, front, single_sided, config)
+        count_errors, count_warnings = check_page_count(pages, front, single_sided, config, format)
         if scenes:  # liczbę grafik zmienia się wtedy w pliku scen, nie w --pages
             count_errors = [e.replace("--pages:", "--scenes:", 1) for e in count_errors]
             count_warnings = [

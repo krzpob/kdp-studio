@@ -24,7 +24,7 @@ def test_repo_config_is_valid(repo_config: AppConfig) -> None:
         "nastolatki",
         "dorosli",
     ]
-    assert set(repo_config.formats) == {"letter", "square"}
+    assert set(repo_config.formats) == {"letter", "square", "a4"}
     assert repo_config.settings.front_matter.pages == 4  # FR-23: z instrukcją
 
 

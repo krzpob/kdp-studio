@@ -27,7 +27,7 @@
 #
 # Ceny: paperback, czarny atrament, papier biały, z dwóch stron pomocy KDP (sources). Koszt druku
 # to koszt stały do fixed_only_max_pages stron, potem fixed + strony × per_page. Format jest duży
-# (large), gdy ma ponad 6.12" szerokości albo ponad 9" wysokości (oba nasze formaty są duże).
+# (large), gdy ma ponad 6.12" szerokości albo ponad 9" wysokości (wszystkie nasze formaty są duże).
 # Stawka tantiemy: 50% do rate_50_max_price włącznie, 60% od rate_60_min_price. candidate_prices
 # to ceny netto pokazywane w tabeli tantiem `kdp-studio price` (FR-16) obok ceny minimalnej i
 # progów; vat: true, gdy Amazon dolicza VAT do ceny z KDP (klient płaci więcej). Przed publikacją

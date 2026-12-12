@@ -49,7 +49,7 @@ def test_valid_input(repo_config: AppConfig) -> None:
     [
         ("age", "niemowleta", "przedszkole, wczesnoszkolne, szkolne, nastolatki, dorosli"),
         ("style", "pixel-art", "kawaii, cartoon, realistic"),
-        ("format", "a4", "letter, square"),
+        ("format", "a5", "letter, square, a4"),
     ],
 )
 def test_unknown_profile_lists_allowed_values(
@@ -200,3 +200,25 @@ def test_book_above_kdp_margin_table_is_an_error(repo_config: AppConfig) -> None
         "--pages: książka miałaby 152 strony, a tabela marginesów KDP "
         "(kdp_margins w settings.yaml) kończy się na 150"
     )
+
+
+@pytest.mark.parametrize(
+    ("fmt", "pages", "error"),
+    [
+        ("letter", 293, None),  # 2 + 586 = 588 stron
+        ("letter", 295, "KDP drukuje format letter do 590 stron"),
+        ("a4", 295, None),  # 592 stron: A4 KDP drukuje do 780
+        ("a4", 390, "KDP drukuje format a4 do 780 stron"),
+    ],
+)
+def test_format_page_limit(repo_config: AppConfig, fmt: str, pages: int, error: str | None) -> None:
+    """Limit stron KDP zależy od formatu: letter i kwadrat 590, A4 780 (czarny druk, biały
+    papier); `--pages` ma osobny limit, więc test podnosi go w ustawieniach."""
+    from kdp_studio.validation import check_page_count
+
+    errors, _ = check_page_count(pages, 2, True, repo_config, fmt)
+    if error is None:
+        assert errors == []
+    else:
+        [message] = errors
+        assert message.endswith(error)

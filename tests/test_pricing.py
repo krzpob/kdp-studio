@@ -48,6 +48,7 @@ def test_our_formats_are_large_trim() -> None:
     large = LargeTrim(width_over_in=6.12, height_over_in=9.0)
     assert trim_class((8.5, 11.0), large) == "large"
     assert trim_class((8.5, 8.5), large) == "large"
+    assert trim_class((8.27, 11.69), large) == "large"  # A4
     assert trim_class((6.0, 9.0), large) == "regular"
 
 

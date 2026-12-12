@@ -8,6 +8,9 @@
 #   aspect           – proporcja przekazywana adapterowi ImageProvider (FR-05)
 #   safe_margin_in   – nasz minimalny margines (wygoda kolorowania); musi być ≥ kdp_margins.outside_min_in
 #   composition_hint – fragment promptu obrazu (FR-04), po angielsku
+#   max_pages_in_book – limit stron KDP dla formatu (czarny druk, biały papier); bez pola tylko
+#                      tabela marginesów (kdp_margins). Źródło: KDP „Set Trim Size, Bleed, and
+#                      Margins”, https://kdp.amazon.com/help/topic/GVBQ3CMEQW3W2VL6 (12.12.2026)
 #
 # Margines przy grzbiecie zależy od liczby stron książki, nie od formatu, więc jest w
 # settings.yaml (kdp_margins, spec §7.4). Strona ma margines symetryczny (FR-06):
@@ -23,6 +26,7 @@ letter:            # 8.5" × 11", pion
   page_px: [2550, 3300]
   aspect: "3:4"
   safe_margin_in: 0.5     # nasz minimalny margines (wygoda kolorowania); KDP wymaga ≥ 0.25"
+  max_pages_in_book: 590
   composition_hint: "vertical composition, main subjects fill most of the portrait frame, fully inside the image, not cut off by the edges"
 
 square:            # 8.5" × 8.5"
@@ -33,4 +37,16 @@ square:            # 8.5" × 8.5"
   page_px: [2550, 2550]
   aspect: "1:1"
   safe_margin_in: 0.5
+  max_pages_in_book: 590
   composition_hint: "centered composition, one clear focal point (a character, a small group or a concentric design), main subjects fully inside the image, not cut off by the edges"
+
+a4:                # 8.27" × 11.69" (21 × 29,7 cm), pion; standard KDP, popularny w Europie
+  name: A4 (21 × 29,7 cm)
+  description: Pionowa strona A4, częsta na rynkach europejskich; trochę węższa i wyższa niż letter.
+  trim_in: [8.27, 11.69]
+  dpi: 300
+  page_px: [2481, 3507]
+  aspect: "17:24"         # 1088×1536 u OpenAI; A4 ma 1:1,414, różnica 0,2% (dopasowanie w FR-06)
+  safe_margin_in: 0.5
+  max_pages_in_book: 780
+  composition_hint: "vertical composition, main subjects fill most of the portrait frame, fully inside the image, not cut off by the edges"

@@ -27,7 +27,7 @@ WHOLE_UNIT_CURRENCIES = frozenset({"JPY"})
 
 
 def trim_class(trim_in: tuple[float, float], large: LargeTrim) -> TrimClass:
-    """Format duży: ponad 6.12" szerokości albo ponad 9" wysokości (oba nasze formaty)."""
+    """Format duży: ponad 6.12" szerokości albo ponad 9" wysokości (wszystkie nasze formaty)."""
     width, height = trim_in
     if width > large.width_over_in or height > large.height_over_in:
         return "large"
