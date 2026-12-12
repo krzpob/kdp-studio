@@ -229,6 +229,11 @@ def mark_published(driver: Driver, asin: str) -> Result:
     return driver.mark_published(asin)
 
 
+@when(parsers.parse("robię kopię książki na rynek {market}"), target_fixture="result")
+def market_copy(driver: Driver, market: str) -> Result:
+    return driver.market_copy(market)
+
+
 @when("proszę o nowe słowa kluczowe", target_fixture="result")
 def new_keywords(driver: Driver) -> Result:
     return driver.new_keywords()
@@ -408,6 +413,54 @@ def ideas_plan_costs_text_calls(ideas_plan: IdeasPlan) -> None:
 def description_starts_with_title(driver: Driver, title: str) -> None:
     description = _book(driver).description
     assert description is not None and description.startswith(f"<b>{title}</b>")
+
+
+def _copy(driver: Driver) -> BookState:
+    state = driver.copy_state()
+    assert state is not None, "kopia nie powstała"
+    return state
+
+
+@then("kopia ma te same strony co oryginał")
+def copy_has_the_same_pages(driver: Driver) -> None:
+    copy = _copy(driver)
+    assert copy.status == "completed"
+    assert copy.pages == _book(driver).pages
+    assert copy.interior_pages == _book(driver).interior_pages
+
+
+@then(parsers.parse("kopia ma tytuł „{title}” i taki sam początek opisu KDP"))
+def copy_has_title(driver: Driver, title: str) -> None:
+    copy = _copy(driver)
+    assert copy.title == title
+    assert copy.description is not None and copy.description.startswith(f"<b>{title}</b>")
+
+
+@then("kopia ma okładkę z tą samą stroną na przodzie")
+def copy_has_the_same_cover(driver: Driver) -> None:
+    assert _copy(driver).cover_front is not None
+    assert _copy(driver).cover_front == _book(driver).cover_front
+
+
+@then(parsers.parse("nagłówek A+ kopii to „{headline}”"))
+def copy_aplus_headline_is(driver: Driver, headline: str) -> None:
+    assert _copy(driver).aplus_headline == headline
+
+
+@then("kopia kosztowała jedno wywołanie modelu")
+def copy_costs_one_call(driver: Driver, before: Before) -> None:
+    assert driver.api_calls() == before.api_calls + 1
+    assert 0 < _copy(driver).cost_usd < before.book.cost_usd
+
+
+@then("oryginał jest bez zmian")
+def original_unchanged(driver: Driver, before: Before) -> None:
+    assert _book(driver) == before.book
+
+
+@then("kopia nie powstała")
+def no_copy(driver: Driver) -> None:
+    assert driver.copy_state() is None
 
 
 @then("poprawka nic nie kosztowała")

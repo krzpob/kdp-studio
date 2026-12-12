@@ -16,6 +16,7 @@ from kdp_studio.services.finalize import FinalizeRequest, FinalizeResult
 from kdp_studio.services.front_matter import FrontMatterResult, RemoveBelongsToResult
 from kdp_studio.services.ideas import RedoIdeasResult
 from kdp_studio.services.images import ImagesResult
+from kdp_studio.services.market_copy import MarketCopyResult
 from kdp_studio.services.new_book import NewBookResult
 from kdp_studio.services.state import BookState
 from kdp_studio.ui.labels import (
@@ -217,6 +218,11 @@ def _outcome(outcome: Outcome) -> None:
         reserve = plural(outcome.reserve, "pomysł", "pomysły", "pomysłów")
         pages = plural(outcome.pages, "strona", "strony", "stron")
         st.markdown(plain(f"„{outcome.title}”: {pages} i {reserve} w zapasie dla QA."))
+    elif isinstance(outcome, MarketCopyResult):
+        done = {"strony": True, "okładka": outcome.cover, "A+": outcome.aplus}
+        ready = ", ".join(name for name, ok in done.items() if ok)
+        st.markdown(plain(f"„{outcome.title}”, rynek {outcome.market}. Gotowe: {ready}."))
+        st.caption("Przed publikacją przeczytaj tytuł, opis i teksty A+: napisał je model.")
     elif isinstance(outcome, FrontMatterResult):
         made = ", ".join(outcome.pages) or "bez nowych grafik"
         text = f"Strony wstępne: {made}"

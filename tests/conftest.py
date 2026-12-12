@@ -146,6 +146,64 @@ def user_scenes_response(system: str, user: str) -> dict[str, Any]:
     }
 
 
+def market_copy_response(**book: Any) -> dict[str, Any]:
+    """Odpowiedź `_LLMMarketCopy` (FR-29) po niemiecku, z tłumaczeniem każdego pola A+. Pola,
+    których książka nie ma, program pomija."""
+    headers = {
+        f"{module}.{part}": text
+        for module, headline in (
+            ("header_fan", "Dinosaurier ausmalen"),
+            ("header_pages", "Ein Blick ins Buch"),
+        )
+        for part, text in (
+            ("headline", headline),
+            ("subheadline", "Große, freundliche Dinos"),
+            ("body", "Jede Seite zeigt einen fröhlichen Dinosaurier."),
+        )
+    }
+    columns = {
+        f"features.{i}.{part}": f"{text} {i}"
+        for i in range(1, 5)
+        for part, text in (("headline", "Dicke Linien"), ("body", "Große Flächen zum Ausmalen"))
+    }
+    images = [
+        "header_fan",
+        "header_pages",
+        "overlay_facts",
+        *(f"features_{i}" for i in range(1, 5)),
+    ]
+    texts = {
+        **headers,
+        "overlay_facts.headline": "Das steckt im Buch",
+        "features.headline": "Ruhiger Malspaß",
+        **columns,
+        **{f"alt.{key}": f"Ausmalseiten mit Dinosauriern, Bild {key}" for key in images},
+    }
+    return {
+        "book": {
+            "title": "Dinos zum Ausmalen",
+            "subtitle": "Malbuch für Kinder von 3 bis 5 Jahren",
+            "headline": "Große, freundliche <b>Dinosaurier</b> für kleine Hände",
+            "about": "Einfache Szenen mit dicken Linien zum Ausmalen.",
+            "benefits": ["Fördert die Feinmotorik", "Ruhige Zeit ohne Bildschirm"],
+            "closing": "Ein schönes Geschenk für kleine Dino-Fans.",
+            "keywords": keyword_entries(
+                [
+                    {"phrase": "dinosaurier malbuch", "role": "theme", "motifs": ["dinosaur"]},
+                    "malbuch kindergarten",
+                    "malbuch ab 3 jungen",
+                    "malen mädchen 4",
+                    "geschenk kinder",
+                    "beschäftigung reise",
+                    "erstes kritzelbuch",
+                ]
+            ),
+            **book,
+        },
+        "aplus_texts": [{"id": key, "text": text} for key, text in texts.items()],
+    }
+
+
 REVIEW_ID = re.compile(r"^(idea_\d+) \|", re.MULTILINE)
 
 
@@ -208,7 +266,11 @@ def install_fake_cli(
     use_test_config(monkeypatch, tmp_path, config_dir, settings)
     provider = FakeTextProvider(
         [llm_ideas_response(300)],
-        routes={"_Review": approve_all, "_LLMUserScenes": user_scenes_response},
+        routes={
+            "_Review": approve_all,
+            "_LLMUserScenes": user_scenes_response,
+            "_LLMMarketCopy": market_copy_response(),
+        },
     )
 
     def create(name: str, model: str) -> TextProvider:

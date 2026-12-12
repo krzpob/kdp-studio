@@ -302,6 +302,32 @@ def plan_aplus(
     return AplusPlan(modules, skipped, groups[0], groups[1], groups[2], chart, warnings)
 
 
+def copied_plan(info: AplusInfo, pages: Sequence[ManifestPage], config: AppConfig) -> AplusPlan:
+    """Plan A+ kopii na inny rynek (FR-29): moduły i strony z manifestu oryginału. Tabela
+    porównawcza jest pusta, bo pokazuje książki z rynku oryginału."""
+    by_name = {page.name: page for page in pages}
+    used: dict[str, list[ManifestPage]] = {"features": [], "header_pages": [], "overlay_facts": []}
+    skipped: dict[str, str] = {}
+    for module in info.modules:
+        if module.name in used:
+            used[module.name] = [by_name[name] for name in module.pages if name in by_name]
+    logo = config.settings.aplus.logo_path
+    if logo is None or not logo.is_file():
+        skipped["logo"] = "brak pliku banera (aplus.logo)"
+    skipped["comparison"] = (
+        "tabela porównawcza do uzupełnienia książkami z rynku kopii (aplus.comparison)"
+    )
+    modules = [m.name for m in info.modules]
+    return AplusPlan(
+        modules=modules,
+        skipped={name: reason for name, reason in skipped.items() if name in modules},
+        features=used["features"],
+        sheets=used["header_pages"],
+        strip=used["overlay_facts"],
+        chart=[],
+    )
+
+
 # --- Hashe -------------------------------------------------------------------------------------
 
 
@@ -435,6 +461,9 @@ class AplusRun:
     vision: VisionProvider | None = None
     costs: CostTracker | None = None
     log: Callable[[str], None] = print
+    # FR-29: tylko zapisane grafiki modelu z manifestu, niezależnie od modelu i jakości
+    # w ustawieniach; kolumna bez zapisanej grafiki pokazuje stronę książki.
+    saved_only: bool = False
 
     @property
     def out(self) -> Path:
@@ -475,6 +504,10 @@ class AplusRun:
         if not self.feature_images or "features" not in self.plan.modules:
             return [None] * count
         age = self.config.ages.get(self.manifest.input.age)
+        if self.saved_only:
+            by_key = {t.key: t for t in (age.aplus_features if age is not None else [])}
+            saved = {e.column: by_key.get(e.theme) for e in self._saved_features()}
+            return [saved.get(column) for column in range(1, count + 1)]
         single_sided = self.manifest.input.single_sided
         fitting = [
             t
@@ -484,8 +517,12 @@ class AplusRun:
         themes: list[AplusFeatureTheme | None] = list(fitting[:count])
         return themes + [None] * (count - len(themes))
 
+    def _saved_features(self) -> list[AplusFeatureImage]:
+        entries = self.manifest.aplus.feature_images if self.manifest.aplus else []
+        return [e for e in entries if (self.book_dir / e.raw).is_file()]
+
     def theme_warnings(self) -> list[str]:
-        if not self.feature_images or "features" not in self.plan.modules:
+        if self.saved_only or not self.feature_images or "features" not in self.plan.modules:
             return []
         missing = sum(1 for t in self.themes() if t is None)
         if not missing:
@@ -535,6 +572,8 @@ class AplusRun:
     ) -> AplusFeatureImage | None:
         if column in self.redo_features:
             return None
+        if self.saved_only:
+            return next((e for e in self._saved_features() if e.column == column), None)
         previous = self.manifest.aplus.feature_images if self.manifest.aplus else []
         prompt = self._feature_prompt(theme, page)
         for entry in previous:
@@ -867,7 +906,11 @@ class AplusRun:
             return "new"
         if previous.texts_sha256 is not None and sha256_file(path) != previous.texts_sha256:
             return "edited"
-        inputs = texts_inputs_sha256(
+        return "current" if previous.texts_inputs_sha256 == self.texts_inputs() else "new"
+
+    def texts_inputs(self) -> str:
+        """Hash wejść tekstów tej książki (`texts_inputs_sha256`)."""
+        return texts_inputs_sha256(
             self.ideas,
             self.facts(),
             self.scenes(),
@@ -876,7 +919,6 @@ class AplusRun:
             self.banned,
             self.alt_images(),
         )
-        return "current" if previous.texts_inputs_sha256 == inputs else "new"
 
     def color_needed(self) -> bool:
         column = self.color_column()
@@ -885,6 +927,8 @@ class AplusRun:
         previous = self.manifest.aplus.color_page if self.manifest.aplus else None
         page = self.plan.features[column]
         raw = self.out / RAW_DIR / f"{page.name}_color.png"
+        if self.saved_only:
+            return not raw.is_file()
         page_sha = sha256_file(self.book_dir / f"{page.name}.png")
         return not (
             previous is not None
@@ -1087,9 +1131,7 @@ class AplusRun:
         facts = self.facts()
         scenes = self.scenes()
         images = self.alt_images()
-        inputs = texts_inputs_sha256(
-            self.ideas, facts, scenes, self.market, self.config, self.banned, images
-        )
+        inputs = self.texts_inputs()
         limits = self.config.settings.aplus.limits
         if state == "edited":
             copy = load_texts(path)

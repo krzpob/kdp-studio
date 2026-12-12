@@ -236,7 +236,10 @@ A+ Content appears below the book description on the product page. Write in {lan
 {domain}. Use plain text only: no HTML, no Markdown, no emoji. Formatting is added later in the
 A+ editor.
 
-Amazon A+ rules (strict, a breach gets the content rejected):
+"""
+
+# Zasady i limity pól: wspólne z tłumaczeniem tekstów na inny rynek (FR-29).
+APLUS_RULES = """Amazon A+ rules (strict, a breach gets the content rejected):
 - No time pressure or novelty: no words like "now", "new", "latest", "yet", "just released".
 - No holidays or seasons as a date or a reason to buy: never "gift", "holiday gift", "stocking
   stuffer", "in time for Christmas", "before Easter", "holidays", "holiday season". A holiday may
@@ -257,6 +260,8 @@ shows in plain words, as you would to someone who cannot see it. No keyword list
 the same A+ rules as above. Each alt text must differ from the others. Keep every alt text to
 one short sentence of at most {alt_text} characters including spaces (about {alt_words} words):
 longer texts are cut off."""
+
+SYSTEM += APLUS_RULES
 
 USER = """Book title: {title}
 Subtitle: {subtitle}
@@ -294,6 +299,21 @@ def _banned_prompt(banned: AplusBanned | None) -> str:
     return "Never use these words or phrases: " + ", ".join(f'"{w}"' for w in words) + "."
 
 
+def aplus_rule_args(limits: AplusLimits, banned: AplusBanned | None) -> dict[str, object]:
+    """Wartości wstawiane do APLUS_RULES: zakazane słowa rynku i limity pól."""
+    return dict(
+        banned=_banned_prompt(banned),
+        header_headline=limits.header.headline,
+        header_body=limits.header.body,
+        overlay_headline=limits.overlay.headline,
+        columns_module=limits.columns.module_headline,
+        column_headline=limits.columns.headline,
+        column_body=limits.columns.body,
+        alt_text=limits.alt_text,
+        alt_words=limits.alt_text // 7,
+    )
+
+
 class AplusWriter:
     """Teksty modułów A+: jedno wywołanie, przy zakazanych sformułowaniach jedno ponowienie."""
 
@@ -318,17 +338,7 @@ class AplusWriter:
         alternatywnych."""
         limits = self.config.settings.aplus.limits
         system = SYSTEM.format(
-            language=market.language,
-            domain=market.domain,
-            banned=_banned_prompt(banned),
-            header_headline=limits.header.headline,
-            header_body=limits.header.body,
-            overlay_headline=limits.overlay.headline,
-            columns_module=limits.columns.module_headline,
-            column_headline=limits.columns.headline,
-            column_body=limits.columns.body,
-            alt_text=limits.alt_text,
-            alt_words=limits.alt_text // 7,
+            language=market.language, domain=market.domain, **aplus_rule_args(limits, banned)
         )
         user = USER.format(
             title=title,

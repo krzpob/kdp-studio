@@ -64,7 +64,7 @@ class KeywordsResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def _page_line(number: int, idea: PageIdea) -> str:
+def page_line(number: int, idea: PageIdea) -> str:
     elements = f" (elements: {', '.join(idea.elements)})" if idea.elements else ""
     return f"{number}. {idea.title}: {idea.scene}{elements}"
 
@@ -79,7 +79,7 @@ def keywords_prompts(spec: BookSpec, config: AppConfig, ideas: BookIdeas) -> tup
         audience=args["audience"],
         anchors=", ".join(ideas.theme_anchors) or "none",
         pages=len(pages),
-        page_list="\n".join(_page_line(i, idea) for i, idea in enumerate(pages, start=1)),
+        page_list="\n".join(page_line(i, idea) for i, idea in enumerate(pages, start=1)),
         current="\n".join(f"- {k}" for k in ideas.book.keywords) or "none",
         max_keywords=KDP_MAX_KEYWORDS,
     )

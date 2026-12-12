@@ -44,6 +44,7 @@ class BookState:
     aplus_headline: str | None = None  # nagłówek modułu z okładkami w manifeście (FR-24)
     published_asin: str | None = None  # ASIN z wpisu publikacji (FR-28); None: bez wpisu
     keywords: tuple[str, ...] = ()  # słowa kluczowe z ideas.json
+    title: str | None = None  # tytuł z ideas.json
 
 
 @dataclass(frozen=True)
@@ -126,6 +127,14 @@ class Driver(Protocol):
 
     def mark_published(self, asin: str) -> Result:
         """Książka opublikowana w KDP z tym ASIN-em, bez wywołań API (FR-28)."""
+        ...
+
+    def market_copy(self, market: str) -> Result:
+        """Kopia książki na inny rynek (FR-29): jedno wywołanie modelu tekstu."""
+        ...
+
+    def copy_state(self) -> BookState | None:
+        """Stan kopii na inny rynek; None, gdy kopia nie powstała."""
         ...
 
     def new_keywords(self) -> Result:

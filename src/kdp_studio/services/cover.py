@@ -15,11 +15,12 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Literal, get_args
 
+import numpy as np
 from PIL import Image
 
 from kdp_studio.book_input import CoverInput
@@ -50,7 +51,7 @@ from kdp_studio.pipeline.cover import (
     thumbnail,
 )
 from kdp_studio.pipeline.cover_back import EDGE_STRIP_IN, BackPainter
-from kdp_studio.pipeline.cover_band import choose_band, overlap_problem
+from kdp_studio.pipeline.cover_band import SpineBand, choose_band, overlap_problem
 from kdp_studio.pipeline.cover_colors import hex_color
 from kdp_studio.pipeline.cover_front import (
     CoverBudgetError,
@@ -99,6 +100,7 @@ from kdp_studio.pipeline.pdf import write_cmyk_pdf
 from kdp_studio.pipeline.plan import Estimator, StepPlan, cover_items
 from kdp_studio.pipeline.published import cover_errors
 from kdp_studio.providers.base import ImageProvider, ProviderError, Usage, VisionProvider
+from kdp_studio.providers.saved import SavedImages
 from kdp_studio.services.common import (
     Request,
     book_session,
@@ -338,6 +340,7 @@ class CoverRun:
     costs: CostTracker | None = None
     cost_start: float = 0.0  # wydatki uruchomienia przed okładką (generate --cover)
     title_color: TitleColorMode = "palette"
+    saved: bool = False  # FR-29: grafiki z modelu odczytane z okładki oryginału
 
 
 def _spend(costs: CostTracker, model: str, usage: Usage) -> None:
@@ -350,6 +353,24 @@ def _analyze_front(
     scene = analyze_front(vision, front, bands)
     costs.add("qa", vision.model, scene.usage)
     return scene
+
+
+def _band_chooser(
+    geometry: CoverGeometry, config: AppConfig, setup: CoverSetup
+) -> Callable[[np.ndarray, np.ndarray], SpineBand | None]:
+    """Wybór koloru pasa na grzbiecie (`cover.spine_band`) dla tej okładki."""
+    settings = config.settings.cover
+    return partial(
+        choose_band,
+        rect=geometry.spine_band_px(settings.spine_band.overlap_in),
+        strip_px=max(2, round(EDGE_STRIP_IN * geometry.dpi)),
+        settings=settings,
+        print_delta=partial(
+            cmyk.print_delta_e,
+            converter=setup.converter,
+            max_ink_pct=settings.cmyk.max_total_ink_pct,
+        ),
+    )
 
 
 def cover_run(
@@ -415,19 +436,7 @@ def cover_run(
             geometry=geometry,
             raw_dir=raw_dir,
             analyze=partial(_analyze_front, vision, settings.cover.seam_bands, costs),
-            choose_band=partial(
-                choose_band,
-                rect=geometry.spine_band_px(settings.cover.spine_band.overlap_in),
-                strip_px=max(2, round(EDGE_STRIP_IN * geometry.dpi)),
-                settings=settings.cover,
-                print_delta=partial(
-                    cmyk.print_delta_e,
-                    converter=setup.converter,
-                    max_ink_pct=settings.cover.cmyk.max_total_ink_pct,
-                ),
-            )
-            if setup.spine_band
-            else None,
+            choose_band=_band_chooser(geometry, config, setup) if setup.spine_band else None,
             over_budget=costs.over_budget,
             spend=spend,
         )
@@ -613,8 +622,10 @@ def make_cover(run: CoverRun) -> CoverResult:
                 else "bez limitu"
             )
             progress.info(
-                f"Koloruję przód ({colorizer.provider.name}, {colorizer.provider.model}, jakość "
-                f"{colorizer.quality}, {limit})…"
+                "Składam okładkę z zapisanych grafik (bez wywołań API)…"
+                if run.saved
+                else f"Koloruję przód ({colorizer.provider.name}, {colorizer.provider.model}, "
+                f"jakość {colorizer.quality}, {limit})…"
             )
         build = build_cover(
             geometry,
@@ -983,6 +994,145 @@ def _back_info(
         ],
         seam_passed=any(s.passed for s in painter.seams) if painter.seams else None,
     )
+
+
+# --- Okładka z zapisanych grafik (FR-29) ---------------------------------------------------------
+
+
+def saved_cover_problem(source: Path, manifest: Manifest, geometry: CoverGeometry) -> str | None:
+    """Dlaczego okładki oryginału nie da się złożyć od nowa bez modelu; None: da się."""
+    info = manifest.cover
+    if info is None:
+        return "oryginał nie ma okładki"
+    if info.status == "failed":
+        return "okładka oryginału się nie udała"
+    if info.geometry.get("pages_in_book") != geometry.pages_in_book:
+        return (
+            f"okładka oryginału jest dla {info.geometry.get('pages_in_book')} stron, a książka "
+            f"ma {geometry.pages_in_book}"
+        )
+    names = {page.name for page in manifest.pages}
+    unknown = [n for n in (info.front_page, *info.thumbnails) if n not in names]
+    if unknown:
+        return f"w książce nie ma stron okładki: {', '.join(unknown)}"
+    files = _saved_front_files(info) + _saved_back_files(info)
+    if info.front is not None and info.front.colorized and not _saved_front_files(info):
+        return "manifest oryginału nie ma grafik okładki z modelu"
+    missing = [name for name in files if not (source / name).is_file()]
+    return f"brak grafik okładki oryginału: {', '.join(missing)}" if missing else None
+
+
+def _saved_front_files(info: CoverInfo) -> list[str]:
+    return info.front.raw_files if info.front is not None and info.front.colorized else []
+
+
+def _saved_back_files(info: CoverInfo) -> list[str]:
+    """Użyta próba tyłu; numer próby jest w nazwie pliku (`back_try2.png`), bo próby zakończone
+    błędem nie mają pliku."""
+    back = info.back
+    if back is None or not back.painted:
+        return []
+    name = f"{COVER_DIR}/{RAW_DIR}/back_try{back.chosen_attempt}.png"
+    return [name] if back.chosen_attempt is not None else back.raw_files[-1:]
+
+
+def saved_cover_setup(config: AppConfig, info: CoverInfo, converter: Converter) -> CoverSetup:
+    """Ustawienia zapisanej okładki: te same opcje, bez modelu z wizją. Sprawdza czcionkę
+    i profil CMYK, zanim krok wyda pieniądze na teksty."""
+    front = info.front
+    return cover_setup(
+        config,
+        color=front is not None and front.colorized,
+        select_pages=False,
+        qa=False,
+        back_text=info.back_text,
+        spine_band=info.spine_band is not None,
+        quality=(front.quality if front is not None else None) or config.settings.image_quality,
+        converter=converter,
+        # Okładki sprzed #135 nie mają wpisu: ich tytuł ma kolory z ustawień.
+        title_color="config" if info.title_colors is None else info.title_colors.source,
+    )
+
+
+def make_saved_cover(
+    config: AppConfig,
+    source: Path,
+    info: CoverInfo,
+    target: Path,
+    writer: ManifestWriter,
+    setup: CoverSetup,
+    progress: Progress,
+) -> CoverResult:
+    """Okładka książki `target` z grafik modelu okładki `info` z katalogu `source` (FR-29).
+
+    Program przechodzi tę samą drogę co przy nowej okładce, tylko „model” oddaje zapisane
+    pliki, więc tytuł, podtytuł i grzbiet są rysowane od nowa, a nic nie kosztuje. Wynik QA
+    zostaje z oryginału, bo grafiki są te same. `config` już dla rynku książki."""
+    by_name = {page.name: page for page in writer.manifest.pages}
+    geometry = cover_geometry(config, writer.manifest)
+    pick = CoverPick(
+        front=by_name[info.front_page],
+        thumbs=[by_name[name] for name in info.thumbnails],
+        selection=info.selection,
+        available=writer.manifest.ok_pages,
+        manual_front=True,
+        manual_thumbs=True,
+    )
+    template = None if info.template is None else Path(info.template.file)
+    run = cover_run(
+        target,
+        writer,
+        config,
+        geometry,
+        setup,
+        pick,
+        None,
+        None,
+        None,
+        progress,
+        template if template is not None and template.is_file() else None,
+        info.template,
+    )
+    run.saved = True
+    settings = config.settings.cover
+    raw_dir = target / COVER_DIR / RAW_DIR
+    front, back = info.front, info.back
+    front_files = _saved_front_files(info)
+    if front is not None and front_files:
+        run.colorizer = FrontColorizer(
+            provider=SavedImages.of(front, [source / name for name in front_files]),
+            quality=setup.quality,
+            prompt="",
+            settings=settings.model_copy(update={"max_retries": len(front_files) - 1}),
+            raw_dir=raw_dir,
+        )
+    back_files = _saved_back_files(info)
+    if back is not None and back_files:
+        run.painter = BackPainter(
+            provider=SavedImages.of(back, [source / name for name in back_files]),
+            quality=back.quality or setup.quality,
+            style=book_style(run.spec, config),
+            theme=image_anchors(run.ideas.theme_anchors, run.spec.characters),
+            settings=settings.model_copy(
+                update={"max_retries": 0, "outpaint": back.mode == "outpaint"}
+            ),
+            geometry=geometry,
+            raw_dir=raw_dir,
+            choose_band=_band_chooser(geometry, config, setup) if setup.spine_band else None,
+        )
+    result = make_cover(run)
+    cover = writer.manifest.cover
+    if cover is None or cover.status == "failed":
+        return result
+    if cover.front is not None and front is not None:
+        cover.front.prompt = front.prompt  # prompt, z którego grafika naprawdę powstała
+    if cover.back is not None and back is not None:
+        cover.back.prompt = back.prompt
+    cover.status, cover.qa, cover.qa_error = info.status, info.qa, info.qa_error
+    writer.save()
+    if info.status == "qa_failed":
+        warn(progress, ["QA odrzuciła okładkę oryginału, więc kopia ma te same grafiki i wynik"])
+    return replace(result, status=info.status)
 
 
 # --- Usługa dla CLI i UI ----------------------------------------------------------------------
