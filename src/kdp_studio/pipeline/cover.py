@@ -448,7 +448,7 @@ def apply_front_color(
     return round(match, 3), overlay, register_cc
 
 
-def _luminance(rgb: np.ndarray) -> np.ndarray:
+def luminance(rgb: np.ndarray) -> np.ndarray:
     channels = rgb.astype(np.float64) / 255
     linear = np.where(channels <= 0.03928, channels / 12.92, ((channels + 0.055) / 1.055) ** 2.4)
     return np.asarray(linear @ np.array([0.2126, 0.7152, 0.0722]))
@@ -456,7 +456,7 @@ def _luminance(rgb: np.ndarray) -> np.ndarray:
 
 def contrast_ratio(first: np.ndarray, second: np.ndarray) -> float:
     """Kontrast WCAG między dwoma kolorami RGB (1–21)."""
-    a, b = float(_luminance(first)), float(_luminance(second))
+    a, b = float(luminance(first)), float(luminance(second))
     return (max(a, b) + 0.05) / (min(a, b) + 0.05)
 
 
@@ -556,7 +556,7 @@ class BackText:
         )
 
 
-def _wrap(words: list[str], font: ImageFont.FreeTypeFont, width: int) -> list[str] | None:
+def wrap_words(words: list[str], font: ImageFont.FreeTypeFont, width: int) -> list[str] | None:
     """Słowa w liniach nie szerszych niż `width`; None, gdy jedno słowo się nie mieści."""
     lines: list[str] = []
     for word in words:
@@ -587,7 +587,7 @@ def layout_back_text(
         for count in range(len(sentences), 0, -1):
             if best is not None and count <= best.sentences:
                 break
-            lines = _wrap(" ".join(sentences[:count]).split(), font, right - left - 2 * radius)
+            lines = wrap_words(" ".join(sentences[:count]).split(), font, right - left - 2 * radius)
             if lines is None:
                 continue
             block = BackText(

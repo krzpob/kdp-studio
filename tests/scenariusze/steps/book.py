@@ -244,6 +244,13 @@ def edit_aplus_headline(driver: Driver, headline: str) -> None:
     _require_ok(driver.edit_aplus_headline(headline))
 
 
+@when(parsers.parse("robię A+ Content w układzie „{layout}”"), target_fixture="result")
+def make_aplus_in_layout(driver: Driver, layout: str) -> Result:
+    result = driver.make_aplus(layout)
+    _require_ok(result)
+    return result
+
+
 @when("robię A+ Content jeszcze raz", target_fixture="result")
 def make_aplus_again(driver: Driver) -> Result:
     return driver.make_aplus()
@@ -477,6 +484,17 @@ def cover_front_is(driver: Driver, page: int) -> None:
 @then(parsers.parse("okładka ma miniaturkę z wyników wyszukiwania szerokości {width:d} px"))
 def cover_thumb_is(driver: Driver, width: int) -> None:
     assert _book(driver).cover_thumb_px == width
+
+
+@then(parsers.parse("A+ Content ma układ „{layout}” z modułami: {modules}"))
+def aplus_layout_is(driver: Driver, layout: str, modules: str) -> None:
+    assert _book(driver).aplus_layout == layout
+    assert _book(driver).aplus_modules == tuple(modules.split(", "))
+
+
+@then(parsers.parse("krok wymagał {count:d} wywołań API"))
+def step_calls(driver: Driver, before: Before, count: int) -> None:
+    assert driver.api_calls() == before.api_calls + count
 
 
 @then(parsers.parse("A+ Content ma nagłówek „{headline}”"))

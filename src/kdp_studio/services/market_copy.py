@@ -491,21 +491,26 @@ def _aplus_run(
 def _seed_aplus(manifest: Manifest, info: AplusInfo) -> None:
     """Wpis A+ z samymi grafikami z modelu: reszta powstanie od nowa."""
     manifest.aplus = AplusInfo(
+        layout=info.layout,
         created_at=info.created_at,
         modules=[],
         color_page=info.color_page,
         feature_images=info.feature_images,
+        banners=info.banners,
     )
 
 
 def _make_aplus(
     copy: _Copy, writer: ManifestWriter, ideas: BookIdeas, texts: AplusCopy, progress: Progress
-) -> None:
+) -> list[str]:
+    """A+ kopii z zapisanych grafik; zwraca moduły, które nie powstały."""
     original = copy.manifest.aplus
     assert original is not None
     raws = [f.raw for f in original.feature_images]
     if original.color_page is not None:
         raws.append(original.color_page.raw)
+    if (banners := original.banners) is not None:
+        raws += [e.raw for e in (banners.backdrop, banners.color_page) if e is not None]
     out = copy.target / APLUS_DIR
     _copy_files((copy.source / raw for raw in raws), out / APLUS_RAW_DIR)
     _seed_aplus(writer.manifest, original)
@@ -514,6 +519,9 @@ def _make_aplus(
     write_bytes_atomic(out / TEXTS_FILE, data)
     info = writer.manifest.aplus
     assert info is not None
+    if info.banners is not None and info.banners.backdrop is not None:
+        adopted = run.backdrop().adopted(info.banners.backdrop)
+        info.banners = info.banners.model_copy(update={"backdrop": adopted})
     info.texts, info.texts_sha256 = texts, sha256_bytes(data)
     info.texts_inputs_sha256 = run.texts_inputs()
     outcome = run.run()
@@ -522,18 +530,21 @@ def _make_aplus(
     warn(progress, outcome.info.warnings)
     files = sum(len(module.files) for module in outcome.info.modules)
     progress.info(f"A+: {files} grafik i aplus.html w {copy.target} (teksty przetłumaczone).")
+    return [f"A+: {line}" for line in outcome.info.module_errors]
 
 
 # --- Krok ----------------------------------------------------------------------------------------
 
 
-def _facts(copy: _Copy, provider: TextProvider, progress: Progress) -> list[str]:
-    """Fakty nakładki A+ w języku rynku: zależą od parametrów książki i kolumn z modelu."""
+def _facts(copy: _Copy, provider: TextProvider, progress: Progress) -> tuple[list[str], str]:
+    """Fakty nakładki A+ (zależą od parametrów książki i kolumn z modelu) i zdanie na banerze
+    okładki, w języku rynku."""
     if copy.aplus is None or copy.manifest.aplus is None:
-        return []
+        return [], ""
     manifest = _copy_manifest(copy, copy.ideas, provider, Usage(), 0.0)
     _seed_aplus(manifest, copy.manifest.aplus)
-    return _aplus_run(copy, manifest, copy.ideas, copy.source, progress).facts()
+    run = _aplus_run(copy, manifest, copy.ideas, copy.source, progress)
+    return run.facts(), run.sentence()
 
 
 def _write_texts(
@@ -545,12 +556,14 @@ def _write_texts(
         + (" i teksty A+ przetłumaczone…" if copy.aplus is not None else " przetłumaczony…")
     )
     back_text = copy.cover is not None and copy.cover.back_text
+    facts, sentence = _facts(copy, provider, progress)
     try:
         texts = MarketCopyWriter(provider, copy.config, back_text).write(
             copy.spec,
             in_page_order(copy.manifest, copy.ideas),
             copy.aplus,
-            _facts(copy, provider, progress),
+            facts,
+            sentence,
         )
     except ProviderError as e:
         raise ProviderFailedError([str(e)]) from e
@@ -609,7 +622,7 @@ def market_copy(
         has_aplus = False
         if texts.aplus is not None and has_cover:
             try:
-                _make_aplus(copy, writer, ideas, texts.aplus, progress)
+                problems += _make_aplus(copy, writer, ideas, texts.aplus, progress)
                 has_aplus = True
             except (AplusError, AplusImageError, OSError) as e:
                 writer.manifest.aplus = None

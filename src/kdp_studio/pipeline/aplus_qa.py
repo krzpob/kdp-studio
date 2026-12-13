@@ -1,10 +1,11 @@
-"""FR-24: kontrola grafik kolumn A+ z modelu obrazu modelem z wizją (`aplus --qa`).
+"""FR-24: kontrola grafik A+ z modelu obrazu modelem z wizją (`aplus --qa`).
 
 Grafika z modelu idzie na stronę produktu, więc nie może wprowadzać w błąd: kontrola dostaje
 jeden obraz z dwiema częściami, po lewej prawdziwą stronę książki (referencja), po prawej
 grafikę z modelu, i sprawdza stałe zasady (bez napisów i twarzy, prawdziwa oprawa, ta sama
 strona) oraz kryteria motywu z profilu wieku (`aplus_features[].checks`, np. czysty tył kartki
-i kolorowanie pisakami w motywie o druku jednostronnym).
+i kolorowanie pisakami w motywie o druku jednostronnym). Tło banerów (układ `banners`) ma
+osobną, krótszą listę: puste miejsce w temacie książki, bez tekstu, postaci i kolorowanek.
 """
 
 from __future__ import annotations
@@ -156,3 +157,82 @@ def check_feature(
     if not verdict.passed and not issues:
         issues = [FeatureQAIssue(criterion="other", detail="model odrzucił grafikę bez powodu")]
     return FeatureQAResult(passed=verdict.passed, issues=issues), usage
+
+
+# --- Tło banerów (układ `banners`) ---------------------------------------------------------------
+
+BackdropCriterion = Literal[
+    "text",
+    "people",
+    "characters",
+    "coloring_page",
+    "theme_mismatch",
+    "protected_character",
+    "other",
+]
+
+
+class BackdropQAIssue(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    criterion: BackdropCriterion
+    detail: str  # po polsku
+
+
+class BackdropQAResult(BaseModel):
+    """Wynik kontroli tła banerów w manifeście: `{"pass": …, "issues": […]}`."""
+
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", validate_by_name=True, serialize_by_alias=True
+    )
+
+    passed: bool = Field(alias="pass")
+    issues: list[BackdropQAIssue] = []
+
+    def summary(self) -> str:
+        return "; ".join(f"{i.criterion}: {i.detail}" for i in self.issues) or "bez powodu"
+
+
+class _LLMBackdropVerdict(BaseModel):
+    passed: bool
+    issues: list[BackdropQAIssue]
+
+
+BACKDROP_INSTRUCTIONS = """\
+You are the quality checker for a background picture used behind banners on the Amazon page of a \
+printed coloring book. The program later puts headlines, the book cover and book pages on top of \
+it, so the picture must be only a calm, empty place. Theme of the book: {theme}. Places in the \
+book: {setting}.
+
+Reject (passed = false) only for these problems, each a separate issue:
+- text: any letters, words, numbers, signatures, logos or watermarks, including garbled \
+pseudo-letters and signs with writing.
+- people: a person or a part of a person, including hands.
+- characters: an animal, a cartoon character or any other main figure that competes with the \
+content placed on top. Small themed decorations (an ornament, a toy on a shelf, tire tracks, \
+trees) are fine.
+- coloring_page: a book, a sheet of paper, black-and-white line art or crayons, which a buyer \
+could take for the product.
+- theme_mismatch: the place clearly does not suit the theme above.
+- protected_character: a well-known character or a brand from films, games or toys.
+- other: any other defect a buyer would notice (broken objects, several panels, a frame).
+
+Calibration: a typical good background passes; do not reject for matters of taste. When it \
+fails, list every problem, each detail in Polish, briefly, pointing to where it is.
+"""
+
+
+def check_backdrop(
+    vision: VisionProvider, backdrop: Image.Image, theme: str, setting: str
+) -> tuple[BackdropQAResult, Usage]:
+    buffer = io.BytesIO()
+    _fit_height(backdrop, QA_SIDE_PX).save(buffer, format="PNG")
+    verdict, usage = vision.assess(
+        buffer.getvalue(),
+        BACKDROP_INSTRUCTIONS.format(theme=theme, setting=setting),
+        _LLMBackdropVerdict,
+    )
+    issues = list(verdict.issues)
+    if not verdict.passed and not issues:
+        issues = [BackdropQAIssue(criterion="other", detail="model odrzucił tło bez powodu")]
+    return BackdropQAResult(passed=verdict.passed, issues=issues), usage

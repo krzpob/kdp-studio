@@ -181,8 +181,11 @@ Teksty pól pisze model jednym wywołaniem, a program sprawdza zakazane w A+ sfo
 
 ```bash
 uv run kdp-studio aplus output/<książka> [--color-page] [--feature-images] [--qa] [--config-file ksiazki/kotki.yaml]
+uv run kdp-studio aplus output/<książka> --layout banners     # trzy duże banery z napisami na obrazie
 uv run kdp-studio aplus output/<książka> --redo-feature 2,3   # nowe grafiki z modelu w kolumnach 2 i 3
 ```
+
+**Układ banerów** (`--layout banners` albo `aplus.layout` w ustawieniach lub pliku książki): zamiast wachlarza, nakładki i kolumn są trzy duże grafiki 970 × 600 z napisami na samym obrazie: okładka z hasłem i liczbą kolorowanek, ta sama strona przed i po pokolorowaniu oraz trzy strony książki. Pola tekstowe tych modułów w edytorze zostają puste, wklejasz tylko tekst alternatywny, który zawiera napisy z obrazu. Model obrazu rysuje jedno tło w temacie książki i koloruje jedną stronę (dwa płatne wywołania, z kontrolą tła przy `--qa`; `--plan` pokazuje koszt). Hasła pisze model tekstu, a rysuje je program i pilnuje, żeby były czytelne na telefonie. Hasła poprawisz w `aplus/texts.yaml`. Baner, którego nie da się zrobić, ma podany powód, a krok kończy się kodem 2. Książka zostaje przy swoim układzie, dopóki nie wybierzesz innego, a powrót do poprzedniego nie płaci drugi raz za grafiki z modelu. Gdy tło Ci się nie podoba, usuń `aplus/raw/background.png` i uruchom krok jeszcze raz.
 
 Z `--feature-images` (albo `aplus.features.source: generated`) każda kolumna dostaje grafikę z modelu obrazu z jedną korzyścią: grube kontury dla małych rąk, druk jednostronny, spokojna chwila bez ekranu. Motywy są w profilu wieku (`aplus_features` w `config/ages.yaml`, 3–4 na wiek, każdy wiek ma własne), a model dostaje prawdziwą stronę książki jako wzór. Program dopisuje do promptu stałe zasady: same dłonie bez twarzy, bez napisów, klejony paperback bez spirali i perforacji. Motyw o druku jednostronnym wypada w książce dwustronnej, a gdy kolumna mówi o druku, nakładka pomija ten fakt. Grafiki kosztują jak zwykłe obrazy (liczą się do `--max-cost`) i są zapamiętywane, więc ponowne uruchomienie nie płaci drugi raz. Gdy obraz się nie uda, kolumna dostaje stronę książki z ostrzeżeniem.
 

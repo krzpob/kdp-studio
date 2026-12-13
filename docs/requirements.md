@@ -37,7 +37,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-21 | ✅ | #122 | Specyfikacja: #51, zgłoszenie: #52. Chronione nazwy w temacie jako inspiracja, kontrola tekstów w kodzie (`config/protected_names.yaml`, `pipeline/protected.py`) i kryterium QA `protected_character`. Wyjątek `public_domain` tylko z wpisu użytkownika. Uzupełnia FR-03, FR-03a, FR-07 i NFR-12. Propozycja rozszerzenia (#133): temat roboczy, nazwa z listy tłumaczona na ogólne określenie przed wywołaniem modelu po pytaniu użytkownika, albo nazwa licencjonowana, gdy użytkownik deklaruje prawo do niej. |
 | FR-22 | ✅ | #59 | Poza MVP (etap 2 roadmapy). Specyfikacja: #53. `interior.pdf` składany przez program w `finalize`, druk jednostronny jako opcja (domyślnie włączony). |
 | FR-23 | ✅ | #58 | Poza MVP. Specyfikacja: #53. Strony wstępne: tytułowa do kolorowania albo FR-14, prawa autorskie w języku rynku, instrukcja z postacią z książki; polecenie `front-matter`. Zrobione przed FR-22: strony jako PNG, `interior.pdf` dochodzi z FR-22. |
-| FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. Nowe grafiki wybranych kolumn, `aplus --redo-feature` (#89): ✅ #114. |
+| FR-24 | ✅ | #76, #77 | Poza MVP. Zgłoszenie: #71. A+ Content: polecenie `aplus`, grafiki modułów składane przez program (wachlarz okładek, kolumny, nakładka z faktami), teksty z kontrolą zakazanych sformułowań, podgląd `aplus.html`. Alt text każdej grafiki. Kolumny z grafikami z modelu (motywy w profilu wieku, #80): ✅ #82. Nowe grafiki wybranych kolumn, `aplus --redo-feature` (#89): ✅ #114. Układ trzech banerów z napisami, `--layout banners` (#131): ✅ #151. |
 | FR-25 | 🟡 | #109, #110, #112, #121, #123, #145, #147 | Poza MVP, etap 4 roadmapy. Zgłoszenie zbiorcze: #95 (etapy #86–#94). Interfejs graficzny w Streamlit: przegląd i podgląd książek, kroki z przeglądarki z planem kosztu przed płatną akcją. Zrobione etapy UI-2 (#87), UI-1 (#86), UI-3 (#88), UI-4 (#91), UI-5 (#92), UI-6 (#93), UI-7 (#94), UI-8 (#119) i UI-9 (#140): `kdp-studio ui` z listą i podglądem książek, składaniem książki w osobnym procesie, ceną, ponownym generowaniem zaznaczonych stron i kolumn A+ oraz wymianą pomysłów po potwierdzeniu planu z kosztem, poprawkami pomysłów, metadanych i opisu KDP, nową książką z formularza i kreatorem kroków od pomysłów do okładki, a także okładką, stronami wstępnymi i A+ Content z opcjami, planem kosztu, poprawkami tekstów A+ i podglądem jak w edytorze, oraz oznaczeniem opublikowanej książki z blokadami (FR-28). Zostaje UI-7b (#137). Specyfikacja w osobnym pliku: [`ui.md`](ui.md). |
 | FR-26 | ✅ | #103 | Poza MVP. Zgłoszenie: #74. Własne sceny `--scenes`: jedno wywołanie tłumaczy je, tworzy metadane i dopisuje zapas dla QA. Chronione nazwy w scenach sprawdza FR-21. |
 | FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Chronione nazwy w opisach sprawdza FR-21. |
@@ -1546,7 +1546,7 @@ Motywy w dostarczanych profilach (propozycja, do dopracowania przy pierwszej ksi
 
 Motyw „bez ekranu” mówi o zajęciu, nie obiecuje efektów (np. „uspokaja”, „rozwija koncentrację”), bo to byłoby twierdzenie bez źródła (Claims and awards).
 
-**Układ banerów (⬜ zgłoszenie #131, ustalone 06.12.2026)**
+**Układ banerów (✅ zgłoszenie #131, PR #151, ustalone 06.12.2026)**
 
 Wiele dobrze sprzedających się kolorowanek ma w A+ trzy duże grafiki 970 × 600 z napisami na samym obrazie i bez tekstu w polach modułów między nimi (przykłady z 06.12.2026: świąteczne monster trucki). Program daje go jako drugi układ obok obecnego.
 
@@ -1558,13 +1558,24 @@ Wiele dobrze sprzedających się kolorowanek ma w A+ trzy duże grafiki 970 × 6
   4. **baner stron:** hasło i podtytuł z motywami u góry, trzy strony książki na białych kartach;
   5. **tabela porównawcza** własnych książek (`comparison`), gdy są co najmniej 2 książki; bez nich układ ma 4 moduły (tu nie zastępuje jej drugi baner stron).
 - **Moduł A+:** banery 2–4 to „Standard Image Header With Text” (970 × 600, w pliku 1940 × 1200 jak dziś) z pustymi polami tekstu; napisy są w obrazie.
-- **Tło z modelu, inspirowane tematem:** jedno wywołanie modelu obrazu na książkę: wnętrze albo pejzaż pasujący do tematu (zaśnieżona droga ze śladami opon dla monster trucków, przytulny salon z choinką dla świątecznych kotków), w kolorze, poziomo, bez tekstu, bez postaci i bez kolorowanek, z pustym, spokojnym środkiem i górą na napisy. Polecenie: `aplus.banners.background_prompt` z `{theme}` (`theme_anchors` i angielski tytuł po `image_anchors()`/`without_names()`, FR-27) i `{setting}` (najczęstsze `setting` stron); proporcja najbliższa 970 : 600 spośród `supported_aspects()`. Program przycina z niego tło do trzech banerów (różne wycinki tego samego obrazu, żeby były spójne, ale nie identyczne), zapisuje `aplus/raw/background.png` i używa go ponownie, dopóki nie zmieni się polecenie, model ani jakość (skrót jak przy kolumnach). Błąd niekrytyczny albo limit kosztu: tło z `pick_background()` (jednolity kolor) z ostrzeżeniem. Opcjonalna kontrola (`--qa`, domyślnie włączona jak przy kolumnach): tekst, ludzie, postacie, kolorowanki na tle i zgodność z tematem.
+- **Tło z modelu, inspirowane tematem:** jedno wywołanie modelu obrazu na książkę: wnętrze albo pejzaż pasujący do tematu (zaśnieżona droga ze śladami opon dla monster trucków, przytulny salon z choinką dla świątecznych kotków), w kolorze, poziomo, bez tekstu, bez postaci i bez kolorowanek, z pustym, spokojnym środkiem i górą na napisy. Polecenie: `aplus.banners.background_prompt` z `{theme}` (`theme_anchors` i tytuł po `image_anchors()`/`without_names()`, FR-27, bez słowa „coloring book” w języku rynku) i `{setting}` (najczęstsze `setting` stron); proporcja najbliższa 970 : 600 spośród `supported_aspects()`. Program przycina z niego tło do trzech banerów (różne wycinki tego samego obrazu, żeby były spójne, ale nie identyczne), zapisuje `aplus/raw/background.png` i używa go ponownie, dopóki nie zmieni się polecenie, model ani jakość (skrót jak przy kolumnach). Błąd niekrytyczny albo limit kosztu: tło z `pick_background()` (jednolity kolor) z ostrzeżeniem. Opcjonalna kontrola (`--qa`, domyślnie włączona jak przy kolumnach): tekst, ludzie, postacie, kolorowanki na tle i zgodność z tematem.
 - **Napisy rysuje program, nie model obrazu** (jak tytuł na okładce, FR-15): czcionka napisów rynku (FR-19, wariant pogrubiony), kolor tytułu dobrany do tła z kontrastem WCAG jak `check_readability()`, kontur albo półprzezroczysta plama pod tekstem, gdy tło jest za jasne lub za pstrokate, i czerwony zawijas pod hasłem (kolor w `aplus.banners.accent`). Napis musi być czytelny na telefonie, gdzie baner ma ok. 1/3 szerokości: program sprawdza wysokość liter w pomniejszeniu (`aplus.banners.min_letter_px` przy szerokości 320 px) i zmniejsza tekst albo dzieli go na wiersze; gdy się nie da, błąd tego banera (kod 2) z wyjaśnieniem.
-- **Teksty banerów:** hasła trzech banerów i podtytuł banera stron pisze model tekstu w tym samym wywołaniu co dziś teksty A+ (`_AplusTexts`), z tymi samymi zakazami (`banned_hits()`: bez cen, „bestsellera”, obietnic, nazw zastrzeżonych) i limitami znaków (`aplus.banners.limits`); zdanie z liczbą stron i odbiorcą na banerze okładki składa program z manifestu (`fact_lines()` / `book_facts()`), więc liczby zawsze się zgadzają. Ręczna poprawka w `aplus/texts.yaml` zostaje jak dziś.
+- **Teksty banerów:** hasła trzech banerów i podtytuł banera stron pisze model tekstu w jednym wywołaniu, z tymi samymi zakazami (`banned_hits()`: bez cen, „bestsellera”, obietnic, nazw zastrzeżonych) i limitami znaków (`aplus.banners.limits`); zdanie z liczbą stron i odbiorcą na banerze okładki składa program z manifestu (`fact_lines()` / `book_facts()`), więc liczby zawsze się zgadzają. Ręczna poprawka w `aplus/texts.yaml` zostaje jak dziś.
 - **Tekst alternatywny:** obowiązkowy dla każdego banera, jak dziś (`alt_images()` dostaje opisy trzech banerów); napisy z obrazu muszą się w nim znaleźć, bo czytnik ekranu nie odczyta obrazu.
 - **Koszt i plan:** tło (1 wywołanie + kontrola) i pokolorowana strona (1 wywołanie, jeśli nie ma jej w pamięci) wchodzą do `aplus_plan()` i limitu kosztu książki; reszta bez API.
 - **Podgląd:** `aplus.html` i podgląd na karcie A+ (UI-7) pokazują układ `banners` tak, jak w edytorze A+: baner autora, trzy banery bez tekstu między nimi, tabela.
 - **Testy:** wybór układu i zapis w manifeście, liczba modułów z tabelą i bez, tło z pamięci podręcznej i zapasowe, napisy w granicach i czytelne w pomniejszeniu, zdanie z liczbą stron zgodne z manifestem, alt text każdego banera, plan z kosztem tła i kolorowania; scenariusz NFR-14 dla wyboru układu w CLI i UI.
+- **Jak zbudowane** (ustalenia przy wdrożeniu):
+  - Układ ma własne, krótsze pytanie do modelu tekstu (`_AplusBannerTexts`), bo nie ma pól modułów. Prompt i hash tekstów układu `classic` się nie zmieniły, więc gotowe A+ nie powstają od nowa. Za długie hasło, chroniona nazwa albo znak spoza czcionki to jedno ponowienie z uwagami.
+  - Zdanie z liczbą stron i wiekiem („52 coloring pages for Kids Ages 6–8”) jest w `aplus/texts.yaml` jako `banner_cover.subheadline`, jak fakty nakładki. Rynek bez tekstów opisu (`texts.listing` w `markets.yaml`) dostaje zamiast liczby nazwę książki z wiekiem. Zmienione ręcznie daje ostrzeżenie, gdy różni się od manifestu.
+  - Tekst alternatywny: model opisuje sam obraz, a program dopisuje na początku napisy z banera i przycina całość do `aplus.limits.alt_text`. Po ręcznej poprawce program tylko ostrzega, że w tekście brakuje napisów z obrazu.
+  - Kontrast liczy się osobno dla każdego wiersza napisów (5. i 95. percentyl jasności tła pod nim). Gdy jest za mały, pod napisy trafia najsłabsza plama, która wystarcza; konturu liter nie ma.
+  - Stałe zakazy tła (tekst, ludzie, zwierzęta, postacie, kolorowanki) dopisuje kod, nie `background_prompt`. Banery są zawsze w JPG, bo PNG z malowanym tłem przekracza 2 MB.
+  - Strona „przed i po” to najpierw ta, która ma już pokolorowaną wersję (także z `--color-page`), więc zmiana układu nie płaci za nią drugi raz. Płatne grafiki obu układów zostają w manifeście (`aplus.color_page` i `aplus.feature_images`, `aplus.banners`).
+  - Baner, który nie powstał (brak tekstów albo pokolorowanej strony, napis nie do zmieszczenia, chroniona nazwa), ma powód w `modules[].error`; pozostałe powstają, a krok kończy się kodem 2 (3 przy limicie kosztu).
+  - Teksty poprawione ręcznie w jednym układzie zostają po zmianie układu: model dopisuje tylko brakujące pola.
+  - Kopia na inny rynek (FR-29) tłumaczy hasła, składa zdanie w języku rynku i używa zapisanego tła i pokolorowanej strony bez modelu obrazu.
+  - `--redo-feature` w tym układzie to błąd (nie ma kolumn). Nowe tło: usuń `aplus/raw/background.png` i uruchom `aplus` jeszcze raz.
 
 **Tekst alternatywny (alt text)**
 - Amazon wymaga tekstu alternatywnego przy każdej grafice A+; bez niego edytor nie przyjmie treści do zatwierdzenia. Pole edytora przyjmuje najwyżej 99 znaków, razem ze znakami interpunkcyjnymi (test w edytorze 28.11.2026: dłuższy tekst się nie mieści, przecinek przechodzi; poradniki podają 100).
@@ -1590,8 +1601,8 @@ Do tego zasady wspólne z opisem: bez cen, rabatów, „free”, „bonus”, �
 
 **Polecenie**
 - `kdp-studio aplus <katalog-książki>`, osobny krok po okładce. Wymaga stron `ok` (FR-17) i okładki ze statusem `ok` (FR-15), bo mockupy składa z `cover/front.png` i `cover/cover.png`. Bez nich kod 1 z informacją, czego brakuje. `generate` go nie uruchamia.
-- Opcje: `--color-page/--no-color-page` (pokolorowana strona z modelu, domyślnie `aplus.color_page: false`), `--feature-images/--no-feature-images` (kolumny z grafikami z modelu, domyślnie `aplus.features.source: pages`), `--redo-feature 2,3` (nowe grafiki z modelu w tych kolumnach), `--qa/--no-qa` (kontrola tych grafik, domyślnie `aplus.features.qa: true`), `--max-cost`, `--log-level`, `--config-file` (FR-20, sekcja `aplus`; bez `--redo-feature`).
-- Wywołania API: jedno wywołanie LLM na teksty (z jednym ponowieniem po kontroli) i opcjonalnie jedno płatne pokolorowanie strony. Grafiki składa program, bez API.
+- Opcje: `--layout classic|banners` (układ; bez flagi dotychczasowy układ książki, a dla nowego A+ `aplus.layout`), `--color-page/--no-color-page` (pokolorowana strona z modelu, domyślnie `aplus.color_page: false`), `--feature-images/--no-feature-images` (kolumny z grafikami z modelu, domyślnie `aplus.features.source: pages`), `--redo-feature 2,3` (nowe grafiki z modelu w tych kolumnach), `--qa/--no-qa` (kontrola tych grafik, domyślnie `aplus.features.qa: true`), `--max-cost`, `--log-level`, `--config-file` (FR-20, sekcja `aplus`; bez `--redo-feature`).
+- Wywołania API: jedno wywołanie LLM na teksty (z jednym ponowieniem po kontroli) i opcjonalnie jedno płatne pokolorowanie strony; w układzie `banners` pokolorowanie strony i jedno tło (z kontrolą i ponowieniami). Grafiki składa program, bez API.
 - Ponowne uruchomienie robi tylko to, co się zmieniło: grafiki, gdy zmieniła się okładka, strony albo ustawienia (hash wejść jak w FR-17), teksty, gdy zmieniły się metadane albo fakty. Teksty poprawione ręcznie w `aplus/texts.yaml` program zostawia, jak ręcznie poprawione strony.
 
 **Konfiguracja (szkic)**
@@ -1599,6 +1610,7 @@ Do tego zasady wspólne z opisem: bez cen, rabatów, „free”, „bonus”, �
 ```yaml
 # settings.yaml
 aplus:
+  layout: classic               # classic: moduły z `modules`; banners: trzy banery z napisami (#131)
   modules: [logo, header_fan, overlay_facts, features, comparison]   # kolejność, najwyżej 5
   logo: null                    # plik banera 600 × 180 przygotowany poza programem
   logo_alt: null                # tekst alternatywny banera (A+ wymaga go przy każdej grafice)
@@ -1625,6 +1637,15 @@ aplus:
     columns: 3                  # 3 albo 4
     source: pages               # pages | generated (--feature-images): motywy z ages.yaml aplus_features
     image_quality: null         # grafiki kolumn z modelu (płatne); null: --image-quality
+  banners:                      # układ banners: napisy programu na tle z modelu
+    background_prompt: "… {theme} … {setting} …"   # jedno tło na książkę; stałe zakazy w kodzie
+    crop: 0.86                  # wycinek tła na baner; mniejszy = trzy bardziej różne kadry
+    text_colors: [[255, 255, 255], [45, 30, 25]]   # wygrywa czytelniejszy na tle
+    accent: [205, 35, 45]       # zawijas pod hasłem
+    min_contrast: 4.5           # WCAG; przy słabszym plama pod tekstem
+    min_letter_px: 7            # wielkie litery najmniejszego napisu przy phone_width
+    phone_width: 320
+    limits: {headline: 30, subheadline: 45}
   comparison:                   # tabela porównawcza: 2–6 książek z własnego konta
     books: []                   # [{asin: B0…, book: output/…}]
 ```
@@ -1633,7 +1654,7 @@ aplus:
 - Walidacja (§7): najwyżej 5 modułów, znane nazwy modułów, `comparison` z 2–6 książkami (bez nich moduł wypada z ostrzeżeniem), kandydaci tła jako RGB, limity dodatnie.
 
 **Uwagi do implementacji**
-- Moduły: `pipeline/aplus_images.py` (wachlarz okładek, kwadraty kolumn ze stron, pas nakładki, kontrola rozmiaru i trybu pliku), `pipeline/aplus_text.py` (prompt z faktami z `book_facts()` z FR-03, schemat pól z limitami, kontrola zakazanych sformułowań, przycinanie do limitu z ostrzeżeniem), `pipeline/aplus_preview.py` (`aplus.html`). Prototyp wachlarza: `docs/aplus/mockup_prototype.py`.
+- Moduły: `pipeline/aplus_images.py` (wachlarz okładek, kwadraty kolumn ze stron, pas nakładki, kontrola rozmiaru i trybu pliku), `pipeline/aplus_text.py` (prompt z faktami z `book_facts()` z FR-03, schemat pól z limitami, kontrola zakazanych sformułowań, przycinanie do limitu z ostrzeżeniem), `pipeline/aplus_preview.py` (`aplus.html`), dla układu `banners` `pipeline/aplus_banners.py` (rysowanie) i `pipeline/aplus_backdrop.py` (tło z modelu). Prototyp wachlarza: `docs/aplus/mockup_prototype.py`.
 - Grafiki bez modelu są deterministyczne, więc testy porównują je z plikami wzorcowymi (jak FR-06).
 - Testy: wymiary, tryb i rozmiar plików poniżej 2 MB; wybór tła (najlepszy kandydat, próg i przyciemnianie); grzbiet tyłu i cienie bez urwania; zakazane sformułowania (święto jako temat przechodzi, jako termin albo okazja nie; przechwałki; nacisk czasem); limity znaków; alt text przy każdej grafice (klucze, brak, powtórzenie, limit, baner z ustawień); tabela porównawcza z manifestów innych książek; brak wywołań API dla samych grafik; kod 1 bez okładki.
 
@@ -2054,7 +2075,7 @@ kdp-studio images ./output/dinozaury_przedszkole_kawaii_square --redo page_07 --
 kdp-studio ideas --theme "Dinozaury" --age przedszkole --style kawaii --plan [--json]   # krok 1 (#93)
 kdp-studio finalize ./output/dinozaury_przedszkole_kawaii_square
 # A+ Content (FR-24, poza MVP): po okładce, grafiki bez API, teksty jednym wywołaniem LLM
-kdp-studio aplus ./output/dinozaury_przedszkole_kawaii_square [--color-page] [--feature-images] \
+kdp-studio aplus ./output/dinozaury_przedszkole_kawaii_square [--layout classic|banners] [--color-page] [--feature-images] \
   [--redo-feature 2,3] [--max-cost 1.00]
 # Każdy krok przyjmuje też --log-level info|debug (NFR-09)
 # Plik parametrów książki (FR-20, poza MVP): flagi nadpisują wartości z pliku

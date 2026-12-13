@@ -16,7 +16,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from kdp_studio.book_input import AplusBookInput, Resolved
-from kdp_studio.config import AplusComparisonBook, AppConfig
+from kdp_studio.config import AplusComparisonBook, AplusLayout, AppConfig
 from kdp_studio.observability import StepTimer, log_event
 from kdp_studio.pipeline.aplus import (
     APLUS_DIR,
@@ -29,10 +29,16 @@ from kdp_studio.pipeline.aplus import (
     load_texts,
     plan_aplus,
 )
+from kdp_studio.pipeline.aplus_backdrop import BackdropWork
 from kdp_studio.pipeline.aplus_images import AplusImageError
 from kdp_studio.pipeline.aplus_models import AplusCopy
 from kdp_studio.pipeline.aplus_preview import PREVIEW_FILE
-from kdp_studio.pipeline.aplus_text import alt_issues, apply_limits, copy_issues
+from kdp_studio.pipeline.aplus_text import (
+    alt_issues,
+    apply_limits,
+    caption_issues,
+    copy_issues,
+)
 from kdp_studio.pipeline.cost import format_usd
 from kdp_studio.pipeline.manifest import Manifest, ManifestWriter, sha256_bytes
 from kdp_studio.pipeline.output import write_bytes_atomic
@@ -48,6 +54,7 @@ from kdp_studio.services.common import (
     open_book,
 )
 from kdp_studio.services.errors import DataError, ProviderFailedError
+from kdp_studio.services.fonts import glyph_problems
 from kdp_studio.services.progress import Progress, run_step, warn
 from kdp_studio.services.providers import (
     REGISTRY,
@@ -72,7 +79,7 @@ TEXT_NOTES = {
 
 @dataclass(frozen=True, kw_only=True)
 class AplusRequest(Request):
-    """Z `values` liczą się sekcja `aplus` (`color_page`, `feature_images`, `qa`,
+    """Z `values` liczą się sekcja `aplus` (`layout`, `color_page`, `feature_images`, `qa`,
     `image_quality`, `max_cost`, `comparison`), `image_provider` i `log_level`.
     `redo_features`: kolumny z nową grafiką z modelu (`--redo-feature`, numery od 1)."""
 
@@ -89,10 +96,28 @@ class AplusResult:
     cost_usd: float  # koszt tego uruchomienia
     budget_exceeded: bool = False  # limit kosztu: brakujące grafiki kolumn to strony książki
     provider_error: str | None = None  # niekrytyczny błąd dostawcy (grafika z kolumny strony)
+    problems: list[str] = field(default_factory=list)  # banery, które nie powstały
 
     @property
     def complete(self) -> bool:
-        return not self.budget_exceeded and self.provider_error is None
+        return not self.budget_exceeded and self.provider_error is None and not self.problems
+
+
+def aplus_layout(resolved: Resolved, manifest: Manifest) -> AplusLayout:
+    """Układ A+: wybór z flagi albo pliku, potem dotychczasowy układ książki, na końcu
+    ustawienia. Ponowienie bez wyboru nie może przebudować gotowego A+."""
+    section = resolved.input.aplus or AplusBookInput()
+    if manifest.aplus is not None and not resolved.given("aplus.layout"):
+        return manifest.aplus.layout
+    return section.layout or "classic"
+
+
+def _banners_problems(config: AppConfig, run: AplusRun, market: str) -> list[str]:
+    """Czcionka i zdanie na banerze, zanim krok zapłaci za tło (FR-19)."""
+    path = config.for_market(market).settings.cover.title_font_path
+    if not path.is_file():
+        return [f"brak czcionki banerów A+ {path} (cover.title_font albo font rynku {market})"]
+    return glyph_problems(config, market, "cover", run.sentence())
 
 
 def use_feature_images(resolved: Resolved, made: bool, redo: list[int]) -> bool:
@@ -117,7 +142,9 @@ def previous_options(manifest: Manifest) -> AplusBookInput:
         for column in info.chart
         if column.asin is not None
     ]
-    return AplusBookInput(color_page=info.color_page is not None, comparison=books or None)
+    return AplusBookInput(
+        layout=info.layout, color_page=info.color_page is not None, comparison=books or None
+    )
 
 
 @dataclass
@@ -127,6 +154,8 @@ class _Prepared:
     resolved: Resolved
     texts_state: str
     need_images: bool
+    need_vision: bool
+    backdrop: BackdropWork | None  # tło banerów do zrobienia albo sprawdzenia
     given: float | None  # limit podany w tym uruchomieniu (zostaje limitem książki)
     limit: float  # limit kosztu kroku (FR-10, #128)
 
@@ -158,6 +187,15 @@ def _prepare(config: AppConfig, request: AplusRequest, progress: Progress) -> _P
                 "markets.yaml): teksty bez kontroli w kodzie"
             ],
         )
+    layout = aplus_layout(resolved, manifest)
+    if layout == "banners" and (
+        (resolved.given("aplus.feature_images") and section.feature_images)
+        or (resolved.given("aplus.color_page") and not section.color_page)
+    ):
+        progress.info(
+            "Układ banners nie ma kolumn: opcje grafik kolumn i pokolorowanej strony się nie "
+            "liczą (baner „przed i po” zawsze pokazuje jedną stronę w kolorze)."
+        )
     plan = plan_aplus(
         request.book,
         manifest,
@@ -167,6 +205,7 @@ def _prepare(config: AppConfig, request: AplusRequest, progress: Progress) -> _P
         aplus_texts.chart if aplus_texts else None,
         section.comparison or [],
         load_other_book,
+        layout,
     )
     made = manifest.aplus is not None and bool(manifest.aplus.feature_images)
     run = AplusRun(
@@ -187,14 +226,20 @@ def _prepare(config: AppConfig, request: AplusRequest, progress: Progress) -> _P
     problems = run.redo_problems()
     if problems:
         raise DataError([f"--redo-feature: {problem}" for problem in problems])
+    if run.in_banners and (problems := _banners_problems(config, run, manifest.input.market)):
+        raise DataError(problems)
     try:
         texts_state = run.texts_state()
     except AplusError as e:
         raise DataError(e.errors) from e
-    need_images = run.color_needed() or run.features_needed()
+    backdrop = run.backdrop().work() if run.in_banners else None
+    need_images = run.color_needed() or run.features_needed() or backdrop is not None
+    need_vision = run.features_need_vision() or (backdrop is not None and run.qa)
     given = given_limit(resolved, "aplus")
     limit = book_limit(config, manifest, given, "aplus")
-    return _Prepared(writer, run, resolved, texts_state, need_images, given, limit)
+    return _Prepared(
+        writer, run, resolved, texts_state, need_images, need_vision, backdrop, given, limit
+    )
 
 
 def aplus_plan(config: AppConfig, request: AplusRequest, progress: Progress) -> StepPlan:
@@ -205,7 +250,7 @@ def aplus_plan(config: AppConfig, request: AplusRequest, progress: Progress) -> 
     models = config.settings.models
     text = models.text if prepared.texts_state == "new" else None
     image = models.image if prepared.need_images else None
-    vision = models.vision if prepared.need_images and run.features_need_vision() else None
+    vision = models.vision if prepared.need_vision else None
     limit = cost_limit(config, prepared.limit, [m for m in (text, image, vision) if m])
     settings = config.settings
     items = aplus_items(
@@ -217,6 +262,8 @@ def aplus_plan(config: AppConfig, request: AplusRequest, progress: Progress) -> 
         color_page=run.color_page_name(),
         features=run.feature_work(),
         feature_tries=run.feature_tries(),
+        backdrop=prepared.backdrop,
+        in_banners=run.in_banners,
     )
     notes = list(run.plan.warnings) + run.theme_warnings()
     if prepared.texts_state in TEXT_NOTES:
@@ -253,7 +300,7 @@ def aplus_book(
             config,
             run.manifest.input.format,
             inp.image_provider,
-            run.features_need_vision(),
+            prepared.need_vision,
             factory,
         )
     models = [p.model for p in (run.text_provider, run.image_provider, run.vision) if p]
@@ -315,6 +362,7 @@ def _make_aplus(writer: ManifestWriter, run: AplusRun, progress: Progress) -> Ap
         _log,
         logging.INFO,
         "aplus_done",
+        layout=info.layout,
         modules=[m.name for m in info.modules],
         images_written=outcome.written_images,
         texts=outcome.texts_source,
@@ -333,6 +381,8 @@ def _make_aplus(writer: ManifestWriter, run: AplusRun, progress: Progress) -> Ap
     for module in info.modules:
         if module.skipped:
             progress.info(f"{module.name}: pominięty ({module.skipped}).")
+    problems = [f"nie powstał {line}" for line in info.module_errors]
+    warn(progress, problems)
     warn(progress, info.warnings[len(run.plan.warnings) :])
     if run.costs is not None:
         progress.info(
@@ -349,6 +399,7 @@ def _make_aplus(writer: ManifestWriter, run: AplusRun, progress: Progress) -> Ap
         cost_usd=spent,
         budget_exceeded=outcome.budget_exceeded,
         provider_error=None if error is None else str(error),
+        problems=problems,
     )
 
 
@@ -447,11 +498,14 @@ def save_aplus_texts(
         )
         market = config.markets.markets[manifest.input.market]
         texts = config.markets.aplus_for(market.locale)
-        _, limits = apply_limits(copy, config.settings.aplus.limits)
+        _, limits = apply_limits(
+            copy, config.settings.aplus.limits, config.settings.aplus.banners.limits
+        )
         keys = list(manifest.aplus.texts.alt) or list(copy.alt)
         warnings = [f"za długi tekst, kolejny krok A+ go skróci: {line}" for line in limits]
         banned = texts.banned if texts else None
         warnings += [f"teksty A+: {issue}" for issue in copy_issues(copy, banned)]
         warnings += [f"teksty A+: {issue}" for issue in alt_issues(copy, keys)]
+        warnings += [f"teksty A+: {issue}" for issue in caption_issues(copy)]
         warn(progress, warnings)
     return SaveAplusTextsResult(str(path), sha256_bytes(data), warnings)

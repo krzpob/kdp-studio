@@ -46,9 +46,9 @@ from kdp_studio.services.providers import ProviderFactory, set_book_limit
 from kdp_studio.services.published import PublishedRequest, mark_published
 from kdp_studio.services.state import WizardKey, book_state, current_step, wizard_steps
 from tests.scenariusze.cli_driver import (
-    APLUS_TEXTS,
     CliDriver,
     aplus_headline,
+    aplus_modules,
     cover_thumb_px,
     file_sha256,
     new_ideas_response,
@@ -231,9 +231,12 @@ class ServiceDriver(CliDriver):
             return Result(EXIT_CODES[type(e)], "\n".join(e.errors))
         return Result(ExitCode.OK, "\n".join(progress.infos + progress.warnings))
 
-    def make_aplus(self) -> Result:
-        self._fakes.answer("_AplusTexts", APLUS_TEXTS)
-        request = AplusRequest(book=self._book_dir())
+    def make_aplus(self, layout: str | None = None) -> Result:
+        self._answer_aplus()
+        section = {"qa": False} if layout is None else {"qa": False, "layout": layout}
+        request = AplusRequest(
+            book=self._book_dir(), values=BookInput.model_validate({"aplus": section})
+        )
         return self._call(lambda c, p: aplus_book(c, request, p, cli._factory()))
 
     def edit_aplus_headline(self, headline: str) -> Result:
@@ -291,6 +294,8 @@ class ServiceDriver(CliDriver):
             cover_front=None if state.manifest.cover is None else state.manifest.cover.front_page,
             cover_thumb_px=cover_thumb_px(book, state.manifest),
             aplus_headline=aplus_headline(state.manifest),
+            aplus_layout=None if state.manifest.aplus is None else state.manifest.aplus.layout,
+            aplus_modules=aplus_modules(state.manifest),
             published_asin=None if published is None else published.asin,
             keywords=() if state.ideas is None else tuple(state.ideas.book.keywords),
             title=None if state.ideas is None else state.ideas.book.title,

@@ -335,6 +335,9 @@ cover:
 # overlay_facts (nakładka z faktami z manifestu), features (3 albo 4 kolumny ze stronami),
 # comparison (tabela porównawcza własnych książek). Grafiki składa program bez API.
 aplus:
+  # classic: moduły z `modules`; banners (--layout): baner wydawcy, trzy banery z napisami na tle
+  # z modelu obrazu i tabela porównawcza. Książka z A+ zostaje przy swoim układzie.
+  layout: classic
   modules: [logo, header_fan, overlay_facts, features, comparison]
   logo: null                    # baner 600 × 180 przygotowany poza programem (JPG/PNG, RGB)
   logo_alt: null                # tekst alternatywny banera (A+ wymaga go przy każdej grafice)
@@ -385,5 +388,20 @@ aplus:
     image_quality: null         # null: --image-quality albo image_quality
     qa: true                    # --qa: kontrola grafik z modelu modelem z wizją (checks motywu)
     qa_max_retries: 2           # nowe próby po odrzuceniu; potem kolumna ze stroną książki
+  banners:                      # układ banners: 3 × 970 × 600 z napisami programu na obrazie
+    # Jedno tło z modelu na książkę; stałe zakazy (tekst, postacie, kolorowanki) dokłada kod.
+    # {theme}: motywy i tytuł książki, {setting}: najczęstsze miejsca akcji stron
+    background_prompt: >-
+      A wide, full-color, softly lit storybook-style background for a product banner: an empty
+      place (an interior or a landscape) that suits this theme: {theme}. The place: {setting}.
+    crop: 0.86                  # wycinek tła na baner; mniejszy = trzy bardziej różne kadry
+    text_colors: [[255, 255, 255], [45, 30, 25]]   # wygrywa czytelniejszy na tle
+    accent: [205, 35, 45]       # zawijas pod hasłem
+    min_contrast: 4.5           # WCAG; przy słabszym pod tekstem powstaje półprzezroczysta plama
+    headline_size: 0.13         # największe hasło względem wysokości banera
+    text_size: 0.065            # największe zdanie i podtytuł
+    min_letter_px: 7            # wielkie litery najmniejszego napisu na telefonie (phone_width)
+    phone_width: 320
+    limits: {headline: 30, subheadline: 45}   # znaki; napisy wchodzą też do tekstu alternatywnego
   comparison:                   # tabela porównawcza: 2–6 książek z własnego konta KDP
     books: []                   # [{asin: B0XXXXXXXX, book: output/<katalog>}]; zwykle w --config-file

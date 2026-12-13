@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from enum import IntEnum
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Annotated, Any, NoReturn, get_args
+from typing import Annotated, Any, NoReturn, cast, get_args
 
 import typer
 from dotenv import load_dotenv
@@ -33,6 +33,7 @@ from kdp_studio.book_input import (
 )
 from kdp_studio.config import (
     MAX_CONCURRENCY,
+    AplusLayout,
     AppConfig,
     CmykSettings,
     ImageQuality,
@@ -1717,6 +1718,24 @@ AplusQaOpt = Annotated[
 ]
 
 
+AplusLayoutOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--layout",
+        help="Układ A+: classic (moduły z aplus.modules) albo banners (trzy duże banery "
+        "z napisami na obrazie: okładka, strona przed i po pokolorowaniu, strony książki; tło "
+        "i kolorowanie z modelu obrazu są płatne). Domyślnie dotychczasowy układ książki, "
+        "a dla nowego A+ aplus.layout z settings.yaml.",
+    ),
+]
+
+
+def _aplus_layout(value: str | None) -> AplusLayout | None:
+    if value is None or value in get_args(AplusLayout):
+        return cast(AplusLayout | None, value)
+    raise _fail([f"--layout: nieznany układ {value}; dostępne: {', '.join(get_args(AplusLayout))}"])
+
+
 def _redo_columns(value: str | None) -> list[int]:
     """Numery kolumn z `--redo-feature`; czy mają grafikę z modelu, sprawdza `AplusRun`."""
     if value is None:
@@ -1732,6 +1751,7 @@ def _redo_columns(value: str | None) -> list[int]:
 def aplus(
     book: BookArg,
     config_file: ConfigFileOpt = None,
+    layout: AplusLayoutOpt = None,
     color_page: ColorPageOpt = None,
     feature_images: FeatureImagesOpt = None,
     redo_feature: Annotated[
@@ -1761,6 +1781,7 @@ def aplus(
         values=_cli_input(
             log_level=log_level,
             aplus=_cli_aplus(
+                layout=_aplus_layout(layout),
                 color_page=color_page,
                 feature_images=feature_images,
                 qa=qa,

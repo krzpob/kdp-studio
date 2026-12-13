@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from kdp_studio.config import (
     MAX_CONCURRENCY,
     AplusComparisonBook,
+    AplusLayout,
     AppConfig,
     CopyrightVariant,
     FirstPage,
@@ -81,6 +82,7 @@ class CoverInput(_Input):
 class AplusBookInput(_Input):
     """Sekcja `aplus` (FR-24): opcje polecenia `aplus` i książki do tabeli porównawczej."""
 
+    layout: AplusLayout | None = None  # bez wyboru: układ z manifestu, potem aplus.layout
     color_page: bool | None = None
     feature_images: bool | None = None  # kolumny z grafikami z modelu (aplus.features.source)
     qa: bool | None = None  # kontrola grafik kolumn z modelu (aplus.features.qa)
@@ -434,6 +436,7 @@ def settings_defaults(config: AppConfig) -> BookInput:
             image_quality=s.image_quality,
         ),
         aplus=AplusBookInput(
+            layout=s.aplus.layout,
             color_page=s.aplus.color_page,
             feature_images=s.aplus.features.source == "generated",
             qa=s.aplus.features.qa,

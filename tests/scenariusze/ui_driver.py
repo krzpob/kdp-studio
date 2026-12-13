@@ -35,7 +35,7 @@ from kdp_studio.pipeline.book import find_page
 from kdp_studio.pipeline.plan import CALL_LABELS
 from kdp_studio.services.common import open_book
 from kdp_studio.ui import market_copy, published
-from kdp_studio.ui.aplus_tab import APLUS, TEXTS_EDIT, TEXTS_SAVE, text_key
+from kdp_studio.ui.aplus_tab import APLUS, LAYOUT_KEY, LAYOUTS, TEXTS_EDIT, TEXTS_SAVE, text_key
 from kdp_studio.ui.book_limit import LIMIT_KEY
 from kdp_studio.ui.book_page import (
     APLUS_TAB,
@@ -66,7 +66,7 @@ from kdp_studio.ui.redo import PAGES
 from kdp_studio.ui.step_panel import CLOSE_KEY, FINALIZE_KEY, OUTCOME_KEY, PANEL_KEY
 from kdp_studio.ui.wizard import COVER, DONE_KEY, FRONT, IMAGES
 from kdp_studio.ui.wizard import FINALIZE_KEY as WIZARD_FINALIZE_KEY
-from tests.scenariusze.cli_driver import APLUS_TEXTS, CliDriver, new_ideas_response
+from tests.scenariusze.cli_driver import CliDriver, new_ideas_response
 from tests.scenariusze.driver import IdeasPlan, Plan, Price, Result
 from tests.scenariusze.fakes import Fakes
 
@@ -265,12 +265,16 @@ class UiDriver(CliDriver):
         self._click(f"{_css(kind.key('confirm'))} button")
         return self._outcome()
 
-    def make_aplus(self) -> Result:
-        """UI-7: karta „A+ Content”: plan z kosztem i potwierdzenie."""
-        self._fakes.answer("_AplusTexts", APLUS_TEXTS)
+    def make_aplus(self, layout: str | None = None) -> Result:
+        """UI-7: karta „A+ Content”: układ, plan z kosztem i potwierdzenie."""
+        self._answer_aplus()
         self._open_book()
         self._open_tab(APLUS_TAB)
         self._close_old_result()
+        if layout is not None:
+            name = next(text for key, text in LAYOUTS.items() if key == layout)
+            self._click(f"{_css(LAYOUT_KEY)} button", lambda option: option.text.strip() == name)
+        self._toggle(_css(APLUS.key("qa")), on=False)
         self._click(f"{_css(APLUS.key('plan'))} button")
         self._click(f"{_css(APLUS.key('confirm'))} button")
         return self._outcome()

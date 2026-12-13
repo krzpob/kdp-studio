@@ -252,3 +252,5 @@ def _outcome(outcome: Outcome) -> None:
         )
         if outcome.provider_error is not None:
             st.error(plain(outcome.provider_error))
+        for line in outcome.problems:
+            st.error(plain(line))

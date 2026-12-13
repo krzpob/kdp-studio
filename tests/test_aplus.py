@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw
 
 from kdp_studio import cli
 from kdp_studio.cli import ExitCode, main
-from kdp_studio.config import AplusSettings, AppConfig, ConfigError, load_config
+from kdp_studio.config import AplusBannerLimits, AplusSettings, AppConfig, ConfigError, load_config
 from kdp_studio.pipeline import aplus_images as ai
 from kdp_studio.pipeline.aplus_models import AplusCopy, ColumnCopy, FeaturesCopy, OverlayCopy
 from kdp_studio.pipeline.aplus_qa import page_format
@@ -428,7 +428,7 @@ def test_limits_clip_and_drop_facts(repo_config: AppConfig) -> None:
         overlay_facts=OverlayCopy(headline="x" * 80, items=["a" * 200, "b" * 90, "c" * 50]),
         features=FeaturesCopy(columns=[ColumnCopy(headline="h", body="word " * 300)]),
     )
-    fitted, warnings = apply_limits(copy, limits)
+    fitted, warnings = apply_limits(copy, limits, AplusBannerLimits())
     assert fitted.overlay_facts is not None and fitted.features is not None
     assert len(fitted.overlay_facts.headline) <= 60
     assert fitted.overlay_facts.items == ["a" * 200, "b" * 90]
@@ -438,7 +438,7 @@ def test_limits_clip_and_drop_facts(repo_config: AppConfig) -> None:
 
 def test_alt_texts_are_clipped_checked_and_unique(repo_config: AppConfig) -> None:
     copy = AplusCopy(alt={"header_fan": "word " * 40, "features_1": "Best coloring book ever"})
-    fitted, warnings = apply_limits(copy, repo_config.settings.aplus.limits)
+    fitted, warnings = apply_limits(copy, repo_config.settings.aplus.limits, AplusBannerLimits())
     assert len(fitted.alt["header_fan"]) <= 99
     assert any(w.startswith("alt.header_fan:") for w in warnings)
     banned = repo_config.markets.aplus_for("en-US")
