@@ -262,7 +262,8 @@ def test_aplus_texts_are_translated(book: Path, text: FakeTextProvider) -> None:
     call = _copy_calls(text)[0]
     assert "header_fan.headline: Dinosaurs to Color" in call.user
     assert "alt.features_1: Coloring page with a dinosaur by a volcano" in call.user
-    assert "Amazon A+ rules" in call.system and "Geschenk" in call.system  # zakazane po niemiecku
+    # Zakazane sformułowania po niemiecku.
+    assert "Amazon A+ rules" in call.system and "Weihnachtsgeschenk" in call.system
     source, aplus = _manifest(book)["aplus"], _manifest()["aplus"]
     assert aplus["status"] == "ok" and aplus["cost_usd"] == 0
     assert aplus["texts"]["header_fan"]["headline"] == "Dinosaurier ausmalen"
