@@ -146,6 +146,22 @@ def user_scenes_response(system: str, user: str) -> dict[str, Any]:
     }
 
 
+def banner_texts_response(**changes: Any) -> dict[str, Any]:
+    """Odpowiedź `_AplusBannerTexts` (FR-24, układ `banners`)."""
+    return {
+        "cover_headline": "Dino Fun Awaits",
+        "colored_headline": "From Lines to Colors",
+        "pages_headline": "Peek Inside",
+        "pages_subheadline": "Volcanoes, eggs and friends",
+        "alt_texts": [
+            {"image": "banner_cover", "text": "Book cover"},
+            {"image": "banner_colored", "text": "A dinosaur page before and after coloring"},
+            {"image": "banner_pages", "text": "Three pages"},
+        ],
+        **changes,
+    }
+
+
 def market_copy_response(**book: Any) -> dict[str, Any]:
     """Odpowiedź `_LLMMarketCopy` (FR-29) po niemiecku, z tłumaczeniem każdego pola A+. Pola,
     których książka nie ma, program pomija."""
@@ -177,6 +193,13 @@ def market_copy_response(**book: Any) -> dict[str, Any]:
         "overlay_facts.headline": "Das steckt im Buch",
         "features.headline": "Ruhiger Malspaß",
         **columns,
+        "banner_cover.headline": "Dinos für dich",
+        "banner_colored.headline": "Von Linien zu Farben",
+        "banner_pages.headline": "Ein Blick ins Buch",
+        "banner_pages.subheadline": "Vulkane, Eier und Freunde",
+        "alt.banner_cover": "Buchcover",
+        "alt.banner_colored": "Eine Dinoseite vor und nach dem Ausmalen",
+        "alt.banner_pages": "Drei Seiten",
         **{f"alt.{key}": f"Ausmalseiten mit Dinosauriern, Bild {key}" for key in images},
     }
     return {

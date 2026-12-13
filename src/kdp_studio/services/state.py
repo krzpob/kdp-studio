@@ -211,9 +211,16 @@ def book_state(book: Path) -> BookState:
                 raw=_existing(book / entry.raw),
                 rejected=tries(book / APLUS_DIR / REJECTED_DIR, f"features_{entry.column}"),
             )
-            for entry in (manifest.aplus.feature_images if manifest.aplus else [])
+            for entry in _feature_images(manifest)
         ],
     )
+
+
+def _feature_images(manifest: Manifest) -> list[AplusFeatureImage]:
+    """Grafiki kolumn z modelu. Układ `banners` nie ma kolumn: wpisy z wcześniejszego układu
+    `classic` czekają w manifeście na powrót do niego."""
+    info = manifest.aplus
+    return info.feature_images if info is not None and info.layout == "classic" else []
 
 
 def _ideas(book: Path) -> tuple[BookIdeas | None, list[str], str | None]:
@@ -294,6 +301,7 @@ def _warnings(manifest: Manifest) -> list[str]:
     aplus = manifest.aplus
     if aplus is not None:
         problems = [aplus.error] if aplus.error else []
+        problems += [f"nie powstał {line}" for line in aplus.module_errors]
         lines += [f"A+: {line}" for line in [*problems, *aplus.warnings]]
     return lines
 

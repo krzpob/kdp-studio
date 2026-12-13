@@ -166,7 +166,7 @@ def drop_shadow(image: Image.Image, blur: float, opacity: float) -> tuple[Image.
     return shadow, pad
 
 
-def _place(
+def place(
     canvas: Image.Image, item: Image.Image, xy: tuple[int, int], fan: AplusFan, side: int
 ) -> None:
     shadow, pad = drop_shadow(item, fan.shadow.blur * side, fan.shadow.opacity)
@@ -196,8 +196,8 @@ def fan_header(
     fy = (height - front_img.height) // 2
     bx = fx + round(face_width * fan.back_offset)
     by = (height - back_img.height) // 2 + round(face_height * 0.02)
-    _place(canvas, back_img, (bx, by), fan, face_height)
-    _place(canvas, front_img, (fx, fy), fan, face_height)
+    place(canvas, back_img, (bx, by), fan, face_height)
+    place(canvas, front_img, (fx, fy), fan, face_height)
     return canvas.convert("RGB")
 
 
@@ -218,7 +218,7 @@ def ink_box(page: Image.Image, pad: float = 0.03) -> tuple[int, int, int, int]:
     )
 
 
-def _fit(image: Image.Image, box: tuple[int, int]) -> Image.Image:
+def fit(image: Image.Image, box: tuple[int, int]) -> Image.Image:
     scale = min(box[0] / image.width, box[1] / image.height)
     size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
     return image.resize(size, Image.Resampling.LANCZOS)
@@ -228,7 +228,7 @@ def column_square(page: Image.Image, side: int, margin: float) -> Image.Image:
     """Kwadrat kolumny: rysunek strony (bez marginesu strony) na białym tle."""
     art = page.convert("RGB").crop(ink_box(page))
     inner = round(side * (1 - 2 * margin))
-    fitted = _fit(art, (inner, inner))
+    fitted = fit(art, (inner, inner))
     square = Image.new("RGB", (side, side), (255, 255, 255))
     square.paste(fitted, ((side - fitted.width) // 2, (side - fitted.height) // 2))
     return square
@@ -245,7 +245,7 @@ def photo_square(image: Image.Image, side: int) -> Image.Image:
 
 def _sheet(page: Image.Image, height: int, angle: float) -> Image.Image:
     """Kartka strony (RGBA) z cienką szarą krawędzią, obrócona."""
-    sheet = _fit(page.convert("RGB"), (height * 4, height))
+    sheet = fit(page.convert("RGB"), (height * 4, height))
     draw = ImageDraw.Draw(sheet)
     draw.rectangle((0, 0, sheet.width - 1, sheet.height - 1), outline=PAGE_LINE_RGB, width=2)
     return sheet.convert("RGBA").rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
@@ -277,7 +277,7 @@ def _sheet_row(
     for sheet in sheets:
         cx = x + widest // 2
         cy = top + (bottom - top) // 2
-        _place(canvas, sheet, (cx - sheet.width // 2, cy - sheet.height // 2), fan, height)
+        place(canvas, sheet, (cx - sheet.width // 2, cy - sheet.height // 2), fan, height)
         x += step
 
 

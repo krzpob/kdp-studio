@@ -12,6 +12,7 @@ import html
 from pathlib import Path
 
 from kdp_studio.pipeline.aplus_models import (
+    BANNERS,
     AplusCopy,
     AplusInfo,
     AplusModuleInfo,
@@ -114,6 +115,8 @@ def _module(module: AplusModuleInfo, info: AplusInfo, copy: AplusCopy, side: str
         return f'<div class="logo">{_img(module.files[0].path, alt)}</div>' if module.files else ""
     if module.name in ("header_fan", "header_pages"):
         return _header(module, getattr(copy, module.name) or HeaderCopy(), alt)
+    if module.name in BANNERS:  # napisy są na obrazie, pola tekstowe zostają puste
+        return _img(module.files[0].path, alt) if module.files else ""
     if module.name == "overlay_facts":
         return _overlay(module, copy.overlay_facts or OverlayCopy(), alt, side)
     if module.name == "features":

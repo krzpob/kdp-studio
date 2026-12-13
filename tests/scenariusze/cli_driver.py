@@ -20,7 +20,12 @@ from kdp_studio.pipeline.manifest import MANIFEST_FILE, Manifest, ManifestWriter
 from kdp_studio.pipeline.output import IDEAS_FILE
 from kdp_studio.pipeline.pdf import read_bilevel_pages
 from kdp_studio.pipeline.plan import CALL_LABELS
-from tests.conftest import keyword_entries, llm_ideas_response, scene_tags
+from tests.conftest import (
+    banner_texts_response,
+    keyword_entries,
+    llm_ideas_response,
+    scene_tags,
+)
 from tests.scenariusze.driver import (
     NEW_IDEA_SCENE,
     BookState,
@@ -118,6 +123,13 @@ def aplus_headline(manifest: Manifest) -> str | None:
     """Nagłówek modułu z okładkami, który zapisał ostatni krok A+."""
     header = None if manifest.aplus is None else manifest.aplus.texts.header_fan
     return None if header is None else header.headline
+
+
+def aplus_modules(manifest: Manifest) -> tuple[str, ...]:
+    """Moduły z grafikami z ostatniego kroku A+ (bez pominiętych)."""
+    return (
+        () if manifest.aplus is None else tuple(m.name for m in manifest.aplus.modules if m.files)
+    )
 
 
 def _is_copy(book: Path) -> bool:
@@ -243,9 +255,14 @@ class CliDriver:
         self._fakes.answer("_LLMKeywords", {"keywords": keyword_entries(NEW_KEYWORDS)})
         return self._run("keywords", str(self._book_dir()))
 
-    def make_aplus(self) -> Result:
+    def _answer_aplus(self) -> None:
         self._fakes.answer("_AplusTexts", APLUS_TEXTS)
-        return self._run("aplus", str(self._book_dir()))
+        self._fakes.answer("_AplusBannerTexts", banner_texts_response())
+
+    def make_aplus(self, layout: str | None = None) -> Result:
+        self._answer_aplus()
+        chosen = [] if layout is None else ["--layout", layout]
+        return self._run("aplus", str(self._book_dir()), "--no-qa", *chosen)
 
     def edit_aplus_headline(self, headline: str) -> Result:
         """Jak użytkownik CLI: poprawka w aplus/texts.yaml w edytorze."""
@@ -302,6 +319,8 @@ class CliDriver:
             cover_front=None if manifest.cover is None else manifest.cover.front_page,
             cover_thumb_px=cover_thumb_px(book, manifest),
             aplus_headline=aplus_headline(manifest),
+            aplus_layout=None if manifest.aplus is None else manifest.aplus.layout,
+            aplus_modules=aplus_modules(manifest),
             published_asin=None if manifest.published is None else manifest.published.asin,
             keywords=tuple(metadata.get("keywords", ())),
             title=metadata.get("title"),

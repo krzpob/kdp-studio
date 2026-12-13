@@ -629,6 +629,7 @@ class CoverSettings(_Strict):
 AplusModuleName = Literal[
     "logo", "header_fan", "header_pages", "overlay_facts", "features", "comparison"
 ]
+AplusLayout = Literal["classic", "banners"]  # classic: `aplus.modules`; banners: stały zestaw
 APLUS_MAX_MODULES = 5  # edytor A+: najwyżej 5 modułów na stronie
 APLUS_CHART_MAX_BOOKS = 6  # Comparison Chart: 2–6 produktów z własnego konta
 
@@ -738,6 +739,55 @@ class AplusFeatures(_Strict):
     qa_max_retries: Annotated[int, Field(ge=0, le=MAX_QA_RETRIES)] = 2  # nowe próby po odrzuceniu
 
 
+class AplusBannerLimits(_Strict):
+    """Znaki napisów na banerach. Krótkie, bo litery muszą być czytelne na telefonie, a napisy
+    trafiają też do tekstu alternatywnego (`aplus.limits.alt_text`)."""
+
+    headline: Annotated[int, Field(gt=0)] = 30
+    subheadline: Annotated[int, Field(gt=0)] = 45
+
+
+BANNER_PROMPT_FIELDS = {"theme": "", "setting": ""}
+
+
+class AplusBanners(_Strict):
+    """Układ `banners` (#131): trzy banery 970 × 600 z napisami programu na tle z modelu."""
+
+    background_prompt: Annotated[str, Field(min_length=1)] = (
+        "A wide, full-color, softly lit storybook-style background for a product banner: an "
+        "empty place (an interior or a landscape) that suits this theme: {theme}. The place: "
+        "{setting}."
+    )
+    # Wycinek tła na baner względem największego, który się mieści: mniejszy = trzy różne kadry.
+    crop: Annotated[float, Field(gt=0.4, le=1)] = 0.86
+    text_colors: Annotated[list[tuple[int, int, int]], Field(min_length=1)] = [
+        (255, 255, 255),
+        (45, 30, 25),
+    ]
+    accent: tuple[int, int, int] = (205, 35, 45)  # zawijas pod hasłem
+    min_contrast: Annotated[float, Field(ge=1, le=12)] = 4.5  # WCAG; niżej plama pod tekstem
+    headline_size: Annotated[float, Field(gt=0, lt=0.5)] = 0.13  # największe hasło / wysokość
+    text_size: Annotated[float, Field(gt=0, lt=0.5)] = 0.065  # największy tekst / wysokość
+    # Wielkie litery najmniejszego napisu, gdy baner ma `phone_width` px (telefon).
+    min_letter_px: Annotated[float, Field(gt=0)] = 7
+    phone_width: Annotated[int, Field(ge=100, le=970)] = 320
+    limits: AplusBannerLimits = AplusBannerLimits()
+
+    @model_validator(mode="after")
+    def _values(self) -> Self:
+        try:
+            self.background_prompt.format(**BANNER_PROMPT_FIELDS)
+        except (KeyError, IndexError, ValueError) as e:
+            names = ", ".join("{" + k + "}" for k in BANNER_PROMPT_FIELDS)
+            raise ValueError(
+                f"aplus.banners.background_prompt: nieznane pole {e}; dozwolone: {names}"
+            ) from e
+        for rgb in (*self.text_colors, self.accent):
+            if any(not 0 <= v <= 255 for v in rgb):
+                raise ValueError("aplus.banners: kolory text_colors i accent to RGB 0–255")
+        return self
+
+
 class AplusComparisonBook(_Strict):
     # None: ASIN z manifestu opublikowanej książki (`kdp-studio published`, FR-28)
     asin: Annotated[str, Field(pattern=r"^[A-Z0-9]{10}$")] | None = None
@@ -751,6 +801,7 @@ class AplusComparison(_Strict):
 class AplusSettings(_Strict):
     """A+ Content (FR-24): moduły, limity znaków, grafiki i teksty."""
 
+    layout: AplusLayout = "classic"  # --layout; książka z A+ zostaje przy swoim (manifest)
     modules: list[AplusModuleName] = [
         "logo",
         "header_fan",
@@ -770,6 +821,7 @@ class AplusSettings(_Strict):
     header_pages: AplusPages = AplusPages()
     overlay_facts: AplusOverlay = AplusOverlay()
     features: AplusFeatures = AplusFeatures()
+    banners: AplusBanners = AplusBanners()  # układ `banners`
     comparison: AplusComparison = AplusComparison()
 
     @property

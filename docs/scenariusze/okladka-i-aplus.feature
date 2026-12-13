@@ -20,3 +20,20 @@ Funkcja: Okładka i A+ Content
     Wtedy wynik to „gotowe”
     Oraz A+ Content ma nagłówek „Dinosaurs for Little Hands”
     Oraz poprawka nic nie kosztowała
+
+  Scenariusz: A+ Content w układzie trzech banerów z napisami
+    Zakładając, że mam gotową książkę z 24 grafikami
+    Oraz książka ma okładkę i A+ Content
+    Kiedy robię A+ Content w układzie „banners”
+    Wtedy wynik to „gotowe”
+    Oraz A+ Content ma układ „banners” z modułami: banner_cover, banner_colored, banner_pages
+    Oraz krok wymagał 3 wywołań API
+
+  Scenariusz: Ponowienie A+ bez wyboru układu zostaje przy banerach
+    Zakładając, że mam gotową książkę z 24 grafikami
+    Oraz książka ma okładkę i A+ Content
+    Kiedy robię A+ Content w układzie „banners”
+    Oraz robię A+ Content jeszcze raz
+    Wtedy wynik to „gotowe”
+    Oraz A+ Content ma układ „banners” z modułami: banner_cover, banner_colored, banner_pages
+    Oraz krok wymagał 3 wywołań API

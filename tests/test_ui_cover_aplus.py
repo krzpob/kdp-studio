@@ -22,6 +22,7 @@ from kdp_studio.pipeline import cmyk
 from kdp_studio.pipeline.cmyk import NaiveConverter
 from kdp_studio.providers.fake import FakeTextProvider
 from kdp_studio.services import cover as cover_service
+from tests.conftest import banner_texts_response
 from tests.fake_step import records, until
 from tests.test_aplus import GOOD
 from tests.test_cli import BASE, BOOK_DIR, fake_text_provider  # noqa: F401  (autouse)
@@ -312,6 +313,43 @@ def test_aplus_options_go_into_the_request(aplus_book: Path, open_tab: Open, job
     assert section["feature_images"] is False and section["color_page"] is False
     assert section["comparison"] is None
     assert section["max_cost"] is None  # limit książki z manifestu (#128)
+
+
+def test_aplus_layout_goes_into_the_request(aplus_book: Path, open_tab: Open, job: Job) -> None:
+    sent = job()
+    kind = aplus_tab.APLUS
+    app = open_tab(book_page.APLUS_TAB)
+    layout = app.segmented_control(key=aplus_tab.LAYOUT_KEY)
+    assert layout.value == "classic"
+    layout.set_value("banners").run()
+    assert kind.key("feature_images") not in {t.key for t in app.toggle}  # opcje kolumn
+    app.toggle(key=kind.key("qa")).set_value(False).run()
+    app = _click(app, kind.key("plan"))
+    assert "tło banerów" in texts(app)
+    _click(app, kind.key("confirm"))
+    section = _sent(sent)["request"]["values"]["aplus"]
+    assert section["layout"] == "banners" and section["feature_images"] is None
+
+
+def test_banners_book_shows_its_texts_and_preview(
+    aplus_book: Path,
+    open_tab: Open,
+    fake_text_provider: FakeTextProvider,  # noqa: F811
+) -> None:
+    fake_text_provider.routes["_AplusBannerTexts"] = banner_texts_response()
+    assert main(["aplus", str(BOOK_DIR), "--layout", "banners", "--no-qa"]) == ExitCode.OK
+    app = open_tab(book_page.APLUS_TAB)
+    assert app.segmented_control(key=aplus_tab.LAYOUT_KEY).value == "banners"
+    page = app.get("iframe")[0].proto.srcdoc
+    assert page.count("<section>") == 3 and "<h3>" not in page  # napisy są na obrazie
+    assert 'alt="Dino Fun Awaits.' in page
+    app.session_state[aplus_tab.TEXTS_EDIT] = True
+    app.run()
+    app.text_input(key=aplus_tab.text_key("banner_cover.headline")).input("Roar!")
+    app = _click(app, aplus_tab.TEXTS_SAVE)
+    saved = yaml.safe_load(TEXTS.read_text(encoding="utf-8"))
+    assert saved["banner_cover"]["headline"] == "Roar!"
+    assert any("bez napisów z obrazu" in w.value for w in app.warning)
 
 
 def test_aplus_comparison_offers_published_books(

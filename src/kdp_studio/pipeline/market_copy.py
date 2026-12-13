@@ -17,7 +17,15 @@ from pydantic import BaseModel, Field
 from kdp_studio.config import AppConfig
 from kdp_studio.models import KDP_MAX_KEYWORDS, BookIdeas, BookMetadata, BookSpec
 from kdp_studio.pipeline.aplus_models import AplusCopy
-from kdp_studio.pipeline.aplus_text import APLUS_RULES, aplus_rule_args, apply_limits, copy_issues
+from kdp_studio.pipeline.aplus_text import (
+    APLUS_RULES,
+    alt_description,
+    aplus_rule_args,
+    apply_limits,
+    banner_copies,
+    copy_issues,
+    with_captions,
+)
 from kdp_studio.pipeline.fonts import missing_chars
 from kdp_studio.pipeline.ideas import (
     DEFAULT_MAX_ATTEMPTS,
@@ -54,6 +62,14 @@ new title. Return one entry per id, with exactly the ids you were given. Where a
 the book, use the new title. Use plain text only: no HTML, no Markdown, no emoji. The rules \
 below win over a faithful translation: if a translated text would break one, rewrite it.
 
+"""
+
+BANNERS_COPY_RULES = """
+
+The texts banner_*.headline and banner_*.subheadline are drawn in big letters on images, so they \
+must stay very short, spaces included: a headline at most {headline} characters, a subheadline at \
+most {subheadline}. Shorten or rephrase instead of translating word for word. The program adds \
+these texts to the alt texts of the banners (alt.banner_*): translate only the description.
 """
 
 COPY_USER = """\
@@ -103,8 +119,10 @@ class _LLMMarketCopy(BaseModel):
 def aplus_fields(copy: AplusCopy) -> dict[str, str]:
     """Teksty A+ do tłumaczenia: id (np. `features.1.body`, `alt.header_fan`) → tekst.
 
-    Bez faktów nakładki (program składa je z manifestu w języku rynku), tekstów banera
-    (`aplus.logo_alt`, wspólny dla książek) i tabeli porównawczej (w kopii jest pusta)."""
+    Bez faktów nakładki i zdania na banerze okładki (program składa je z manifestu w języku
+    rynku), tekstów banera wydawcy (`aplus.logo_alt`, wspólny dla książek) i tabeli porównawczej
+    (w kopii jest pusta). Tekst alternatywny banera z napisami to tu sam opis obrazu: napisy
+    dopisuje program (`with_captions()`)."""
     fields: dict[str, str] = {}
     for name in ("header_fan", "header_pages"):
         header = getattr(copy, name)
@@ -118,14 +136,22 @@ def aplus_fields(copy: AplusCopy) -> dict[str, str]:
         for i, column in enumerate(copy.features.columns, start=1):
             fields[f"features.{i}.headline"] = column.headline
             fields[f"features.{i}.body"] = column.body
+    drawn = dict(banner_copies(copy))
+    for name, banner in drawn.items():
+        fields[f"{name}.headline"] = banner.headline
+        if name != "banner_cover":
+            fields[f"{name}.subheadline"] = banner.subheadline
     for key, text in copy.alt.items():
         if key != "logo" and not key.startswith("chart_"):
-            fields[f"alt.{key}"] = text
+            fields[f"alt.{key}"] = alt_description(drawn[key], text) if key in drawn else text
     return {key: text.strip() for key, text in fields.items() if text.strip()}
 
 
-def translated_copy(copy: AplusCopy, texts: dict[str, str], facts: Sequence[str]) -> AplusCopy:
-    """Teksty A+ o tym samym układzie z tłumaczeniami według id i faktami w języku rynku.
+def translated_copy(
+    copy: AplusCopy, texts: dict[str, str], facts: Sequence[str], sentence: str = ""
+) -> AplusCopy:
+    """Teksty A+ o tym samym układzie z tłumaczeniami według id, a faktami i zdaniem na
+    banerze okładki (`sentence`) w języku rynku.
     Pole bez tłumaczenia jest puste: tekst w obcym języku byłby gorszy niż jego brak."""
     data = copy.model_copy(deep=True)
     for name in ("header_fan", "header_pages"):
@@ -141,6 +167,12 @@ def translated_copy(copy: AplusCopy, texts: dict[str, str], facts: Sequence[str]
         for i, column in enumerate(data.features.columns, start=1):
             column.headline = texts.get(f"features.{i}.headline", "")
             column.body = texts.get(f"features.{i}.body", "")
+    for name, banner in banner_copies(data):
+        banner.headline = texts.get(f"{name}.headline", "")
+        if name != "banner_cover":
+            banner.subheadline = texts.get(f"{name}.subheadline", "")
+        elif banner.subheadline:  # użytkownik mógł usunąć zdanie z banera oryginału
+            banner.subheadline = sentence
     data.alt = {key: texts[f"alt.{key}"] for key in copy.alt if texts.get(f"alt.{key}", "").strip()}
     return data
 
@@ -198,6 +230,9 @@ def market_copy_prompts(
     system += APLUS_COPY_RULES.format(language=market.language) + APLUS_RULES.format(
         **aplus_rule_args(config.settings.aplus.limits, None if texts is None else texts.banned)
     )
+    if aplus is not None and banner_copies(aplus):
+        sizes = config.settings.aplus.banners.limits
+        system += BANNERS_COPY_RULES.format(**sizes.model_dump())
     listed = "\n".join(f"{key}: {text}" for key, text in fields.items())
     return system, user + APLUS_USER.format(texts=listed)
 
@@ -211,12 +246,18 @@ class MarketCopyWriter:
     back_text: bool = False  # opis jest też rysowany na tyle okładki
 
     def write(
-        self, spec: BookSpec, ideas: BookIdeas, aplus: AplusCopy | None, facts: Sequence[str]
+        self,
+        spec: BookSpec,
+        ideas: BookIdeas,
+        aplus: AplusCopy | None,
+        facts: Sequence[str],
+        sentence: str = "",
     ) -> MarketCopyTexts:
         """Chroniona nazwa, znak spoza czcionki i niepoprawne metadane po ponowieniu to
         `ProviderError`; mniej słów kluczowych, brak tłumaczenia pola A+ i zakazane
         sformułowanie to po ponowieniu ostrzeżenia."""
         system, user = market_copy_prompts(spec, self.config, ideas, aplus)
+        settings = self.config.settings.aplus
         wanted = {} if aplus is None else aplus_fields(aplus)
         names = book_names(self.config, spec, ideas.theme_check).names
         usage = Usage()
@@ -239,14 +280,15 @@ class MarketCopyWriter:
                 feedback = FEEDBACK.format(problems=problem)
                 continue
             texts = {t.id.strip(): t.text.strip() for t in raw.aplus_texts if t.text.strip()}
-            copy = None if aplus is None else translated_copy(aplus, texts, facts)
+            copy = None if aplus is None else translated_copy(aplus, texts, facts, sentence)
             if hard := self._hard_problems(names, book, copy):
                 problem = "; ".join(hard)
                 feedback = FEEDBACK.format(problems=problem)
                 continue
             soft = self._soft_problems(spec, book, copy, [k for k in wanted if k not in texts])
             if copy is not None:
-                copy, clipped = apply_limits(copy, self.config.settings.aplus.limits)
+                copy, clipped = apply_limits(copy, settings.limits, settings.banners.limits)
+                copy = with_captions(copy, settings.limits)
                 warnings = [*warnings, *clipped]
             result = MarketCopyTexts(book, copy, usage, attempt, [*warnings, *soft])
             if not soft:
@@ -272,6 +314,12 @@ class MarketCopyWriter:
         drawn = [("title", book.title), ("subtitle", book.subtitle)]
         if self.back_text:
             drawn.append(("description", book.description))
+        if copy is not None:
+            for name, banner in banner_copies(copy):
+                drawn += [
+                    (f"{name}.headline", banner.headline),
+                    (f"{name}.subheadline", banner.subheadline),
+                ]
         settings = self.config.settings
         fonts = {settings.cover.title_font_path, settings.belongs_to_page.font_path}
         for label, text in drawn:
@@ -291,6 +339,16 @@ class MarketCopyWriter:
         if missing:
             problems.append(f"teksty A+ bez tłumaczenia: {', '.join(missing)}")
         if copy is not None:
+            sizes = self.config.settings.aplus.banners.limits
+            for name, banner in banner_copies(copy):
+                lines = [(banner.headline, sizes.headline)]
+                if name != "banner_cover":
+                    lines.append((banner.subheadline, sizes.subheadline))
+                problems += [
+                    f"{name}: „{line}” ma {len(line)} znaków (do {limit})"
+                    for line, limit in lines
+                    if len(line) > limit
+                ]
             market = self.config.markets.markets[spec.market]
             texts = self.config.markets.aplus_for(market.locale)
             overlay = copy.overlay_facts

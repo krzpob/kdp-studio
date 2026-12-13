@@ -42,6 +42,8 @@ class BookState:
     cover_front: str | None = None  # strona na przodzie okładki; None: okładki nie ma
     cover_thumb_px: int | None = None  # szerokość cover/thumb.png (#135); None: nie ma pliku
     aplus_headline: str | None = None  # nagłówek modułu z okładkami w manifeście (FR-24)
+    aplus_layout: str | None = None  # układ A+ w manifeście
+    aplus_modules: tuple[str, ...] = ()  # moduły A+ z grafikami
     published_asin: str | None = None  # ASIN z wpisu publikacji (FR-28); None: bez wpisu
     keywords: tuple[str, ...] = ()  # słowa kluczowe z ideas.json
     title: str | None = None  # tytuł z ideas.json
@@ -141,8 +143,9 @@ class Driver(Protocol):
         """Nowe słowa kluczowe od modelu tekstu; tytuł i podtytuł zostają."""
         ...
 
-    def make_aplus(self) -> Result:
-        """A+ Content z obecnych stron i okładki; teksty pisze model, chyba że są poprawione."""
+    def make_aplus(self, layout: str | None = None) -> Result:
+        """A+ Content z obecnych stron i okładki; teksty pisze model, chyba że są poprawione.
+        `layout` wybiera układ. Bez kontroli grafik z modelu."""
         ...
 
     def edit_aplus_headline(self, headline: str) -> Result:

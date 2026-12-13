@@ -10,14 +10,22 @@ potem ostrzeżenie. Fakty (liczba kolorowanek, druk, format) wstawia program z m
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ConfigDict
 
-from kdp_studio.config import AplusBanned, AplusLimits, AppConfig, MarketProfile
+from kdp_studio.config import (
+    AplusBanned,
+    AplusBannerLimits,
+    AplusLimits,
+    AppConfig,
+    MarketProfile,
+)
 from kdp_studio.pipeline.aplus_models import (
+    BANNERS,
     AplusCopy,
+    BannerCopy,
     ColumnCopy,
     FeaturesCopy,
     HeaderCopy,
@@ -84,6 +92,12 @@ def banned_hits(texts: Iterable[str], banned: AplusBanned) -> list[str]:
     ]
 
 
+def banner_copies(copy: AplusCopy) -> list[tuple[str, BannerCopy]]:
+    """Banery układu `banners`, które mają teksty, w kolejności modułów."""
+    found = [(name, getattr(copy, name)) for name in BANNERS]
+    return [(name, banner) for name, banner in found if banner is not None]
+
+
 def copy_texts(copy: AplusCopy) -> list[str]:
     """Wszystkie teksty pól, w kolejności modułów, i teksty alternatywne grafik."""
     texts: list[str] = []
@@ -96,6 +110,8 @@ def copy_texts(copy: AplusCopy) -> list[str]:
         texts.append(copy.features.headline)
         for column in copy.features.columns:
             texts += [column.headline, column.body]
+    for _, banner in banner_copies(copy):
+        texts += [banner.headline, banner.subheadline]
     texts += copy.alt.values()
     return [t for t in texts if t]
 
@@ -125,6 +141,56 @@ def copy_issues(copy: AplusCopy, banned: AplusBanned | None) -> list[str]:
     return issues + content_issues(texts)
 
 
+# --- Tekst alternatywny banerów ----------------------------------------------------------------
+
+
+def banner_caption(banner: BannerCopy) -> str:
+    """Napisy banera jako zdania: A+ nie pokazuje ich czytnikom ekranu inaczej niż tekstem
+    alternatywnym, więc muszą się w nim znaleźć."""
+    lines = [line.strip() for line in (banner.headline, banner.subheadline) if line.strip()]
+    return " ".join(line if line[-1] in ".!?…" else f"{line}." for line in lines)
+
+
+def banner_alt(banner: BannerCopy, what: str, limit: int) -> str:
+    """Tekst alternatywny banera: najpierw napisy z obrazu, potem `what` (co widać), o ile się
+    zmieści. Tekst, który ma już wszystkie napisy, zostaje bez zmian."""
+    what = what.strip()
+    if not missing_captions(banner, what):
+        return what
+    return clip(f"{banner_caption(banner)} {what}".strip(), limit)
+
+
+def alt_description(banner: BannerCopy, alt: str) -> str:
+    """Sam opis z `banner_alt()`, bez napisów (do tłumaczenia, FR-29)."""
+    caption = banner_caption(banner)
+    return alt[len(caption) :].strip() if caption and alt.startswith(caption) else alt.strip()
+
+
+def missing_captions(banner: BannerCopy, alt: str) -> list[str]:
+    """Napisy z obrazu, których nie ma w tekście alternatywnym."""
+
+    def flat(text: str) -> str:
+        return " ".join(_normalize(text).split())
+
+    shown = flat(alt)
+    return [
+        line.strip()
+        for line in (banner.headline, banner.subheadline)
+        if flat(line) and flat(line) not in shown
+    ]
+
+
+def caption_issues(copy: AplusCopy) -> list[str]:
+    """Banery, których tekst alternatywny nie ma napisów z obrazu (np. po ręcznej poprawce).
+    Brak całego tekstu alternatywnego zgłasza `alt_issues()`."""
+    return [
+        f"tekst alternatywny {name} bez napisów z obrazu: "
+        + ", ".join(f"„{line}”" for line in missing)
+        for name, banner in banner_copies(copy)
+        if (alt := copy.alt.get(name, "").strip()) and (missing := missing_captions(banner, alt))
+    ]
+
+
 # --- Limity znaków ---------------------------------------------------------------------------
 
 
@@ -145,8 +211,11 @@ def overlay_body(items: Sequence[str]) -> str:
     return "\n".join(items)
 
 
-def apply_limits(copy: AplusCopy, limits: AplusLimits) -> tuple[AplusCopy, list[str]]:
-    """Teksty przycięte do limitów edytora A+, z ostrzeżeniem przy każdym przycięciu."""
+def apply_limits(
+    copy: AplusCopy, limits: AplusLimits, banners: AplusBannerLimits
+) -> tuple[AplusCopy, list[str]]:
+    """Teksty przycięte do limitów edytora A+ i napisy do limitów banerów (`aplus.banners`),
+    z ostrzeżeniem przy każdym przycięciu."""
     warnings: list[str] = []
 
     def fit(where: str, text: str, limit: int) -> str:
@@ -193,6 +262,12 @@ def apply_limits(copy: AplusCopy, limits: AplusLimits) -> tuple[AplusCopy, list[
                 for i, c in enumerate(features.columns, start=1)
             ],
         )
+    for name, banner in banner_copies(data):
+        line = banner.subheadline
+        if name != "banner_cover":  # zdanie na banerze okładki składa program
+            line = fit(f"{name}.subheadline", line, banners.subheadline)
+        headline = fit(f"{name}.headline", banner.headline, banners.headline)
+        setattr(data, name, BannerCopy(headline=headline, subheadline=line))
     data.alt = {key: fit(f"alt.{key}", text, limits.alt_text) for key, text in data.alt.items()}
     return data, warnings
 
@@ -228,6 +303,18 @@ class _AplusTexts(BaseModel):
     overlay_headline: str
     features_headline: str
     columns: list[_Column]
+    alt_texts: list[_Alt]
+
+
+class _AplusBannerTexts(BaseModel):
+    """Napisy układu `banners`. Zdanie z liczbą kolorowanek składa program, a napisy dopisuje
+    do tekstów alternatywnych, więc `alt_texts` to same opisy obrazów."""
+
+    model_config = ConfigDict(extra="forbid")
+    cover_headline: str
+    colored_headline: str
+    pages_headline: str
+    pages_subheadline: str
     alt_texts: list[_Alt]
 
 
@@ -285,6 +372,28 @@ Fields to write:
   column names a benefit, write that column about the benefit.
 {scenes}
 - alt_texts: one entry per image below, with its image id and the alt text.
+{images}"""
+
+
+BANNERS_USER = """Book title: {title}
+Subtitle: {subtitle}
+Audience: {audience}
+Book description: {description}
+
+The program draws these texts in big letters on three wide banners, so they must be very short,
+catchy and easy to read on a phone. They replace the fields named in the rules above. Hard limits,
+including spaces: each headline {headline} characters, the subheadline {subheadline}.
+
+- cover_headline: the headline of the banner with the book cover. Below it the program writes
+  "{sentence}", so do not repeat the number of pages or the age.
+- colored_headline: the headline above the same page shown twice, as black-and-white line art on
+  the left and colored in on the right.
+- pages_headline: the headline above three inside pages of the book.
+- pages_subheadline: one line under it that names two or three motifs these pages show.
+{scenes}
+- alt_texts: one entry per image below, with its image id. The program puts the texts drawn on the
+  banner in front, so write only what the picture shows, in a few words: at most {alt_short}
+  characters (image banner_colored: at most {alt_long}).
 {images}"""
 
 
@@ -385,6 +494,110 @@ class AplusWriter:
             warnings.append(f"teksty A+: model dał inną liczbę kolumn niż {len(scenes)}")
         warnings += [f"teksty A+: {issue}" for issue in alt_issues(copy, [k for k, _ in images])]
         return AplusTextResult(copy=copy, usage=usage, attempts=attempts, warnings=warnings)
+
+    def write_banners(
+        self,
+        market: MarketProfile,
+        banned: AplusBanned | None,
+        *,
+        title: str,
+        subtitle: str,
+        description: str,
+        audience: str,
+        sentence: str,
+        scenes: Sequence[str],
+        images: Sequence[tuple[str, str]],
+        check: Callable[[AplusCopy], list[str]],
+    ) -> AplusTextResult:
+        """Napisy układu `banners` (osobne, krótsze pytanie: prompt układu `classic` zostaje bez
+        zmian). `sentence`: zdanie na banerze okładki, `scenes`: strony banera ze stronami,
+        `check`: problemy, których nie widać w samych słowach (chronione nazwy, czcionka)."""
+        settings = self.config.settings.aplus
+        limits, sizes = settings.limits, settings.banners.limits
+        system = SYSTEM.format(
+            language=market.language, domain=market.domain, **aplus_rule_args(limits, banned)
+        )
+        user = BANNERS_USER.format(
+            title=title,
+            subtitle=subtitle,
+            audience=audience,
+            description=description,
+            sentence=sentence,
+            headline=sizes.headline,
+            subheadline=sizes.subheadline,
+            scenes="\n".join(f"  Page {i}: {scene}" for i, scene in enumerate(scenes, start=1)),
+            images="\n".join(f"Image {key}: {what}" for key, what in images),
+            alt_short=max(20, limits.alt_text - sizes.headline - sizes.subheadline - 4),
+            alt_long=max(20, limits.alt_text - sizes.headline - 2),
+        )
+        usage = Usage()
+        copy = AplusCopy()
+        issues: list[str] = []
+        attempts = 0
+        for attempts in (1, 2):
+            prompt = user
+            if issues:
+                prompt += (
+                    "\n\nYour previous texts had these problems: "
+                    + "; ".join(issues)
+                    + ". Rewrite all fields without them."
+                )
+            try:
+                response, call = self.provider.complete_json(system, prompt, _AplusBannerTexts)
+            except ProviderError:
+                if attempts == 1:
+                    raise
+                break  # ponowienie nieudane: zostają teksty z pierwszej próby z ostrzeżeniem
+            usage += call
+            keys = {key for key, _ in images}
+            copy = AplusCopy(
+                banner_cover=BannerCopy(headline=response.cover_headline.strip()),
+                banner_colored=BannerCopy(headline=response.colored_headline.strip()),
+                banner_pages=BannerCopy(
+                    headline=response.pages_headline.strip(),
+                    subheadline=response.pages_subheadline.strip(),
+                ),
+                alt={
+                    a.image.strip(): a.text.strip()
+                    for a in response.alt_texts
+                    if a.image.strip() in keys and a.text.strip()
+                },
+            )
+            issues = copy_issues(copy, banned) + check(copy) + _banner_issues(copy, sizes)
+            if not issues:
+                break
+        copy, clipped = apply_limits(copy, limits, sizes)
+        assert copy.banner_cover is not None
+        copy.banner_cover.subheadline = sentence
+        copy = with_captions(copy, limits)
+        issues = copy_issues(copy, banned) + check(copy) + _banner_issues(copy, sizes)
+        issues += alt_issues(copy, [key for key, _ in images])
+        warnings = clipped + [f"teksty A+: {issue}" for issue in issues]
+        return AplusTextResult(copy=copy, usage=usage, attempts=attempts, warnings=warnings)
+
+
+def with_captions(copy: AplusCopy, limits: AplusLimits) -> AplusCopy:
+    """Teksty z napisami banerów na początku ich tekstów alternatywnych."""
+    alt = dict(copy.alt)
+    for name, banner in banner_copies(copy):
+        if text := banner_alt(banner, alt.get(name, ""), limits.alt_text):
+            alt[name] = text
+    return copy.model_copy(update={"alt": alt})
+
+
+def _banner_issues(copy: AplusCopy, limits: AplusBannerLimits) -> list[str]:
+    """Puste hasła i napisy za długie na baner: ucięte hasło wygląda jak błąd, więc model
+    skraca je sam."""
+    issues = []
+    for name, banner in banner_copies(copy):
+        if not banner.headline:
+            issues.append(f"{name}: brak hasła")
+        elif len(banner.headline) > limits.headline:
+            issues.append(f"{name}: hasło ma {len(banner.headline)} znaków (do {limits.headline})")
+        if len(banner.subheadline) > limits.subheadline:
+            count = len(banner.subheadline)
+            issues.append(f"{name}: podtytuł ma {count} znaków (do {limits.subheadline})")
+    return issues
 
 
 def _facts_only(facts: Sequence[str]) -> AplusCopy:

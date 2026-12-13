@@ -75,6 +75,7 @@ from kdp_studio.providers.fake import FakeTextProvider, FakeVisionProvider
 from kdp_studio.validation import InputValidationError, ValidationResult, validate_book_spec
 from tests.conftest import (
     CoverVision,
+    banner_texts_response,
     llm_ideas_response,
     review_response,
     scene_tags,
@@ -661,6 +662,7 @@ def test_no_image_request_of_a_whole_book_has_a_name(
         page["elements"].append("Feliks")
     fake_text_provider.routes["_LLMIdeas"] = response
     fake_text_provider.routes["_AplusTexts"] = GOOD
+    fake_text_provider.routes["_AplusBannerTexts"] = banner_texts_response()
     steps = ["--front-matter", "--instructions", "--cover"]
     book = ["generate", *NEW, "--pages", "6", "--config-file", _book_file()]
     assert main([*book, *steps]) == ExitCode.OK
@@ -669,9 +671,13 @@ def test_no_image_request_of_a_whole_book_has_a_name(
     assert main(["aplus", str(BOOK), "--color-page"]) == ExitCode.OK
     colored = len(prompts)
     assert main(["aplus", str(BOOK), "--feature-images", "--no-qa"]) == ExitCode.OK
+    columns = len(prompts)
+    assert main(["aplus", str(BOOK), "--layout", "banners", "--no-qa"]) == ExitCode.OK
 
-    # 6 stron, tytułowa, instrukcja, przód i tył okładki, FR-14; potem kolor i 3 kolumny A+.
-    assert generated >= 11 and (colored - generated, len(prompts) - colored) == (1, 3)
+    # 6 stron, tytułowa, instrukcja, przód i tył okładki, FR-14; potem kolor, 3 kolumny A+
+    # i w układzie banners jeszcze raz kolor (ostatni krok go nie miał) i tło.
+    assert generated >= 11 and (colored - generated, columns - colored) == (1, 3)
+    assert len(prompts) - columns == 2
     for prompt in prompts:
         assert not re.search("feliks|żabek|ciekawski", prompt, re.IGNORECASE), prompt
     assert any("The book is about snow;" in prompt for prompt in prompts)

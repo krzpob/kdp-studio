@@ -11,14 +11,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import streamlit as st
 
 from kdp_studio.book_input import AplusBookInput, BookInput
-from kdp_studio.config import AplusComparisonBook, AppConfig
+from kdp_studio.config import AplusComparisonBook, AplusLayout, AppConfig
 from kdp_studio.pipeline.aplus import aplus_blockers
 from kdp_studio.pipeline.aplus_models import AplusCopy
+from kdp_studio.pipeline.aplus_text import banner_copies
 from kdp_studio.services.aplus import (
     AplusRequest,
     AplusTexts,
@@ -45,6 +46,13 @@ APLUS = RedoKind(
     free="Bez wywołań API: program złoży grafiki modułów i podgląd z obecnych tekstów.",
 )
 COMPARE_KEY = APLUS.key("compare")
+LAYOUT_KEY = APLUS.key("layout")
+LAYOUTS: dict[AplusLayout, str] = {"classic": "Klasyczny", "banners": "Trzy banery z napisami"}
+BANNER_TITLES = {
+    "banner_cover": "Baner z okładką",
+    "banner_colored": "Baner przed i po",
+    "banner_pages": "Baner ze stronami",
+}
 TEXTS_EDIT = "aplus_texts_edit"
 TEXTS_FORM = "aplus_texts_form"
 TEXTS_SAVE = "aplus_texts_save"
@@ -83,8 +91,8 @@ def aplus_box(state: BookState, busy: bool) -> None:
         request=lambda values: _request(state, values),
         plan=lambda config, req: aplus_plan(config, req, NoteProgress()),
         help_text="Grafiki modułów składa program ze stron i okładki, teksty pisze model "
-        "(raz; poprawione ręcznie zostają). Grafiki kolumn z modelu i pokolorowana strona są "
-        "płatne.",
+        "(raz; poprawione ręcznie zostają). Grafiki kolumn z modelu, tło banerów i pokolorowana "
+        "strona są płatne.",
         confirm="zrób A+",
     )
 
@@ -105,20 +113,31 @@ def _options(config: AppConfig, state: BookState, busy: bool) -> tuple[Any, ...]
     settings = config.settings.aplus
     info = manifest.aplus
     previous = previous_options(manifest)
+    layout = _layout(previous.layout or settings.layout, busy)
     made = info is not None and bool(info.feature_images)
     quality = info.feature_images[0].quality if info and info.feature_images else None
+    if layout == "banners":  # inna jakość niż poprzednio to nowe, płatne tło
+        backdrop = info.banners.backdrop if info and info.banners else None
+        quality = backdrop.quality if backdrop is not None else None
     qa, quality = image_options(APLUS, config, settings.features.qa, quality, busy)
     feature_key, color_key = APLUS.key("feature_images"), APLUS.key("color_page")
     st.session_state.setdefault(feature_key, made or settings.features.source == "generated")
     st.session_state.setdefault(color_key, bool(previous.color_page) or settings.color_page)
-    with st.container(horizontal=True):
-        st.toggle(
-            "Grafiki kolumn z modelu obrazu",
-            key=feature_key,
-            help="Zdjęcia książki w użyciu z motywów profilu wieku; bez tego kolumny to strony.",
-            disabled=busy,
+    if layout == "classic":
+        with st.container(horizontal=True):
+            st.toggle(
+                "Grafiki kolumn z modelu obrazu",
+                key=feature_key,
+                help="Zdjęcia książki w użyciu z motywów profilu wieku; bez tego kolumny to "
+                "strony.",
+                disabled=busy,
+            )
+            st.toggle("Pokolorowana strona w kolumnie", key=color_key, disabled=busy)
+    else:
+        st.caption(
+            "Okładka z hasłem, ta sama strona przed i po pokolorowaniu i trzy strony książki. "
+            "Model obrazu rysuje jedno tło i koloruje stronę, napisy wstawia program."
         )
-        st.toggle("Pokolorowana strona w kolumnie", key=color_key, disabled=busy)
     others = _published_books(state)
     given = [Path(book.book).name for book in previous.comparison or []]
     value = st.session_state.get(COMPARE_KEY, [name for name in given if name in others])
@@ -129,7 +148,9 @@ def _options(config: AppConfig, state: BookState, busy: bool) -> tuple[Any, ...]
         key=COMPARE_KEY,
         format_func=lambda name: f"{name} ({others[name]})",
         max_selections=5,
-        placeholder="bez tabeli (zamiast niej drugi mockup)",
+        placeholder="bez tabeli (zamiast niej drugi mockup)"
+        if layout == "classic"
+        else "bez tabeli",
         help="Lista pokazuje książki oznaczone przyciskiem „Opublikowano”; ASIN program "
         "bierze z ich manifestów.",
         disabled=busy,
@@ -141,15 +162,33 @@ def _options(config: AppConfig, state: BookState, busy: bool) -> tuple[Any, ...]
         )
     chosen = tuple(str(name) for name in st.session_state[COMPARE_KEY])
     feature = bool(st.session_state[feature_key])
-    return qa, quality, feature, bool(st.session_state[color_key]), chosen
+    return qa, quality, feature, bool(st.session_state[color_key]), chosen, layout
+
+
+def _layout(current: AplusLayout, busy: bool) -> AplusLayout:
+    """Wybór układu; domyślnie dotychczasowy układ książki."""
+    if st.session_state.get(LAYOUT_KEY) not in LAYOUTS:
+        st.session_state[LAYOUT_KEY] = current
+    st.segmented_control(
+        "Układ",
+        list(LAYOUTS),
+        key=LAYOUT_KEY,
+        format_func=LAYOUTS.__getitem__,
+        required=True,
+        disabled=busy,
+    )
+    return cast(AplusLayout, st.session_state[LAYOUT_KEY])
 
 
 def _request(state: BookState, values: tuple[Any, ...]) -> AplusRequest:
-    qa, quality, feature, color, chosen = values
+    qa, quality, feature, color, chosen, layout = values
     books = [AplusComparisonBook(book=str(state.path.parent / name)) for name in chosen]
+    classic = layout == "classic"
     section = AplusBookInput(
-        color_page=color,
-        feature_images=feature,
+        layout=layout,
+        # Przełączniki układu klasycznego są ukryte, więc nie wysyłają starego wyboru.
+        color_page=color if classic else None,
+        feature_images=feature if classic else None,
         qa=qa,
         image_quality=quality,
         comparison=books or None,
@@ -241,6 +280,19 @@ def _fields(copy: AplusCopy, config: AppConfig) -> list[_Field]:
                     True,
                 ),
             ]
+    sizes = config.settings.aplus.banners.limits
+    for name, banner in banner_copies(copy):
+        title = BANNER_TITLES[name]
+        fields.append(
+            _Field(f"{name}.headline", f"{title}: hasło", banner.headline, sizes.headline)
+        )
+        line = _Field(
+            f"{name}.subheadline", f"{title}: podtytuł", banner.subheadline, sizes.subheadline
+        )
+        if name == "banner_cover":  # zdanie złożył program, limit go nie dotyczy
+            line = _Field(line.path, f"{title}: liczba stron i wiek", line.value, None)
+        if name != "banner_colored":
+            fields.append(line)
     for key, text in copy.alt.items():
         fields.append(_Field(f"alt.{key}", f"Tekst alternatywny: {key}", text, limits.alt_text))
     return fields

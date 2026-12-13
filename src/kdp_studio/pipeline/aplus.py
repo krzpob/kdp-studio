@@ -4,6 +4,8 @@ Bez wywołań API powstaje plan (moduły, strony, tabela porównawcza) i wszystk
 wołają tylko teksty (jedno wywołanie LLM, przy zakazanych sformułowaniach jedno ponowienie),
 opcjonalnie pokolorowana strona i opcjonalnie grafiki kolumn z modelu (motywy z profilu wieku,
 `aplus.features.source: generated`, jedno wywołanie na kolumnę, zapamiętywane po hashu).
+Układ `banners` (#131) ma zamiast kolumn i nakładki trzy banery z napisami na obrazie: model
+daje jedno tło na książkę i pokolorowaną stronę, a napisy, okładkę i karty rysuje program.
 Ponowne uruchomienie robi tylko to, co się zmieniło: grafiki według hasha okładki, stron
 i ustawień, teksty według hasha metadanych i faktów; teksty poprawione ręcznie
 w `aplus/texts.yaml` zostają.
@@ -28,21 +30,29 @@ from kdp_studio.config import (
     AplusBanned,
     AplusComparisonBook,
     AplusFeatureTheme,
+    AplusLayout,
     AppConfig,
     MarketProfile,
 )
 from kdp_studio.models import BookIdeas, PageIdea
+from kdp_studio.pipeline import aplus_banners as banners
 from kdp_studio.pipeline import aplus_images as images
+from kdp_studio.pipeline.aplus_backdrop import BackdropMaker
 from kdp_studio.pipeline.aplus_models import (
+    BANNER_MODULES,
+    BANNERS,
     EDITOR_MODULES,
     FOUR_COLUMNS,
+    AplusBackdrop,
     AplusBackgroundInfo,
+    AplusBannersInfo,
     AplusColorPage,
     AplusCopy,
     AplusFeatureImage,
     AplusFileInfo,
     AplusInfo,
     AplusModuleInfo,
+    BannerCopy,
     ChartColumn,
     HeaderCopy,
     OverlayCopy,
@@ -59,13 +69,17 @@ from kdp_studio.pipeline.aplus_text import (
     AplusWriter,
     alt_issues,
     apply_limits,
+    banner_copies,
+    caption_issues,
     copy_issues,
     overlay_body,
 )
 from kdp_studio.pipeline.cost import CostTracker
+from kdp_studio.pipeline.fonts import FontError, missing_chars
 from kdp_studio.pipeline.listing import book_facts, fact_lines
 from kdp_studio.pipeline.manifest import Manifest, ManifestPage, sha256_bytes, sha256_file
 from kdp_studio.pipeline.output import write_bytes_atomic
+from kdp_studio.pipeline.protected import ProtectedNames
 from kdp_studio.providers.base import (
     ImageProvider,
     ImageRequest,
@@ -79,6 +93,7 @@ TEXTS_FILE = "texts.yaml"
 RAW_DIR = "raw"
 REJECTED_DIR = "rejected"
 OVERLAY_PAGES = 3
+BANNER_PAGES = 3  # strony na banerze ze stronami (układ `banners`)
 COLOR_PROMPT = (
     "Color this black-and-white coloring page as a finished, neatly colored page, as if a "
     "child colored it with bright crayons and markers. Keep every line, shape and the "
@@ -153,6 +168,9 @@ class AplusPlan:
     strip: list[ManifestPage]
     chart: list[ChartColumn]
     warnings: list[str] = field(default_factory=list)
+    # Układ `banners`: strona banera „przed i po” w `colored`, strony trzeciego banera w `sheets`.
+    layout: AplusLayout = "classic"
+    colored: list[ManifestPage] = field(default_factory=list)
 
 
 def _trim_text(trim: Sequence[float]) -> str:
@@ -246,10 +264,12 @@ def plan_aplus(
     labels: dict[str, str] | None,
     books: Sequence[AplusComparisonBook],
     load: Callable[[Path], tuple[Manifest, str]],
+    layout: AplusLayout = "classic",
 ) -> AplusPlan:
     """Moduły w kolejności, strony do grafik i tabela porównawcza; bez wywołań API."""
     settings = config.settings.aplus
-    modules: list[str] = list(settings.modules)
+    in_banners = layout == "banners"
+    modules: list[str] = list(BANNER_MODULES if in_banners else settings.modules)
     skipped: dict[str, str] = {}
     warnings: list[str] = []
     chart: list[ChartColumn] = []
@@ -273,7 +293,11 @@ def plan_aplus(
         if len(chart) < 2:
             chart = []
             index = modules.index("comparison")
-            if "header_pages" in modules:
+            if in_banners:
+                modules.pop(index)
+                if books:  # bez podanych książek układ ma po prostu 4 moduły
+                    warnings.append(f"{reason}: moduł pominięty")
+            elif "header_pages" in modules:
                 modules.pop(index)
                 warnings.append(f"{reason}: moduł pominięty")
             else:
@@ -285,6 +309,11 @@ def plan_aplus(
         used = {cover.front_page, *cover.thumbnails}
     ready = [p for p in manifest.pages if p.status == "ok"]
     rest = [p for p in ready if p.name not in used] or ready
+    if in_banners:
+        colored = _colored_page(manifest, ready) or (spread(rest, 1) or rest)[0]
+        others = [p for p in rest if p is not colored] or [colored]
+        picked = (spread(others, BANNER_PAGES) * BANNER_PAGES)[:BANNER_PAGES]
+        return AplusPlan(modules, skipped, [], picked, [], chart, warnings, layout, [colored])
     columns = settings.features.columns if "features" in modules else 0
     sheets = settings.header_pages.count if "header_pages" in modules else 0
     strip = OVERLAY_PAGES if "overlay_facts" in modules else 0
@@ -302,11 +331,24 @@ def plan_aplus(
     return AplusPlan(modules, skipped, groups[0], groups[1], groups[2], chart, warnings)
 
 
+def _colored_page(manifest: Manifest, ready: Sequence[ManifestPage]) -> ManifestPage | None:
+    """Strona, która ma już pokolorowaną wersję z modelu: zapłacona, więc baner ją bierze."""
+    info = manifest.aplus
+    if info is None:
+        return None
+    by_name = {page.name: page for page in ready}
+    entries = [info.banners.color_page if info.banners is not None else None, info.color_page]
+    return next((by_name[e.page] for e in entries if e is not None and e.page in by_name), None)
+
+
 def copied_plan(info: AplusInfo, pages: Sequence[ManifestPage], config: AppConfig) -> AplusPlan:
     """Plan A+ kopii na inny rynek (FR-29): moduły i strony z manifestu oryginału. Tabela
     porównawcza jest pusta, bo pokazuje książki z rynku oryginału."""
     by_name = {page.name: page for page in pages}
-    used: dict[str, list[ManifestPage]] = {"features": [], "header_pages": [], "overlay_facts": []}
+    used: dict[str, list[ManifestPage]] = {
+        name: []
+        for name in ("features", "header_pages", "overlay_facts", "banner_colored", "banner_pages")
+    }
     skipped: dict[str, str] = {}
     for module in info.modules:
         if module.name in used:
@@ -322,9 +364,11 @@ def copied_plan(info: AplusInfo, pages: Sequence[ManifestPage], config: AppConfi
         modules=modules,
         skipped={name: reason for name, reason in skipped.items() if name in modules},
         features=used["features"],
-        sheets=used["header_pages"],
+        sheets=used["header_pages"] or used["banner_pages"],
         strip=used["overlay_facts"],
         chart=[],
+        layout=info.layout,
+        colored=used["banner_colored"][:1],
     )
 
 
@@ -342,14 +386,16 @@ def images_inputs_sha256(
     config: AppConfig,
     color: Path | None,
     generated: Sequence[Path] = (),
+    drawn: Sequence[str] = (),
 ) -> str:
     """Hash wejść grafik: pliki okładki i stron, ustawienia, baner, pokolorowana strona
-    i grafiki kolumn z modelu."""
+    i grafiki z modelu. `drawn`: napisy układu `banners` i ich czcionka."""
     cover = manifest.cover
     assert cover is not None and cover.files is not None
     settings = config.settings.aplus
+    unused = {"limits", "comparison", "color_page", "layout", "banners"}
     parts = [
-        settings.model_dump_json(exclude={"limits", "comparison", "color_page"}),
+        settings.model_dump_json(exclude=unused),
         json.dumps(plan.modules),
         json.dumps(cover.geometry, sort_keys=True),
     ]
@@ -364,6 +410,10 @@ def images_inputs_sha256(
     if color is not None:
         parts.append(sha256_file(color))
     parts += [f"generated:{sha256_file(path)}" for path in generated]
+    if plan.layout == "banners":
+        look = settings.banners.model_dump_json(exclude={"limits", "background_prompt"})
+        pages = [f"{p.name}:{sha256_file(book_dir / f'{p.name}.png')}" for p in plan.colored]
+        parts += ["banners", look, *pages, *drawn]
     return _sha(parts)
 
 
@@ -375,9 +425,10 @@ def texts_inputs_sha256(
     config: AppConfig,
     banned: AplusBanned | None,
     images: Sequence[tuple[str, str]] = (),
+    extra: Sequence[str] = (),
 ) -> str:
     """Hash wejść tekstów: metadane, fakty, sceny kolumn, opisy grafik (do tekstów
-    alternatywnych), rynek, limity i zakazane słowa."""
+    alternatywnych), rynek, limity i zakazane słowa; `extra`: limity napisów na banerach."""
     book = ideas.book
     return _sha(
         [
@@ -390,6 +441,7 @@ def texts_inputs_sha256(
             market.model_dump_json(),
             config.settings.aplus.limits.model_dump_json(),
             "" if banned is None else banned.model_dump_json(),
+            *extra,
         ]
     )
 
@@ -412,6 +464,31 @@ def load_texts(path: Path) -> AplusCopy:
         return AplusCopy.model_validate(data)
     except (yaml.YAMLError, ValidationError, UnicodeDecodeError) as e:
         raise AplusError([f"{path}: zły format tekstów A+ ({e})"]) from e
+
+
+def _filled(kept: AplusCopy, fresh: AplusCopy) -> AplusCopy:
+    """Poprawione teksty uzupełnione polami, których nie miały (po zmianie układu)."""
+    missing = {
+        name: getattr(fresh, name)
+        for name in AplusCopy.model_fields
+        if name != "alt" and getattr(kept, name) is None
+    }
+    return kept.model_copy(update={**missing, "alt": {**fresh.alt, **kept.alt}})
+
+
+# --- Zdanie na banerze okładki -------------------------------------------------------------------
+
+
+def banner_sentence(manifest: Manifest, config: AppConfig, market: MarketProfile) -> str:
+    """„52 coloring pages for Kids Ages 6–8”: liczba stron i wiek z manifestu, w języku rynku.
+    Rynek bez tekstów opisu (`texts.listing`) dostaje samą nazwę książki z wiekiem."""
+    age = config.ages.get(manifest.input.age)
+    audience = market.terms.age_phrase(age.age_range if age is not None else None)
+    texts = config.markets.texts_for(market.locale)
+    if texts is None or not texts.listing:
+        return f"{market.terms.coloring_book} {audience}"
+    lines = fact_lines(book_facts(manifest, config), texts.listing, single_sided_fact=False)
+    return f"{lines[0]} {audience}"
 
 
 # --- Wykonanie ---------------------------------------------------------------------------------
@@ -464,10 +541,35 @@ class AplusRun:
     # FR-29: tylko zapisane grafiki modelu z manifestu, niezależnie od modelu i jakości
     # w ustawieniach; kolumna bez zapisanej grafiki pokazuje stronę książki.
     saved_only: bool = False
+    # Teksty, z których powstają banery; ustawia je `run()` przed grafikami.
+    _banner_texts: AplusCopy = field(default_factory=AplusCopy, init=False, repr=False)
 
     @property
     def out(self) -> Path:
         return self.book_dir / APLUS_DIR
+
+    @property
+    def in_banners(self) -> bool:
+        return self.plan.layout == "banners"
+
+    def backdrop(self) -> BackdropMaker:
+        """Tło banerów z modelu (układ `banners`), z dostawcami tego kroku."""
+        return BackdropMaker(
+            book_dir=self.book_dir,
+            manifest=self.manifest,
+            ideas=self.ideas,
+            config=self.config,
+            quality=self.quality,
+            qa=self.qa,
+            saved_only=self.saved_only,
+            image_provider=self.image_provider,
+            vision=self.vision,
+            costs=self.costs,
+            log=self.log,
+        )
+
+    def sentence(self) -> str:
+        return banner_sentence(self.manifest, self.config, self.market)
 
     def facts(self) -> list[str]:
         texts = self.config.markets.texts_for(self.market.locale)
@@ -482,7 +584,10 @@ class AplusRun:
         )
 
     def scenes(self) -> list[str]:
-        """Co pokazuje każda kolumna, dla modelu tekstów: scena strony albo motyw z korzyścią."""
+        """Co pokazuje każda kolumna, dla modelu tekstów: scena strony albo motyw z korzyścią;
+        w układzie `banners` strony trzeciego banera (z nich są motywy w podtytule)."""
+        if self.in_banners:
+            return list(dict.fromkeys(self._page_scene(page) for page in self.plan.sheets))
         ideas = {i.id: i for i in self.ideas.pages}
         result = []
         for page, theme in zip(self.plan.features, self.themes(), strict=True):
@@ -630,12 +735,17 @@ class AplusRun:
         """Najwięcej grafik jednej kolumny: z kontrolą ponowienia po odrzuceniu."""
         return 1 + (self.config.settings.aplus.features.qa_max_retries if self.qa else 0)
 
+    def color_target(self) -> ManifestPage | None:
+        """Strona pokazana w kolorze: z banera „przed i po” albo z kolumny (`--color-page`)."""
+        if self.in_banners:
+            return self.plan.colored[0] if self.plan.colored else None
+        column = self.color_column()
+        return None if column is None else self.plan.features[column]
+
     def color_page_name(self) -> str | None:
         """Strona do pokolorowania, gdy trzeba ją zrobić (nie ma aktualnej)."""
-        column = self.color_column()
-        if column is None or not self.color_needed():
-            return None
-        return self.plan.features[column].name
+        page = self.color_target()
+        return None if page is None or not self.color_needed() else page.name
 
     # --- Nowe grafiki wybranych kolumn (--redo-feature) ---
 
@@ -643,6 +753,8 @@ class AplusRun:
         """Dlaczego wskazane kolumny nie mogą dostać nowej grafiki z modelu."""
         if not self.redo_features:
             return []
+        if self.in_banners:
+            return ["układ banners nie ma kolumn; wybierz --layout classic"]
         if "features" not in self.plan.modules:
             return ["aplus.modules nie ma modułu features"]
         if not self.feature_images:
@@ -879,6 +991,15 @@ class AplusRun:
                         else "A black-and-white coloring page from the book"
                     )
                     result.append((alt_key(name, k), f"{kind}: {self._page_scene(page)}"))
+            elif name == "banner_cover":
+                result.append((name, f'The front cover of the coloring book "{title}"'))
+            elif name == "banner_colored":
+                scene = self._page_scene(self.plan.colored[0])
+                what = "The same coloring page twice, as black-and-white line art and colored in"
+                result.append((name, f"{what}: {scene}"))
+            elif name == "banner_pages":
+                what = f"{len(self.plan.sheets)} black-and-white coloring pages from the book"
+                result.append((name, f"{what}: {'; '.join(self.scenes())}"))
             elif name == "comparison":
                 for k, column in enumerate(self.plan.chart, start=1):
                     result.append(
@@ -905,11 +1026,23 @@ class AplusRun:
         if not path.is_file() or previous is None:
             return "new"
         if previous.texts_sha256 is not None and sha256_file(path) != previous.texts_sha256:
-            return "edited"
+            # Poprawiony plik z tekstami drugiego układu: brakujące pola pisze model.
+            return "edited" if self._has_fields(load_texts(path)) else "new"
         return "current" if previous.texts_inputs_sha256 == self.texts_inputs() else "new"
+
+    def _has_fields(self, copy: AplusCopy) -> bool:
+        """Czy teksty mają pola tego układu."""
+        if self.in_banners:
+            return all(getattr(copy, name) is not None for name in BANNERS)
+        classic = (copy.header_fan, copy.header_pages, copy.overlay_facts, copy.features)
+        return any(texts is not None for texts in classic) or not banner_copies(copy)
 
     def texts_inputs(self) -> str:
         """Hash wejść tekstów tej książki (`texts_inputs_sha256`)."""
+        extra: list[str] = []
+        if self.in_banners:
+            limits = self.config.settings.aplus.banners.limits
+            extra = ["banners", self.sentence(), limits.model_dump_json()]
         return texts_inputs_sha256(
             self.ideas,
             self.facts(),
@@ -918,47 +1051,63 @@ class AplusRun:
             self.config,
             self.banned,
             self.alt_images(),
+            extra,
+        )
+
+    def _saved_colors(self) -> list[AplusColorPage]:
+        """Pokolorowane strony z manifestu, obu układów: plik strony jest ten sam."""
+        info = self.manifest.aplus
+        if info is None:
+            return []
+        entries = [info.color_page, info.banners.color_page if info.banners else None]
+        return [entry for entry in entries if entry is not None]
+
+    def _color_raw(self, page: ManifestPage) -> Path:
+        return self.out / RAW_DIR / f"{page.name}_color.png"
+
+    def _cached_color(self, page: ManifestPage) -> AplusColorPage | None:
+        """Wpis aktualnej pokolorowanej strony (plik jest i strona się nie zmieniła)."""
+        if not self._color_raw(page).is_file():
+            return None
+        page_sha = sha256_file(self.book_dir / f"{page.name}.png")
+        return next(
+            (
+                entry
+                for entry in self._saved_colors()
+                if entry.page == page.name and (self.saved_only or entry.page_sha256 == page_sha)
+            ),
+            None,
         )
 
     def color_needed(self) -> bool:
-        column = self.color_column()
-        if column is None or not self.plan.features:
-            return False
-        previous = self.manifest.aplus.color_page if self.manifest.aplus else None
-        page = self.plan.features[column]
-        raw = self.out / RAW_DIR / f"{page.name}_color.png"
-        if self.saved_only:
-            return not raw.is_file()
-        page_sha = sha256_file(self.book_dir / f"{page.name}.png")
-        return not (
-            previous is not None
-            and previous.page == page.name
-            and previous.page_sha256 == page_sha
-            and raw.is_file()
-        )
+        page = self.color_target()
+        return page is not None and self._cached_color(page) is None
 
     # --- Pokolorowana strona ---
 
-    def _color_page(self, outcome: AplusOutcome) -> Path | None:
-        column = self.color_column()
-        if self.color_page and column is None and self.plan.features:
+    def _color_page(
+        self, outcome: AplusOutcome
+    ) -> tuple[Path | None, AplusColorPage | None, str | None]:
+        """Pokolorowana strona (plik, wpis) albo powód, dla którego jej nie ma."""
+        page = self.color_target()
+        if self.color_page and page is None and self.plan.features:
             outcome.info.warnings.append(
                 "pokolorowana strona: wszystkie kolumny mają grafiki z modelu, pominięta"
             )
-        if column is None or not self.plan.features:
-            return None
-        page = self.plan.features[column]
-        raw = self.out / RAW_DIR / f"{page.name}_color.png"
-        previous = self.manifest.aplus.color_page if self.manifest.aplus else None
-        if not self.color_needed():
-            outcome.info.color_page = previous
-            return raw
+        if page is None:
+            return None, None, None
+        raw = self._color_raw(page)
+        if (cached := self._cached_color(page)) is not None:
+            return raw, cached, None
+        if self.saved_only:
+            return None, None, "brak zapisanej pokolorowanej strony"
         provider = self.image_provider
         assert provider is not None
         if self.costs is not None and self.costs.over_budget():
             outcome.budget_exceeded = True
-            outcome.info.warnings.append("przekroczony limit kosztu: bez pokolorowanej strony")
-            return None
+            problem = "przekroczony limit kosztu: bez pokolorowanej strony"
+            outcome.info.warnings.append(problem)
+            return None, None, problem
         ideas = {i.id: i for i in self.ideas.pages}
         idea = ideas.get(page.idea_id)
         prompt = COLOR_PROMPT + (
@@ -979,13 +1128,14 @@ class AplusRun:
         except ProviderError as e:
             if e.fatal:
                 raise
-            outcome.info.warnings.append(f"pokolorowana strona: {e}")
-            return None
+            problem = f"pokolorowana strona: {e}"
+            outcome.info.warnings.append(problem)
+            return None, None, problem
         if self.costs is not None:
             self.costs.add("images", provider.model, result.usage)
         raw.parent.mkdir(parents=True, exist_ok=True)
         write_bytes_atomic(raw, result.png_bytes)
-        outcome.info.color_page = AplusColorPage(
+        entry = AplusColorPage(
             page=page.name,
             prompt=prompt,
             raw=raw.relative_to(self.book_dir).as_posix(),
@@ -993,7 +1143,7 @@ class AplusRun:
             model=provider.model,
             quality=self.quality,
         )
-        return raw
+        return raw, entry, None
 
     # --- Grafiki ---
 
@@ -1005,8 +1155,86 @@ class AplusRun:
             bytes=saved.bytes,
         )
 
+    def _banner_style(self) -> banners.BannerStyle:
+        """Czcionka tytułu okładki na rynku książki (FR-19): ma znaki jego języka."""
+        cover = self.config.for_market(self.manifest.input.market).settings.cover
+        return banners.BannerStyle(
+            cover.title_font_path, cover.title_font_variation, self.config.settings.aplus.banners
+        )
+
+    def _drawn(self, copy: AplusCopy) -> list[str]:
+        """Napisy banerów i ich czcionka, do hasha grafik."""
+        style = self._banner_style()
+        font = sha256_file(style.font_path) if style.font_path.is_file() else ""
+        texts = [f"{n}:{b.headline}\n{b.subheadline}" for n, b in banner_copies(copy)]
+        return [font, style.variation or "", *texts]
+
+    def _protected(self) -> ProtectedNames:
+        terms = self.manifest.ideas.protected_terms if self.manifest.ideas else []
+        return ProtectedNames.from_config(self.config).with_terms(terms)
+
+    def _drawing_problems(self, fields: Sequence[tuple[str, str]]) -> list[str]:
+        """Dlaczego tekstów nie wolno albo nie da się narysować: chroniona nazwa (FR-21), znak,
+        którego nie ma w czcionce."""
+        problems = [f"chroniona nazwa w {p}" for p in self._protected().problems(fields)]
+        path = self._banner_style().font_path
+        for label, text in fields:
+            if missing := missing_chars(path, text):
+                problems.append(f"{label}: czcionka {path.name} nie ma znaków „{missing}”")
+        return problems
+
+    def _text_problems(self, copy: AplusCopy) -> list[str]:
+        """Problemy tekstów od modelu poza samymi słowami, do ponowienia."""
+        drawn = [
+            (f"{name}.{part}", getattr(banner, part))
+            for name, banner in banner_copies(copy)
+            for part in ("headline", "subheadline")
+        ]
+        alts = [(f"alt.{key}", text) for key, text in copy.alt.items()]
+        names = [f"chroniona nazwa w {p}" for p in self._protected().problems(alts)]
+        return self._drawing_problems(drawn) + names
+
+    def _draw_banner(
+        self,
+        name: str,
+        canvas: Image.Image,
+        front: Image.Image,
+        color: Path | None,
+        color_problem: str | None,
+        page_image: Callable[[ManifestPage], Image.Image],
+    ) -> Image.Image:
+        """Jeden baner na swoim kadrze tła. Baner, którego nie da się zrobić, to `BannerError`
+        z powodem: pozostałe powstają."""
+        copy: BannerCopy | None = getattr(self._banner_texts, name)
+        if copy is None:
+            raise banners.BannerError("nie ma tekstów tego banera (teksty A+ nie powstały)")
+        fields = [("haśle", copy.headline), ("drugim wierszu", copy.subheadline)]
+        if problems := self._drawing_problems(fields):
+            raise banners.BannerError(
+                f"{'; '.join(problems)}. Popraw {APLUS_DIR}/{TEXTS_FILE} ({name})"
+            )
+        style, fan = self._banner_style(), self.config.settings.aplus.header_fan
+        texts = (copy.headline, copy.subheadline, style, fan)
+        if name == "banner_cover":
+            return banners.cover_banner(canvas, front, *texts).image
+        if name == "banner_pages":
+            pages = [page_image(p) for p in self.plan.sheets]
+            return banners.cards_banner(canvas, pages, *texts).image
+        if color is None:
+            raise banners.BannerError(color_problem or "brak pokolorowanej strony")
+        page = page_image(self.plan.colored[0])
+        with Image.open(color) as file:
+            # Model zwraca swoje proporcje i rozmiar; obie karty mają pokazać tę samą stronę.
+            colored = file.convert("RGB").resize(page.size, Image.Resampling.LANCZOS)
+        return banners.cards_banner(canvas, [page, colored], *texts).image
+
     def _render(
-        self, color: Path | None, generated: dict[int, Path], outcome: AplusOutcome
+        self,
+        color: Path | None,
+        generated: dict[int, Path],
+        outcome: AplusOutcome,
+        backdrop: Path | None = None,
+        color_problem: str | None = None,
     ) -> None:
         """Wszystkie grafiki modułów (bez API), stare pliki z katalogu aplus/ znikają."""
         settings = self.config.settings.aplus
@@ -1022,14 +1250,19 @@ class AplusRun:
         with Image.open(self.book_dir / cover.files.front) as front_file:
             front = front_file.convert("RGB")
         choice = images.pick_background([front, back], settings.header_fan.background)
-        outcome.info.background = AplusBackgroundInfo(
-            name=choice.name,
-            rgb=choice.rgb,
-            delta_e=choice.delta_e,
-            darkened_steps=choice.darkened_steps,
-            scores=choice.scores,
-        )
-        if choice.delta_e < settings.header_fan.background.min_delta_e:
+        scene: Image.Image | None = None  # tło banerów z modelu zamiast jednolitego koloru
+        if backdrop is not None:
+            with Image.open(backdrop) as file:
+                scene = file.convert("RGB")
+        else:
+            outcome.info.background = AplusBackgroundInfo(
+                name=choice.name,
+                rgb=choice.rgb,
+                delta_e=choice.delta_e,
+                darkened_steps=choice.darkened_steps,
+                scores=choice.scores,
+            )
+        if scene is None and choice.delta_e < settings.header_fan.background.min_delta_e:
             outcome.info.warnings.append(
                 f"tło {choice.name}: ΔE {choice.delta_e:g} poniżej progu "
                 f"{settings.header_fan.background.min_delta_e:g} mimo przyciemnienia"
@@ -1107,6 +1340,23 @@ class AplusRun:
                     path = self.out / f"{index:02d}_features_{k}.{ext}"
                     info.files.append(self._file_info(images.save_image(square, path, settings)))
                 info.pages = [p.name for p in self.plan.features]
+            elif name in BANNERS:
+                size = images.scaled(images.HEADER_SIZE, scale)
+                if scene is None:
+                    canvas = Image.new("RGB", size, choice.rgb)
+                else:
+                    zoom = settings.banners.crop
+                    canvas = banners.crop_backdrop(scene, size, zoom, banners.CROPS[name])
+                shown = {"banner_colored": self.plan.colored, "banner_pages": self.plan.sheets}
+                info.pages = [p.name for p in shown.get(name, [])]
+                # Zawsze JPG: PNG z malowanym tłem przekracza limit rozmiaru pliku A+.
+                as_jpg = settings.model_copy(update={"image_format": "jpg"})
+                try:
+                    img = self._draw_banner(name, canvas, front, color, color_problem, page_image)
+                    saved = images.save_image(img, stem.with_suffix(".jpg"), as_jpg)
+                    info.files.append(self._file_info(saved))
+                except (images.AplusImageError, FontError) as e:
+                    info.error = str(e)
             outcome.info.modules.append(info)
 
     # --- Teksty ---
@@ -1123,6 +1373,22 @@ class AplusRun:
         for issue in alt_issues(info.texts, keys):
             hint = " (baner: ustaw aplus.logo_alt)" if "logo" in issue else ""
             info.warnings.append(f"teksty A+: {issue}{hint}")
+        if self.in_banners and outcome.texts_source != "model":
+            info.warnings += [f"teksty A+: {issue}" for issue in caption_issues(info.texts)]
+            cover = info.texts.banner_cover
+            if cover is not None and cover.subheadline not in ("", self.sentence()):
+                info.warnings.append(
+                    f"banner_cover: „{cover.subheadline}” to nie to samo co w manifeście "
+                    f"(„{self.sentence()}”)"
+                )
+
+    def _edited_texts(self) -> AplusCopy | None:
+        """Poprawiony ręcznie plik tekstów, któremu brakuje pól tego układu."""
+        path = self.out / TEXTS_FILE
+        previous = self.manifest.aplus
+        if previous is None or previous.texts_sha256 is None or not path.is_file():
+            return None
+        return load_texts(path) if sha256_file(path) != previous.texts_sha256 else None
 
     def _write_texts(self, outcome: AplusOutcome) -> None:
         path = self.out / TEXTS_FILE
@@ -1133,13 +1399,14 @@ class AplusRun:
         images = self.alt_images()
         inputs = self.texts_inputs()
         limits = self.config.settings.aplus.limits
+        sizes = self.config.settings.aplus.banners.limits
         if state == "edited":
             copy = load_texts(path)
             outcome.texts_source = "poprawione ręcznie"
             outcome.info.texts_edited = True
             outcome.info.texts_sha256 = previous.texts_sha256 if previous else None
             outcome.info.texts_inputs_sha256 = previous.texts_inputs_sha256 if previous else None
-            _, limit_warnings = apply_limits(copy, limits)
+            _, limit_warnings = apply_limits(copy, limits, sizes)
             outcome.info.warnings += [f"{w} (plik poprawiony ręcznie)" for w in limit_warnings]
             outcome.info.warnings += [
                 f"teksty A+: {issue}" for issue in copy_issues(copy, self.banned)
@@ -1152,6 +1419,12 @@ class AplusRun:
             outcome.info.texts_sha256 = previous.texts_sha256
             outcome.info.texts_inputs_sha256 = previous.texts_inputs_sha256
             return
+        kept = self._edited_texts()
+        if kept is not None and previous is not None:  # poprawki zostają także po błędzie
+            outcome.info.texts = kept
+            outcome.info.texts_edited = True
+            outcome.info.texts_sha256 = previous.texts_sha256
+            outcome.info.texts_inputs_sha256 = previous.texts_inputs_sha256
         provider = self.text_provider
         assert provider is not None
         if self.costs is not None and self.costs.over_budget():
@@ -1160,18 +1433,34 @@ class AplusRun:
             outcome.info.warnings.append("przekroczony limit kosztu: teksty A+ nie powstały")
             return
         self.log(f"Piszę teksty A+ ({provider.name}, {provider.model})…")
+        book = self.ideas.book
+        writer = AplusWriter(provider, self.config)
         try:
-            result = AplusWriter(provider, self.config).write(
-                self.market,
-                self.banned,
-                title=self.ideas.book.title,
-                subtitle=self.ideas.book.subtitle,
-                description=self.ideas.book.description,
-                audience=self._audience(),
-                facts=facts,
-                scenes=scenes,
-                images=images,
-            )
+            if self.in_banners:
+                result = writer.write_banners(
+                    self.market,
+                    self.banned,
+                    title=book.title,
+                    subtitle=book.subtitle,
+                    description=book.description,
+                    audience=self._audience(),
+                    sentence=self.sentence(),
+                    scenes=scenes,
+                    images=images,
+                    check=self._text_problems,
+                )
+            else:
+                result = writer.write(
+                    self.market,
+                    self.banned,
+                    title=book.title,
+                    subtitle=book.subtitle,
+                    description=book.description,
+                    audience=self._audience(),
+                    facts=facts,
+                    scenes=scenes,
+                    images=images,
+                )
         except ProviderError as e:
             if e.fatal:
                 raise
@@ -1181,12 +1470,16 @@ class AplusRun:
             return
         if self.costs is not None:
             self.costs.add("aplus", provider.model, result.usage)
-        copy, limit_warnings = apply_limits(result.copy, limits)
+        copy, limit_warnings = apply_limits(result.copy, limits, sizes)
         outcome.info.warnings += result.warnings + limit_warnings
+        outcome.texts_source = "model"
+        if kept is not None:
+            copy = _filled(kept, copy)
         data = dump_texts(copy)
         write_bytes_atomic(path, data)
-        outcome.texts_source = "model"
         outcome.info.texts = copy
+        if kept is not None:  # dalej „poprawiony ręcznie”: suma z manifestu bez zmian
+            return
         outcome.info.texts_sha256 = sha256_bytes(data)
         outcome.info.texts_inputs_sha256 = inputs
 
@@ -1194,11 +1487,18 @@ class AplusRun:
         age = self.config.ages.get(self.manifest.input.age)
         return self.market.terms.age_phrase(age.age_range if age is not None else None)
 
+    def _backdrop(self, outcome: AplusOutcome) -> AplusBackdrop | None:
+        result = self.backdrop().make()
+        outcome.info.warnings += result.warnings
+        outcome.budget_exceeded = outcome.budget_exceeded or result.budget_exceeded
+        return result.entry
+
     # --- Całość ---
 
     def run(self) -> AplusOutcome:
         previous = self.manifest.aplus
         info = AplusInfo(
+            layout=self.plan.layout,
             created_at=datetime.now(UTC).isoformat(timespec="seconds"),
             modules=[],
             chart=self.plan.chart,
@@ -1208,15 +1508,33 @@ class AplusRun:
         outcome = AplusOutcome(info=info, written_images=False, texts_source="brak")
         spent_before = self.costs.spent if self.costs is not None else 0.0
         try:
-            color = self._color_page(outcome)
+            color, color_entry, color_problem = self._color_page(outcome)
             generated = self._feature_images(outcome)
+            backdrop: Path | None = None
+            drawn: list[str] = []
+            # Płatne grafiki drugiego układu zostają w manifeście: powrót nic nie kosztuje.
+            if self.in_banners:
+                entry = self._backdrop(outcome)
+                backdrop = None if entry is None else self.book_dir / entry.raw
+                info.banners = AplusBannersInfo(backdrop=entry, color_page=color_entry)
+                if previous is not None:
+                    info.color_page = previous.color_page
+                    info.feature_images = previous.feature_images
+                # Napisy są na grafikach, więc teksty powstają przed nimi.
+                self._texts(outcome)
+                self._banner_texts = info.texts
+                drawn = self._drawn(info.texts)
+            else:
+                info.color_page = color_entry
+                info.banners = previous.banners if previous is not None else None
             sha = images_inputs_sha256(
                 self.book_dir,
                 self.manifest,
                 self.plan,
                 self.config,
                 color,
-                [generated[k] for k in sorted(generated)],
+                [generated[k] for k in sorted(generated)] + ([backdrop] if backdrop else []),
+                drawn,
             )
             files_ok = previous is not None and all(
                 (self.book_dir / f.path).is_file() for m in previous.modules for f in m.files
@@ -1225,14 +1543,15 @@ class AplusRun:
                 info.modules = previous.modules
                 info.background = previous.background
             else:
-                self._render(color, generated, outcome)
+                self._render(color, generated, outcome, backdrop, color_problem)
                 outcome.written_images = True
             info.images_sha256 = sha
-            self._texts(outcome)
+            if not self.in_banners:
+                self._texts(outcome)
         finally:
             spent = (self.costs.spent if self.costs is not None else 0.0) - spent_before
             info.cost_usd = round(info.cost_usd + spent, 6)
-        if outcome.provider_error is not None or outcome.budget_exceeded:
+        if outcome.provider_error is not None or outcome.budget_exceeded or info.module_errors:
             info.status = "partial"
         write_bytes_atomic(
             self.book_dir / PREVIEW_FILE,
@@ -1253,7 +1572,7 @@ def preview_modules(info: AplusInfo, config: AppConfig) -> list[PreviewModule]:
         title = f"{index}. {module.editor}"
         note = ""
         fields: list[PreviewField] = []
-        warnings = [module.skipped] if module.skipped else []
+        warnings = [line for line in (module.skipped, module.error) if line]
         if module.name == "logo":
             note = "Baner wydawcy, wspólny dla wszystkich książek. Bez pól tekstowych."
         elif module.name in ("header_fan", "header_pages"):
@@ -1269,6 +1588,13 @@ def preview_modules(info: AplusInfo, config: AppConfig) -> list[PreviewModule]:
                     hint="Najważniejsze słowa możesz pogrubić paskiem edytora.",
                 ),
             ]
+        elif module.name in BANNERS:
+            note = (
+                "Napisy są już na obrazie: wszystkie pola tekstowe modułu zostaw puste. Wklej "
+                "tylko tekst alternatywny (ma te same napisy)."
+            )
+            if info.banners is not None and info.banners.backdrop is not None:
+                note += " Tło jest z modelu obrazu."
         elif module.name == "overlay_facts":
             overlay = texts.overlay_facts or OverlayCopy()
             side = "prawa" if config.settings.aplus.overlay_facts.text_side == "right" else "lewa"

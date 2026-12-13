@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, computed_field
 from kdp_studio.config import ApiPricing, CostEstimate
 from kdp_studio.models import BookIdeas, BookPrompts
 from kdp_studio.pipeline.aplus import FeatureWork
+from kdp_studio.pipeline.aplus_backdrop import BackdropWork
 from kdp_studio.pipeline.book import ImagesPlan, never_generated, plan_images, sync_order
 from kdp_studio.pipeline.cost import COST_DIGITS, usage_cost
 from kdp_studio.pipeline.manifest import Manifest
@@ -305,6 +306,12 @@ FEATURE_REASONS = {
 }
 
 
+BACKDROP_REASONS: dict[BackdropWork, str] = {
+    "new": "jedno tło z modelu na książkę, dla trzech banerów",
+    "check": "zapisane tło bez kontroli (odrzucone powstanie ponownie)",
+}
+
+
 def aplus_items(
     estimator: Estimator,
     *,
@@ -315,9 +322,12 @@ def aplus_items(
     color_page: str | None,
     features: Sequence[FeatureWork],
     feature_tries: int,
+    backdrop: BackdropWork | None = None,
+    in_banners: bool = False,
 ) -> list[PlanItem]:
     """Wywołania A+ (FR-24). `text`: model tekstów, gdy trzeba je napisać (jedna próba
-    i najwyżej jedna poprawka po zakazanych sformułowaniach). `vision`: kontrola grafik kolumn."""
+    i najwyżej jedna poprawka po zakazanych sformułowaniach). `vision`: kontrola grafik kolumn
+    i tła banerów (`backdrop`, układ `banners`), z tą samą liczbą prób `feature_tries`."""
     items = []
     if text is not None:
         items.append(
@@ -331,10 +341,19 @@ def aplus_items(
         items.append(
             PlanItem(
                 name=f"pokolorowana strona {color_page}",
-                reason="--color-page bez aktualnej pokolorowanej strony",
+                reason="baner „przed i po” bez aktualnej pokolorowanej strony"
+                if in_banners
+                else "--color-page bez aktualnej pokolorowanej strony",
                 calls=[estimator.call("image_reference", image, 1, 1, quality)],
             )
         )
+    if image is not None and backdrop is not None:
+        first = 0 if backdrop == "check" else 1  # zapisane tło najpierw dostaje tylko kontrolę
+        calls = [estimator.call("image", image, first, feature_tries, quality)]
+        if vision is not None:
+            checks = feature_tries + (1 if backdrop == "check" else 0)
+            calls.append(estimator.call("vision", vision, 1, checks))
+        items.append(PlanItem(name="tło banerów", reason=BACKDROP_REASONS[backdrop], calls=calls))
     for work in features:
         if image is None:
             break
