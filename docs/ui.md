@@ -52,6 +52,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-7b | Okładka pod miniaturkę, część 2 (FR-15 #137): układ przodu `full`, `partial`, `grid` w karcie okładki i kroku 5 kreatora | #137 | tak |
 | UI-8 ✅ | Opublikowana książka (FR-28): przycisk „Opublikowano” z formularzem ASIN i ISBN, znacznik „w sprzedaży”, blokady tytułu, podtytułu, okładki i druku na stronach UI; po usłudze i poleceniu `published` (PR #145) | #119 | tak (`published`) |
 | UI-9 ✅ | Kopia na inny rynek (FR-29): przycisk na stronie książki, wybór rynku o innym języku, plan z kosztem, po kroku przejście do kopii (PR #147) | #140 | tak (`market-copy`) |
+| UI-10 | Bohaterowie (FR-27) i własne sceny (FR-26) w formularzu nowej książki, z biblioteką bohaterów do serii | #149 | tak (krok pomysłów) |
 
 ### UI-2: podgląd książki (zrobione)
 
@@ -166,6 +167,24 @@ Część GUI zgłoszenia #137 (FR-15, „Okładka pod miniaturkę”, punkt 5), 
 - **Przebieg kroku należy do katalogu kopii**, nie oryginału. W karcie przeglądarki, która go uruchomiła, strona oryginału pokazuje do końca kroku sam postęp, a potem otwiera kopię z wynikiem. Błąd zostaje na stronie oryginału do zamknięcia.
 - **Strona kopii** podaje pod nagłówkiem, z jakiej książki i rynku powstała (sekcja `source`).
 - **Klucze widżetów (NFR-14):** `market_copy_open`, `market_copy_market`, a w ramce `market_copy` jak w UI-4: `market_copy_plan`, `market_copy_cost`, `market_copy_confirm`, `market_copy_cancel`.
+
+### UI-10: bohaterowie i własne sceny w nowej książce (plan, #149)
+
+Formularz nowej książki (UI-6) ma dziś tylko temat i profile, więc książkę z bohaterami (FR-27) albo z własnymi scenami (FR-26) trzeba zacząć w CLI (`ideas --character`, `--scenes`) albo w pliku parametrów, a dopiero potem otworzyć w UI. Po tym etapie każdą książkę da się zacząć bez terminala, także serię ze stałymi bohaterami. Usługi i plik parametrów już to obsługują (`BookInput.characters`, `BookInput.scenes`), więc zmiany są w formularzu i jego walidacji, nie w `services/`.
+
+- **Bohaterowie (FR-27)** w rozwijanej sekcji „Bohaterowie” pod tematem, najwyżej `MAX_CHARACTERS` (3):
+  - dla każdego „Wygląd” (wymagany, po angielsku, bo tylko on trafia do promptu grafiki), „Imię” i „Charakter” (opcjonalne, tylko do tekstów: tytułu, opisu, A+). Przy polach jedno zdanie, że imię i charakter nigdy nie trafiają do grafik;
+  - „Dodaj bohatera” i usuwanie wiersza; wgranie pliku `.md`, `.yaml` lub `.json` w tym samym formacie co `--character @plik` (`load_character()`), które wypełnia pola;
+  - **biblioteka bohaterów do serii:** katalog `postacie/` obok katalogu książek (jak `ksiazki/` z UI-6). Lista „Z biblioteki” pokazuje jego pliki (imię i początek wyglądu), a „Zapisz do biblioteki” zapisuje wpisanego bohatera jako plik z nagłówkami `# Look`, `# Name`, `# Personality` (zasada 2: plik, który użytkownik i tak edytuje ręcznie; zapis atomowy, bez nadpisywania istniejącego pliku bez potwierdzenia). Bohater z biblioteki trafia do pliku parametrów jako `file: ../postacie/<plik>`, wpisany ręcznie jako treść; manifest i tak zapisuje pełny opis (FR-27), więc późniejsza zmiana pliku w bibliotece nie zmienia gotowej książki.
+- **Własne sceny (FR-26):** przełącznik „Mam własne sceny”, a pod nim:
+  - tabela (`st.data_editor`, wiersze można dodawać i usuwać) z kolumnami tytuł, scena, przedmioty (po przecinku) i bohaterowie w scenie (wybór spośród bohaterów z sekcji wyżej; kolumna tylko wtedy, gdy książka ma bohaterów);
+  - albo wgranie pliku YAML lub JSON w formacie `--scenes` (`load_scenes()`), które wypełnia tabelę; dalej można ją poprawiać;
+  - liczba stron wynika wtedy z liczby scen: pole „Liczba stron” jest nieaktywne i pokazuje liczbę scen. Przełącznik wyłączony = sceny wymyśla model, jak dziś (tabela zostaje w sesji, gdyby użytkownik wrócił).
+- **Walidacja tymi samymi funkcjami co CLI:** `parse_scenes()`, `parse_characters()`, `check_characters()` (najwyżej 3, imię w opisie wyglądu to błąd), `check_protected()` (FR-21: chroniona nazwa w wyglądzie albo w tytule, scenie lub przedmiotach sceny to błąd z numerem). Błędy zaczynają się od flagi, więc trafiają pod sekcję, której dotyczą: `FLAGS` dostaje `--character` (sekcja „Bohaterowie”) i `--scenes` (tabela scen; numer sceny w komunikacie wskazuje wiersz). Ostrzeżenia FR-02 (mniej niż minimum KDP przy małej liczbie scen) pod liczbą stron, jak dziś.
+- **Plan i potwierdzenie:** odcisk formularza (`new_book_asked`) obejmuje bohaterów i sceny, więc każda zmiana chowa plan. Plan dla własnych scen pokazuje wywołanie tłumaczące sceny (`_LLMUserScenes`) zamiast wymyślania pomysłów. „Potwierdź” zapisuje bohaterów i sceny w pliku `ksiazki/<katalog>.yaml` (`write_book_file()`, sceny w treści pliku, bo tabela nie ma własnego pliku) i startuje krok `new-book` jak dziś.
+- **Po utworzeniu:** bohaterów i własnych scen książki nie da się już zmienić w UI (tak jak `ideas --redo` odrzuca `--character` i sceny użytkownika). Nagłówek książki pokazuje bohaterów (imię i wygląd) tylko do odczytu; karta „Pomysły” ma już kolumny „bohaterowie” i „źródło” (UI-5).
+- **Klucze widżetów (NFR-14):** sekcja `new_characters` z wierszami `new_character_<n>_look`, `new_character_<n>_name`, `new_character_<n>_personality`, `new_character_<n>_remove`, przyciski `new_character_add`, `new_character_upload`, `new_character_library` (wybór z biblioteki), `new_character_<n>_save` (zapis do biblioteki); sceny `new_scenes_on` (przełącznik), tabela `new_scenes`, `new_scenes_upload`. Pole `new_pages` zostaje (nieaktywne przy własnych scenach).
+- **Scenariusze `@ui`:** `bohaterowie.feature` (bohater z wyglądem i imieniem, żadna grafika nie ma imienia) i `wlasne-sceny.feature` (moje sceny w mojej kolejności) dostają tag `@ui`. Wymaga to odpowiedzi `_LLMUserScenes` w `FileFakes` (dziś jej brak, dlatego `wlasne-sceny.feature` nie ma `@ui`). Sterownik UI wypełnia sekcje formularza zamiast flag CLI; wpisanie tabeli scen przez Selenium jest trudne (siatka na `canvas`), więc scenariusz wgrywa plik scen, a edycję tabeli sprawdzają testy `AppTest`.
 
 **Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala (spełnione, #93). UI-7 dokłada resztę poleceń (spełnione, #94).
 
