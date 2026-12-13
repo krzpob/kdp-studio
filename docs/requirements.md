@@ -43,6 +43,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-27 | ✅ | #104 | Poza MVP. Zgłoszenie: #73. Bohaterowie `--character`: wygląd w każdym prompcie strony, imię i charakter tylko dla modelu tekstowego. Udział stron mierzy program, a wygląd sprawdza QA. Chronione nazwy w opisach sprawdza FR-21. |
 | FR-28 | ✅ | #145 | Poza MVP. Zgłoszenie: #119. Opublikowana książka: `kdp-studio published` zapisuje ASIN (obowiązkowy), ISBN (opcjonalny) i datę publikacji; tytuł i podtytuł zablokowane twardo, okładka i liczba stron miękko (`--force`). ASIN do tabeli porównawczej A+ z manifestu opublikowanej książki. W UI etap UI-8: przycisk „Opublikowano”, znacznik „w sprzedaży”, filtr listy i pole „Zmieniam mimo publikacji”. |
 | FR-29 | ✅ | #147 | Poza MVP. Zgłoszenie: #140. Kopia gotowej książki na rynek o innym języku (`kdp-studio market-copy`): wnętrze, grafiki okładki i A+ z oryginału, tytuł, podtytuł i słowa kluczowe pisane od nowa pod rynek, opis KDP i teksty A+ tłumaczone, teksty rysowane przez program renderowane od nowa. W UI etap UI-9: przycisk „Kopia na inny rynek” na stronie książki. |
+| FR-30 | ⬜ | | Poza MVP. Zgłoszenie: #152. Rodzaj książki „dot markers” (`--book-type dot-markers`): jeden duży, prosty obiekt na stronie, a kropki do stemplowania markerami dorysowuje program w zamkniętych polach przy `finalize`. Tylko style `kawaii` i `basic`, wiek `maluchy` (nowy profil, 1–3 lata) i `przedszkole`. |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -1826,6 +1827,36 @@ Zgłoszenie: #140. Pomysł z 11.12.2026. Gotowa książka ma działać na innym 
 **Usługa i UI.** `services/market_copy.py` (`market_copy()`, `market_copy_plan()`), pod blokadą katalogu kopii i z odczytem oryginału bez blokady zapisu. W UI (FR-25) przycisk „Kopia na inny rynek” na stronie książki: wybór rynku (tylko rynki o innym języku niż oryginał), plan z kosztem, potwierdzenie, krok w osobnym procesie jak inne kroki (UI-3), po zakończeniu przejście do kopii. Scenariusz NFR-14 `kopia-na-rynek.feature` (`@cli @uslugi @ui`): kopia US → DE ma te same strony, niemiecki tytuł i teksty A+, a kopia US → UK jest odrzucona (w UI: rynku nie ma na liście).
 
 **Implementacja (#147).** `pipeline/market_copy.py`: prompt i schemat jednego wywołania (`_LLMMarketCopy`: metadane jak w FR-03 i lista par `id` → tekst A+), `MarketCopyWriter` z jedną ponowną próbą, `aplus_fields()`/`translated_copy()` (faktów nakładki, alt textu banera i tabeli model nie dostaje). Metadane sprawdza ta sama funkcja co przy generowaniu (`ideas.checked_metadata()`), a zasady A+ są wspólne z FR-24 (`aplus_text.APLUS_RULES`). `services/market_copy.py`: `check_market_copy()` (wszystkie kontrole przed API, wspólne z planem), `market_copy_plan()`, `market_copy()`, `copy_markets()` (rynki dla UI). Teksty powstają przed pierwszym zapisem. Okładkę składa `services/cover.py` `make_saved_cover()` tym samym kodem co `cover`, z dostawcą `providers/saved.py` `SavedImages`, który zamiast modelu oddaje zapisane grafiki; A+ składa `AplusRun` z `saved_only=True`. Manifest: `source` (`SourceInfo`), bez `published`, kosztów i odrzuconych prób oryginału; prompty stron wstępnych dostają sumę liczoną z nowym tytułem, żeby `front-matter` nie rysował ich ponownie. UI: `ui/market_copy.py` (etap UI-9 w [`ui.md`](ui.md)). Testy: `tests/test_market_copy.py`, `tests/test_ui_market_copy.py`.
+
+### ⬜ FR-30: Książeczka z kropkami „dot markers” (poza MVP)
+
+Zgłoszenie: #152. Pomysł z 13.12.2026. „Dot markers” to popularna podkategoria książeczek dla najmłodszych: na każdej stronie jeden duży, prosty obiekt (jabłko, rybka, auto), a w jego polach okręgi, które dziecko stempluje markerem z kropką (bingo dauber). Strona z modelu i obróbka FR-06 dają już czysty kontur w 300 DPI, więc kropki może dorysować program: równe, w dokładnej średnicy, zawsze w czerni i bieli. Model nie rysuje kropek (jak tekstu w FR-14), bo nie utrzyma stałej średnicy ani odstępów.
+
+**Rodzaj książki.** `--book-type coloring|dot-markers` na `ideas` i `generate`, klucz `book_type` w pliku parametrów (FR-20) i w `manifest.input` (starsze manifesty: `coloring`, wartość w `BOOK_KEYS`, więc kroki porównują ją z manifestem). Rodzaj to dane, jak profile (§7): `config/book_types.yaml` z dozwolonymi stylami i wiekiem, regułą dla pomysłów i parametrami kropek. Na start dwa rodzaje:
+- `coloring`: dzisiejsza kolorowanka, bez ograniczeń.
+- `dot-markers`: tylko style `kawaii` i `basic` (`allowed_styles`) oraz wiek `maluchy` i `przedszkole` (`allowed_ages`). Inny styl albo wiek to błąd walidacji (FR-01, kod 1), nie ostrzeżenie jak przy `allowed_ages` stylu: w szczegółowych stylach kropki nie mają gdzie się zmieścić.
+
+**Nowy profil wieku `maluchy` (1–3 lata, §7.1):** jeden bardzo duży obiekt, najgrubsza linia z profili, bez tła i bez drobnych części (oczy, szprychy, guziki tylko jako duże proste kształty), kilka dużych zamkniętych pól. Przydaje się też w zwykłej kolorowance dla najmłodszych (brakowało go przy badaniu niszy Trzech Króli: Amazon proponuje filtry 0–3 i 3–5 lat).
+
+**Pomysły i grafiki (FR-03, FR-04, FR-07).** Reguła rodzaju (`idea_rule` w `book_types.yaml`) trafia do generowania, weryfikacji i równoważenia pomysłów, jak `cast_rule()`: jeden obiekt na stronę, rozpoznawalny po samym konturze, wypełniający większość kadru, bez tła i bez scen z wieloma postaciami. Blok stylu stron dostaje fragment rodzaju (`prompt_fragment`, np. „a few large closed areas, no small parts”), identyczny na każdej stronie (FR-04). Kontrola jakości ocenia podgląd z kropkami (podgląd idzie przez ten sam łańcuch obróbki) i dla tego rodzaju odrzuca strony z drobnymi polami albo tłem (`detail_level`) oraz z za małą liczbą kropek (nowe kryterium `dot_fit`, tylko dla `dot-markers`).
+
+**Kropki w obróbce (FR-06).** Nowy krok łańcucha `DotFill` po `Rethreshold`, tylko dla `dot-markers`, z parametrami z `book_types.yaml`:
+- **Pola:** białe obszary zamknięte konturem (nie stykające się z krawędzią strony), znalezione w obrazie strony bez modelu.
+- **Miejsca na kropki:** pole zmniejszone o promień kropki i margines od konturu (`dot_margin_in`; mapa odległości jak w `line_width_px()`), a w nim punkty rozłożone równo: siatka heksagonalna o odstępie `dot_spacing_in` dopasowana do każdego pola osobno, tak żeby kropki układały się w kształt obiektu. Kropka tylko tam, gdzie mieści się w całości.
+- **Kropka:** okrąg o średnicy `dot_diameter_in` (domyślnie ok. 1″, do potwierdzenia pomiarem popularnych markerów) i grubości linii z profilu wieku, czarny na białym, więc strona dalej ma tylko 0 i 255 (NFR-07, `verify_page()` bez zmian).
+- **Liczba kropek na stronie** między `min_dots` a `max_dots`: przy nadmiarze program usuwa najmniejsze pola, przy niedoborze strona dostaje ostrzeżenie i podpowiedź `images --redo` (strona zostaje `ok`, bo da się ją pokolorować). Liczba kropek trafia do manifestu strony.
+- Parametry kropek są częścią sumy obróbki (`postprocess_sha256()`), więc ich zmiana obrabia strony od nowa przy `finalize`, bez nowych grafik i bez kosztu (FR-17).
+
+**Strony wstępne, okładka, opis i A+.**
+- **Instrukcja (FR-23)** w wariancie dla kropek (`texts.<język>.instructions_dot` w `markets.yaml`): jak stemplować, że markery są zmywalne tylko wtedy, gdy tak mówi producent, i że małe dzieci kolorują pod opieką dorosłego. Język bez tego wariantu to kod 1 przed API, jak brak tłumaczeń w FR-19.
+- **Okładka (FR-15):** przód to pokolorowana strona z kropkami; prompt kolorowania dostaje zdanie, że kropki mają być pełnymi, kolorowymi kółkami jak odbite markerem.
+- **Metadane (FR-03, FR-19):** fraza rodzaju z `terms.dot_markers` rynku (np. „Dot Markers Activity Book”) zamiast `coloring_book`, a fakty opisu i A+ (`texts.listing`) mówią o średnicy kropek. Motywy kolumn A+ dla `maluchy` w profilu wieku (`aplus_features`).
+
+**UI (FR-25).** Pole „Rodzaj książki” w formularzu nowej książki (UI-6); przy `dot-markers` lista stylów i wieku pokazuje tylko dozwolone wartości.
+
+**Poza zakresem na start:** litery i cyfry z kropkami (alfabet, liczenie), kropki w kształcie ścieżki do śledzenia palcem, kropki różnej wielkości na jednej stronie.
+
+**Przed implementacją:** badanie niszy w USA (plugin i pierwsza piątka z BSR dla „dot markers activity book”, „dot marker coloring book for toddlers”, „dot markers book ages 1-3”) i pomiar średnicy końcówki 2–3 popularnych markerów.
 
 ## 7. Profile (konfiguracja YAML)
 
