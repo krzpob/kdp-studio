@@ -44,6 +44,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-28 | ✅ | #145 | Poza MVP. Zgłoszenie: #119. Opublikowana książka: `kdp-studio published` zapisuje ASIN (obowiązkowy), ISBN (opcjonalny) i datę publikacji; tytuł i podtytuł zablokowane twardo, okładka i liczba stron miękko (`--force`). ASIN do tabeli porównawczej A+ z manifestu opublikowanej książki. W UI etap UI-8: przycisk „Opublikowano”, znacznik „w sprzedaży”, filtr listy i pole „Zmieniam mimo publikacji”. |
 | FR-29 | ✅ | #147 | Poza MVP. Zgłoszenie: #140. Kopia gotowej książki na rynek o innym języku (`kdp-studio market-copy`): wnętrze, grafiki okładki i A+ z oryginału, tytuł, podtytuł i słowa kluczowe pisane od nowa pod rynek, opis KDP i teksty A+ tłumaczone, teksty rysowane przez program renderowane od nowa. W UI etap UI-9: przycisk „Kopia na inny rynek” na stronie książki. |
 | FR-30 | ⬜ | | Poza MVP. Zgłoszenie: #152. Rodzaj książki „dot markers” (`--book-type dot-markers`): jeden duży, prosty obiekt na stronie, a kropki do stemplowania markerami dorysowuje program w zamkniętych polach przy `finalize`. Tylko style `kawaii` i `basic`, wiek `maluchy` (nowy profil, 1–3 lata) i `przedszkole`. |
+| FR-31 | ⬜ | | Poza MVP. Zgłoszenie: #157. Plakietka z wiekiem na przodzie okładki, gdy podtytuł byłby nieczytelny w miniaturze (zamiast podtytułu; konkurencja na amazon.com nie ma podtytułów na okładkach): dwie linie („FOR KIDS” / „6-8” albo „AGES” / „6-8”) w chmurce, gwiazdce wieloramiennej albo kółku, rysowane przez program (FR-15). |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -1878,6 +1879,40 @@ Zgłoszenie: #152. Pomysł z 13.12.2026. „Dot markers” to popularna podkateg
 **Poza zakresem na start:** litery i cyfry z kropkami (alfabet, liczenie), kropki w kształcie ścieżki do śledzenia palcem, kropki różnej wielkości na jednej stronie.
 
 **Przed implementacją:** badanie niszy w USA (plugin i pierwsza piątka z BSR dla „dot markers activity book”, „dot marker coloring book for toddlers”, „dot markers book ages 1-3”) i pomiar średnicy końcówki 2–3 popularnych markerów.
+
+### ⬜ FR-31: Plakietka z wiekiem zamiast długiego podtytułu na okładce (poza MVP)
+
+Zgłoszenie: #157. Pomysł z 15.12.2026. Podtytuł z FR-03 bywa długi („for Kids Ages 6-8 with Easter Eggs, Bunnies and Chicks”), a na przodzie okładki rysuje się go mniejszą czcionką niż tytuł (`subtitle_scale`). W miniaturze wyników Amazona (`thumbnail_check_px`, 160 px szerokości) staje się wtedy nieczytelną kreską, a dziś program sprawdza w miniaturze tylko tytuł (`check_readability()`). Kupujący w miniaturze potrzebuje z podtytułu głównie wieku, więc zamiast drobnego tekstu program rysuje dużą plakietkę z wiekiem.
+
+**KDP a podtytuł na okładce.** Pomoc KDP wymaga, żeby tytuł był na okładce (przodzie albo grzbiecie) i zgadzał się z metadanymi; o podtytule wprost nie pisze. Poradniki dla autorów (sprawdzone 15.12.2026) twierdzą, że KDP odrzuca też okładki bez podtytułu z metadanych, ale praktyka temu przeczy: na pierwszej stronie wyników „christmas monster truck coloring book for kids” na amazon.com (15.12.2026) żadna książka poza naszą nie ma podtytułu na okładce, choć mają go w metadanych (np. „Christmas Trucks Coloring Book: Action-Packed Christmas Coloring Pages for Kids Ages 4–10, Featuring Trucks, Monster Trucks, Santa, and Magical Winter Adventures”, wydana w połowie października 2026, a na okładce tylko „Christmas Trucks” i „Coloring Book”). Nowe książki z takim rozjazdem przechodzą więc weryfikację KDP także przy obecnych zasadach. Dlatego domyślnie plakietka zastępuje podtytuł, a wariant z małym podtytułem zostaje dla ostrożnych.
+
+**Tryby.** Ustawienie `cover.subtitle: auto|text|badge|badge_small_subtitle` (flaga `--subtitle-mode` w `cover` i `generate --cover`, klucz w sekcji `cover` pliku parametrów, wybór w UI-7):
+- `auto` (domyślnie): program układa podtytuł jak dziś i mierzy wysokość jego liter w miniaturze tym samym przeliczeniem co tytuł. Gdy jest poniżej `thumbnail_min_text_px` albo podtytuł nie mieści się w `subtitle_max_lines` (domyślnie 2), działa jak `badge`, z informacją w wyniku kroku; inaczej jak `text`.
+- `text`: tylko podtytuł (dzisiejsze zachowanie), z nowym ostrzeżeniem, gdy jest nieczytelny w miniaturze.
+- `badge`: plakietka zamiast podtytułu.
+- `badge_small_subtitle`: plakietka, a podtytuł zostaje w całości, mniejszą czcionką przy dolnej krawędzi strefy bezpiecznej przodu (`subtitle_badge_scale`), na wypadek gdyby KDP odrzucił okładkę bez podtytułu.
+
+Podtytuł zostaje w metadanych KDP (pole „Subtitle”), na stronie tytułowej (FR-23) i w A+. Grzbiet bez zmian.
+
+**Treść plakietki.** Dwie linie z `terms.age_badge` rynku w `config/markets.yaml`, z dwoma wariantami do wyboru (`cover.age_badge.label: kids|ages`):
+- `kids`: „FOR KIDS” / „6-8” (pl: „DLA DZIECI” / „6-8 LAT”, es: „PARA NIÑOS” / „6-8 AÑOS”, it: „PER BAMBINI” / „6-8 ANNI”, de: „FÜR KINDER” / „6-8 JAHRE”);
+- `ages`: „AGES” / „6-8” (pl: „WIEK” / „6-8 LAT”, es: „EDAD” / „6-8 AÑOS”, it: „ETÀ” / „6-8 ANNI”, de: „ALTER” / „6-8 JAHRE”).
+
+Zakres z profilu wieku (`age_range`), zawsze ze zwykłym łącznikiem (#154). Profil dla dorosłych (`dorosli`) nie dostaje plakietki wieku: przy `auto` zostaje sam podtytuł z ostrzeżeniem. Rynek bez `terms.age_badge` to kod 1 przed API, jak brak tłumaczeń w FR-19. Czcionka tytułu rynku (FR-19), glify sprawdzane jak tytuł (`check_glyphs()`).
+
+**Kształt i wygląd** (`cover.age_badge` w `settings.yaml`, wybór w UI):
+- `shape: auto|cloud|starburst|circle|snowflake|heart|egg|splat`: chmurka (obrys z kilku łuków), gwiazdka wieloramienna (`points`, domyślnie 16, z naprzemiennym promieniem), koło, płatek śniegu (6 ramion z odgałęzieniami), serce, jajko albo plama (nieregularny kleks z kilkoma kroplami wokół, jak rozbryzg błota; kształt losowany z ziarna zapisanego w manifeście, więc ta sama okładka wychodzi zawsze tak samo); kształt rysuje program (wektorowo, jak tytuły), nigdy model obrazu;
+- `auto` dobiera kształt do motywu książki z mapy w `settings.yaml` (`cover.age_badge.theme_shapes`: słowa z `theme_anchors` i angielskiego tytułu → kształt, np. `christmas`, `winter`, `snow` → `snowflake`, `valentine` → `heart`, `easter` → `egg`, `monster truck`, `off-road`, `mud` → `splat`; pierwsze dopasowanie w kolejności mapy wygrywa, więc świąteczne monster trucki dostają płatek śniegu), a bez dopasowania bierze `starburst`. Przykład z rynku: konkurencyjna „Christmas Trucks Coloring Book” (amazon.com, 10.2026) ma czerwony płatek śniegu z białym „AGES / 4-10” w rogu przodu, a jej całoroczne kolorowanki z monster truckami plakietkę w kształcie plamy błota;
+- wielkość: druga linia (zakres) większa niż pierwsza; tekst dopasowany do kształtu z marginesem, a całość tak duża, żeby obie linie w miniaturze miały co najmniej `thumbnail_min_text_px`;
+- kolory z palety okładki (#135, `choose_title_colors()`): wypełnienie plakietki z palety, kontrastowe do tła pod nią i do tekstu (próg `title_min_contrast`), czarny obrys K100 jak przy tytule.
+
+**Miejsce.** Róg przodu w strefie bezpiecznej (`live` zone), który nie nachodzi na pas tytułu ani na kod kreskowy (ten jest z tyłu, ale sprawdzenie stref w `check_placements()` obejmuje plakietkę) i zasłania jak najmniej rysunku: program wybiera spośród rogów (domyślnie kolejność `top_right`, `bottom_right`, `bottom_left`, `top_left`) ten o najmniejszej gęstości krawędzi pod plakietką na pokolorowanym przodzie. Plakietka jest rysowana po kolorowaniu, razem z tytułami (warstwa koloru + obrys K100), więc model jej nie widzi i nie przerysowuje.
+
+**Kontrola i manifest.** `check_readability()` mierzy w miniaturze także podtytuł albo obie linie plakietki; QA okładki dostaje informację, że plakietka jest zamierzona (kryterium `thumbnail` ocenia jej czytelność). `manifest.cover` zapisuje `subtitle_mode` (użyty), `age_badge` (kształt, róg, tekst, kolory) i wysokość liter w miniaturze. Zmiana trybu albo kształtu to nowa okładka z zapisanych obrazów kolorowania, bez nowych wywołań modelu, jeśli kolorowany przód jest aktualny. Kopia na rynek (FR-29) rysuje plakietkę z `terms.age_badge` nowego rynku. Książka opublikowana (FR-28): zmiana okładki jak dziś tylko z `force`.
+
+**Poza zakresem:** inne plakietki (liczba stron, „single-sided”), plakietka na grzbiecie i w A+.
+
+**Do sprawdzenia po pierwszej książce:** czy KDP przyjmuje okładkę bez podtytułu (`badge`); przy odrzuceniu domyślnym wariantem staje się `badge_small_subtitle`, a wynik trafia tutaj.
 
 ## 7. Profile (konfiguracja YAML)
 
