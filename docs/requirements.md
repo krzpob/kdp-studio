@@ -1901,7 +1901,8 @@ Podtytuł zostaje w metadanych KDP (pole „Subtitle”), na stronie tytułowej 
 Zakres z profilu wieku (`age_range`), zawsze ze zwykłym łącznikiem (#154). Profil dla dorosłych (`dorosli`) nie dostaje plakietki wieku: przy `auto` zostaje sam podtytuł z ostrzeżeniem. Rynek bez `terms.age_badge` to kod 1 przed API, jak brak tłumaczeń w FR-19. Czcionka tytułu rynku (FR-19), glify sprawdzane jak tytuł (`check_glyphs()`).
 
 **Kształt i wygląd** (`cover.age_badge` w `settings.yaml`, wybór w UI):
-- `shape: cloud|starburst|circle`: chmurka (obrys z kilku łuków), gwiazdka wieloramienna (`points`, domyślnie 16, z naprzemiennym promieniem) albo koło; kształt rysuje program (wektorowo, jak tytuły), nigdy model obrazu;
+- `shape: auto|cloud|starburst|circle|snowflake|heart|egg`: chmurka (obrys z kilku łuków), gwiazdka wieloramienna (`points`, domyślnie 16, z naprzemiennym promieniem), koło, płatek śniegu (6 ramion z odgałęzieniami), serce albo jajko; kształt rysuje program (wektorowo, jak tytuły), nigdy model obrazu;
+- `auto` dobiera kształt do motywu książki z mapy w `settings.yaml` (`cover.age_badge.theme_shapes`: słowa z `theme_anchors` i angielskiego tytułu → kształt, np. `christmas`, `winter`, `snow` → `snowflake`, `valentine` → `heart`, `easter` → `egg`), a bez dopasowania bierze `starburst`. Przykład z rynku: konkurencyjna „Christmas Trucks Coloring Book” (amazon.com, 10.2026) ma czerwony płatek śniegu z białym „AGES / 4-10” w rogu przodu;
 - wielkość: druga linia (zakres) większa niż pierwsza; tekst dopasowany do kształtu z marginesem, a całość tak duża, żeby obie linie w miniaturze miały co najmniej `thumbnail_min_text_px`;
 - kolory z palety okładki (#135, `choose_title_colors()`): wypełnienie plakietki z palety, kontrastowe do tła pod nią i do tekstu (próg `title_min_contrast`), czarny obrys K100 jak przy tytule.
 
