@@ -20,6 +20,7 @@ from kdp_studio.pipeline.published import (
     asin_errors,
     cover_path,
     file_sha,
+    interior_pages,
     interior_path,
     normalize_asin,
     normalize_isbn,
@@ -91,12 +92,6 @@ def url_of(config: AppConfig, info: PublishedInfo) -> str | None:
     return None if market is None else product_url(market.domain, info.asin)
 
 
-def _pages_in_book(manifest: Manifest) -> int:
-    """Strony wnętrza jak przy grzbiecie okładki: z `interior.pdf`, a bez niego z układu."""
-    interior = manifest.interior
-    return manifest.layout.pages_in_book if interior is None else interior.pages
-
-
 def mark_published(
     config: AppConfig, request: PublishedRequest, progress: Progress
 ) -> PublishedResult:
@@ -125,7 +120,7 @@ def mark_published(
             date=fields.date or (date.today() if previous is None else previous.date),
             title=metadata.title if previous is None else previous.title,
             subtitle=metadata.subtitle if previous is None else previous.subtitle,
-            pages_in_book=_pages_in_book(manifest),
+            pages_in_book=interior_pages(manifest),
             interior_sha256=file_sha(interior_path(book)),
             cover_sha256=file_sha(cover_path(book, manifest)),
         )

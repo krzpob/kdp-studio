@@ -85,6 +85,12 @@ def cover_path(book_dir: Path, manifest: Manifest) -> Path:
     return book_dir / COVER_PDF
 
 
+def interior_pages(manifest: Manifest) -> int:
+    """Strony wnętrza jak przy grzbiecie okładki: z `interior.pdf`, a bez niego z układu."""
+    interior = manifest.interior
+    return manifest.layout.pages_in_book if interior is None else interior.pages
+
+
 def file_sha(path: Path) -> str | None:
     return sha256_file(path) if path.is_file() else None
 
