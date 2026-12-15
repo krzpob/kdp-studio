@@ -6,6 +6,7 @@ import json
 import re
 from collections import deque
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
@@ -27,9 +28,15 @@ from kdp_studio.pipeline.manifest import (
     Manifest,
     ManifestPage,
     sha256_bytes,
+    sha256_file,
 )
 from kdp_studio.pipeline.output import IDEAS_FILE, LOG_FILE, REJECTED_DIR
-from kdp_studio.pipeline.published import interior_reminder, title_warnings
+from kdp_studio.pipeline.published import (
+    cover_path,
+    interior_pages,
+    interior_reminder,
+    title_warnings,
+)
 from kdp_studio.services.common import open_book
 from kdp_studio.services.errors import DataError
 
@@ -153,6 +160,128 @@ def wizard_steps(manifest: Manifest, interior_pdf: bool = True) -> list[WizardSt
 def current_step(steps: list[WizardStep]) -> WizardStep | None:
     """Pierwszy niezrobiony krok; None, gdy książka jest gotowa (A+ to osobny krok)."""
     return next((step for step in steps if step.status == "todo"), None)
+
+
+@dataclass(frozen=True)
+class KdpFile:
+    """Plik do wgrania w KDP (FR-25, #156): `interior.pdf` albo `cover.pdf`."""
+
+    path: Path | None  # None: pliku nie da się teraz pobrać, powód jest w `blocked`
+    file_name: str  # nazwa pobranego pliku, np. `<katalog książki>_interior.pdf`
+    blocked: str | None
+    warnings: list[str] = field(default_factory=list)  # plik da się pobrać, ale uwaga
+
+
+@dataclass(frozen=True)
+class KdpFiles:
+    interior: KdpFile
+    cover: KdpFile
+
+
+BUSY_FILE = "trwa krok tej książki, plik może być w połowie zapisu: pobierzesz go po kroku"
+
+
+def kdp_files(book: Path, manifest: Manifest, *, running: bool = False) -> KdpFiles:
+    """Gotowe pliki do KDP i dlaczego któregoś nie ma. Jak `book_state()`: nic nie zapisuje
+    i nie bierze blokady. `running` to krok, o którym wie wołający, a blokady (`BookLock`)
+    jeszcze nie widać; w trakcie kroku oba pliki są niedostępne."""
+    busy = running or _busy(book)
+    return KdpFiles(
+        interior=_interior_file(book, manifest, busy), cover=_cover_file(book, manifest, busy)
+    )
+
+
+def download_name(book: Path, file: str) -> str:
+    """`<katalog>_<plik>`: w Pobranych nie ma kilku `interior.pdf`. Tylko litery, cyfry i `._-`."""
+    stem = re.sub(r"[^A-Za-z0-9._-]", "_", book.name).lstrip(".") or "ksiazka"
+    return f"{stem}_{file}"
+
+
+def _interior_file(book: Path, manifest: Manifest, busy: bool) -> KdpFile:
+    name = download_name(book, INTERIOR_FILE)
+    info = manifest.interior
+    path = book / (INTERIOR_FILE if info is None else info.file)
+
+    def blocked(reason: str) -> KdpFile:
+        return KdpFile(path=None, file_name=name, blocked=reason)
+
+    if busy:
+        return blocked(BUSY_FILE)
+    if info is None:
+        if not manifest.input.copyright_owner:
+            return blocked(
+                f"książka bez właściciela praw autorskich (sprzed FR-23) nie ma {INTERIOR_FILE}: "
+                "złóż wnętrze w Canvie według canva.md"
+            )
+        return blocked(f"brak {INTERIOR_FILE}: złóż książkę")
+    if not path.is_file():
+        return blocked(f"brak pliku {info.file}: złóż książkę ponownie")
+    sha = _sha(path)
+    if sha != info.sha256:
+        return blocked(
+            f"{info.file} różni się od zapisanego przy składaniu (zmieniony albo uszkodzony): "
+            "złóż książkę ponownie"
+        )
+    warnings = []
+    if any(page.status != "ok" for page in [*manifest.pages, *manifest.front_matter.pages()]):
+        warnings.append(
+            "strony zmieniły się po złożeniu książki: złóż ją ponownie, zanim wgrasz "
+            f"{INTERIOR_FILE} do KDP"
+        )
+    published = manifest.published
+    if published is not None and published.interior_sha256 not in (None, sha):
+        warnings.append(_not_published(INTERIOR_FILE, published.asin))
+    return KdpFile(path=path, file_name=name, blocked=None, warnings=warnings)
+
+
+def _cover_file(book: Path, manifest: Manifest, busy: bool) -> KdpFile:
+    path = cover_path(book, manifest)
+    name = download_name(book, path.name)
+
+    def blocked(reason: str) -> KdpFile:
+        return KdpFile(path=None, file_name=name, blocked=reason)
+
+    cover = manifest.cover
+    if busy:
+        return blocked(BUSY_FILE)
+    if cover is None:
+        return blocked("brak okładki: zrób okładkę")
+    if cover.status == "failed":
+        return blocked("okładka nie powstała: zrób ją od nowa")
+    if not path.is_file():
+        return blocked(f"brak pliku {path.name}: zrób okładkę od nowa")
+    pages, book_pages = cover.geometry.get("pages_in_book"), interior_pages(manifest)
+    if pages != book_pages:
+        return blocked(
+            f"okładka jest dla {pages} stron, książka ma {book_pages}: zrób okładkę od nowa"
+        )
+    warnings = []
+    if cover.status == "qa_failed":
+        why = "" if cover.qa is None or cover.qa.passed else f" ({cover.qa.summary()})"
+        warnings.append(f"okładka nie przeszła QA{why}: obejrzyj ją przed wgraniem do KDP")
+    published = manifest.published
+    if published is not None and published.cover_sha256 not in (None, _sha(path)):
+        warnings.append(_not_published(path.name, published.asin))
+    return KdpFile(path=path, file_name=name, blocked=None, warnings=warnings)
+
+
+def _not_published(file: str, asin: str) -> str:
+    return (
+        f"{file} różni się od wgranego do KDP przy publikacji (ASIN {asin}): "
+        "to nie jest opublikowana wersja"
+    )
+
+
+def _sha(path: Path) -> str:
+    """Suma pliku; ta sama wersja pliku (czas zmiany i rozmiar) nie jest czytana ponownie,
+    bo UI pyta o nią przy każdym odświeżeniu strony."""
+    stat = path.stat()
+    return _cached_sha(str(path), stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=32)
+def _cached_sha(path: str, mtime_ns: int, size: int) -> str:
+    return sha256_file(Path(path))
 
 
 def book_names(output_dir: Path) -> list[str]:

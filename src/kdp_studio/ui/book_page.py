@@ -32,11 +32,13 @@ from kdp_studio.services.state import (
     WizardKey,
     book_names,
     book_state,
+    kdp_files,
     recent_events,
 )
 from kdp_studio.ui.aplus_tab import aplus_box, preview, texts_editor
 from kdp_studio.ui.book_limit import LIMIT_KEY, LIMIT_LABEL, current_limit, limit_editor
 from kdp_studio.ui.cover_tab import COVER, cover_box, cover_details, cover_summary
+from kdp_studio.ui.downloads import download_buttons
 from kdp_studio.ui.front_tab import front_boxes
 from kdp_studio.ui.ideas_tab import IDEAS_TAB, ideas_tab, metadata_editor
 from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, plain
@@ -60,6 +62,7 @@ METADATA_TAB = "Metadane i opis"
 PAGE_PX = 800  # z zapasem na widok pełnoekranowy miniatury
 COVER_PX = 2000
 LOG_EVENTS = 200
+COVER_DOWNLOAD = "cover_tab_"  # przedrostek klucza przycisku pobrania na karcie „Okładka”
 # Kreator (UI-6): karta, którą otwiera „Popraw” i „Powtórz” po kroku.
 FIX_TABS: dict[WizardKey, str] = {
     "ideas": IDEAS_TAB,
@@ -189,6 +192,8 @@ def _header(state: BookState, running: bool) -> None:
             limit_editor(state, state.busy or running)
         published_header(state, state.busy or running)  # FR-28 (UI-8)
         copy_button(state, state.busy or running)  # FR-29
+    # #156: gotowe pliki do KDP, zawsze pod ręką
+    download_buttons(kdp_files(state.path, state.manifest, running=running))
     published_result(state)
     copy_box(state, state.busy or running)
     for line in state.ideas_errors:
@@ -297,6 +302,9 @@ def _front_pages(state: BookState, busy: bool) -> None:
 def _cover(state: BookState, busy: bool) -> None:
     cover_box(COVER, state, "**Nowa okładka**", busy)  # UI-7: opcje, plan i koszt
     cover_summary(state)
+    if state.manifest.cover is not None:  # #156
+        ready = kdp_files(state.path, state.manifest, running=busy)
+        download_buttons(ready, COVER_DOWNLOAD, ("cover",))
     cover_details(state)  # UI-7a: miniaturka, szerokość i kolory tytułu, paleta
     files = None if state.manifest.cover is None else state.manifest.cover.files
     if files is None:

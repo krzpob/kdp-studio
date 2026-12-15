@@ -25,9 +25,11 @@ from kdp_studio.services.state import (
     WizardKey,
     WizardStep,
     current_step,
+    kdp_files,
     wizard_steps,
 )
 from kdp_studio.ui.cover_tab import FREE, cover_box
+from kdp_studio.ui.downloads import download_buttons
 from kdp_studio.ui.ideas_tab import REDO_SELECT_KEY
 from kdp_studio.ui.labels import Label, badge, plain
 from kdp_studio.ui.redo import PAGES, RedoKind, image_options, plan_box
@@ -40,6 +42,7 @@ FIX_KEY = "wizard_fix"
 REPEAT_KEY = "wizard_repeat"
 FINALIZE_KEY = "wizard_finalize"
 DONE_KEY = "wizard_done"  # komunikat o gotowej książce
+DOWNLOAD_PREFIX = "wizard_"  # `wizard_interior_download`, `wizard_cover_download`
 _REDO_KEY = "wizard_redo"  # (książka, krok): „Powtórz” kroku, który jest już zrobiony
 
 TITLES: dict[WizardKey, str] = {
@@ -91,10 +94,13 @@ def wizard(state: BookState, run: StepRun | None, running: bool, busy: bool) -> 
         if redo is not None and redo[0] == str(state.path):
             _step_box(state, redo[1], busy, redo=True)
         elif current is None:
-            st.container(key=DONE_KEY).success(
-                "Książka jest gotowa: strony, interior.pdf i okładka (jeśli była w "
-                "parametrach). A+ Content zrobisz na karcie „A+ Content”."
-            )
+            with st.container(key=DONE_KEY):
+                st.success(
+                    "Książka jest gotowa: strony, interior.pdf i okładka (jeśli była w "
+                    "parametrach). A+ Content zrobisz na karcie „A+ Content”."
+                )
+                files = kdp_files(state.path, state.manifest, running=busy)
+                download_buttons(files, DOWNLOAD_PREFIX)  # #156
         else:
             _step_box(state, current.key, busy, redo=False)
 

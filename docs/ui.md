@@ -53,6 +53,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-8 ✅ | Opublikowana książka (FR-28): przycisk „Opublikowano” z formularzem ASIN i ISBN, znacznik „w sprzedaży”, blokady tytułu, podtytułu, okładki i druku na stronach UI; po usłudze i poleceniu `published` (PR #145) | #119 | tak (`published`) |
 | UI-9 ✅ | Kopia na inny rynek (FR-29): przycisk na stronie książki, wybór rynku o innym języku, plan z kosztem, po kroku przejście do kopii (PR #147) | #140 | tak (`market-copy`) |
 | UI-10 | Bohaterowie (FR-27) i własne sceny (FR-26) w formularzu nowej książki, z biblioteką bohaterów do serii | #149 | tak (krok pomysłów) |
+| Pobieranie ✅ | Przyciski „Pobierz wnętrze (PDF)” i „Pobierz okładkę (PDF)”: nagłówek książki, ramka gotowej książki w kreatorze, karta „Okładka”; gotowość liczy usługa `state.kdp_files()` | #156 | nie |
 
 ### UI-2: podgląd książki (zrobione)
 
@@ -167,6 +168,17 @@ Część GUI zgłoszenia #137 (FR-15, „Okładka pod miniaturkę”, punkt 5), 
 - **Przebieg kroku należy do katalogu kopii**, nie oryginału. W karcie przeglądarki, która go uruchomiła, strona oryginału pokazuje do końca kroku sam postęp, a potem otwiera kopię z wynikiem. Błąd zostaje na stronie oryginału do zamknięcia.
 - **Strona kopii** podaje pod nagłówkiem, z jakiej książki i rynku powstała (sekcja `source`).
 - **Klucze widżetów (NFR-14):** `market_copy_open`, `market_copy_market`, a w ramce `market_copy` jak w UI-4: `market_copy_plan`, `market_copy_cost`, `market_copy_confirm`, `market_copy_cancel`.
+
+### Pobieranie gotowych plików (zrobione, #156)
+
+Główny wynik pracy, `interior.pdf` (FR-22) i `cover.pdf` (FR-15), da się pobrać z przeglądarki, bez szukania katalogu książki na dysku (w SaaS pliki leżą w magazynie obiektów i innej drogi nie ma).
+
+- **Miejsca:** nagłówek strony książki (zawsze), ramka „Książka jest gotowa” kreatora i karta „Okładka” (sama okładka, gdy książka ją ma).
+- **Gotowość liczy usługa** `services/state.kdp_files()` (bez blokady, jak `book_state()`): ścieżka, nazwa pobranego pliku i powód blokady albo ostrzeżenia. Wnętrze: jest `interior.pdf` i jego SHA-256 zgadza się z `manifest.interior.sha256`; strona zmieniona po złożeniu to ostrzeżenie. Okładka: `cover.status` `ok` albo `qa_failed` (z ostrzeżeniem), jest `cover.pdf`, a grzbiet pasuje do liczby stron wnętrza (jak przy `cover`: z `manifest.interior`, bez niego z układu). W trakcie kroku (krok tej karty albo blokada innego uruchomienia) oba są nieaktywne. Nieaktywny przycisk podaje powód w podpowiedzi i w podpisie pod przyciskami.
+- **Nazwy plików:** `<katalog książki>_interior.pdf` i `<katalog książki>_cover.pdf`, tylko litery, cyfry i `._-`.
+- **Opublikowana książka (FR-28):** pobieranie działa; plik inny niż zapisany przy publikacji (`published.interior_sha256`, `cover_sha256`) to ostrzeżenie, że to nie jest wersja wgrana do KDP.
+- **Jak działa:** plik czyta dopiero kliknięcie (`st.download_button` z funkcją jako `data`, `on_click="ignore"`), więc odświeżenie strony nie ładuje PDF-a i nie przerywa trwającego kroku. Suma pliku jest zapamiętana według czasu zmiany i rozmiaru.
+- **Klucze widżetów (NFR-14):** `interior_download`, `cover_download` (nagłówek), `wizard_interior_download`, `wizard_cover_download` (ramka `wizard_done`), `cover_tab_cover_download` (karta „Okładka”). Scenariusza `@ui` nie ma: Selenium nie sprawdzi pobrania bez ustawień katalogu pobierania w Chrome; przyciski sprawdza AppTest (`tests/test_ui_downloads.py`), a usługę `tests/test_kdp_files.py`.
 
 ### UI-10: bohaterowie i własne sceny w nowej książce (plan, #149)
 
