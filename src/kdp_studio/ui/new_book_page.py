@@ -4,6 +4,7 @@ Kontrole i plan woła strona w swoim procesie (`check_new_book()`, `new_book_pla
 wywołań API i bez zapisu, a błędy FR-02 (`--pages: …`) pokazuje pod polami, których dotyczą.
 Dopiero „Potwierdź” zapisuje plik parametrów (zasada 2 z docs/ui.md) i uruchamia krok
 pomysłów w osobnym procesie. Po nim strona książki prowadzi dalej (kreator, `wizard.py`).
+Bohaterowie (FR-27) i własne sceny (FR-26) to osobne sekcje formularza (`story_form.py`, UI-10).
 """
 
 from __future__ import annotations
@@ -32,6 +33,16 @@ from kdp_studio.ui.labels import plain, printing
 from kdp_studio.ui.launch import UiArgs
 from kdp_studio.ui.redo import NoteProgress, RedoKind, show_plan
 from kdp_studio.ui.step_panel import step_panel, step_runner
+from kdp_studio.ui.story_form import (
+    Story,
+    character_files,
+    character_rows,
+    characters_section,
+    scene_count,
+    scenes_on,
+    scenes_section,
+    story,
+)
 
 BOOK_FILES_DIR = "ksiazki"  # obok katalogu książek, jak w przykładach FR-20
 
@@ -72,6 +83,8 @@ FLAGS = {
     "market": "--market",
     "copyright_owner": "--copyright-owner",
     "max_cost": "--max-cost",
+    "characters": "--character",  # UI-10: sekcja „Bohaterowie”
+    "scenes": "--scenes",  # UI-10: tabela scen; numer sceny to numer wiersza
 }
 
 
@@ -114,10 +127,10 @@ def new_book_page(args: UiArgs, book: st.Page, books: st.Page) -> None:
         "słowa kluczowe i opis. Po nim przejrzysz pomysły, zanim zapłacisz za grafiki."
     )
     _defaults(config)
-    values = _values(args)
-    asked = st.session_state.get(_ASKED) == _fingerprint(values)
-    checked = _check(config, values) if asked else Checked()
-    _form(config, checked)
+    values, extras = _values(args)
+    asked = st.session_state.get(_ASKED) == _fingerprint(values, extras)
+    checked = _check(config, values, extras) if asked else Checked()
+    _form(config, checked, args)
     for line in checked.general:
         st.error(plain(line))
     if not asked:
@@ -153,7 +166,11 @@ def _files_dir(args: UiArgs) -> Path:
 
 
 def _defaults(config: AppConfig) -> None:
-    """Wartości startowe pól z settings.yaml; wiek i styl nie mają domyślnych."""
+    """Wartości startowe pól z settings.yaml; wiek i styl nie mają domyślnych. Liczba stron
+    zostaje w sesji także wtedy, gdy przy własnych scenach pola nie widać."""
+    pages = FIELDS["pages"]
+    if pages in st.session_state:
+        st.session_state[pages] = st.session_state[pages]
     d = settings_defaults(config)
     starting = {
         "theme": "",
@@ -175,18 +192,21 @@ def _get(name: str) -> object:
     return st.session_state.get(FIELDS[name])
 
 
-def _values(args: UiArgs) -> BookInput:
-    """Wartości formularza jako częściowe wejście (FR-20); puste pole to „nie podano”."""
+def _values(args: UiArgs) -> tuple[BookInput, Story]:
+    """Wartości formularza jako częściowe wejście (FR-20); puste pole to „nie podano”.
+    Przy własnych scenach liczbę stron wyznaczają sceny (FR-26). Drugi element to bohaterowie
+    i sceny z ich błędami: z błędem nie trafiają do wejścia."""
     theme = str(_get("theme") or "").strip()
     owner = str(_get("copyright_owner") or "").strip()
     limit = _get("max_cost")
-    return BookInput.model_validate(
+    extras = story()
+    values = BookInput.model_validate(
         {
             "theme": theme or None,
             "age": _get("age"),
             "style": _get("style"),
             "format": _get("format"),
-            "pages": _get("pages"),
+            "pages": None if scenes_on() else _get("pages"),
             "market": _get("market"),
             "single_sided": _get("single_sided"),
             "copyright_owner": owner or None,
@@ -194,36 +214,49 @@ def _values(args: UiArgs) -> BookInput:
             "max_cost": limit,
             "front_matter": SectionInput(enabled=bool(_get("front_matter"))),
             "cover": CoverInput(enabled=bool(_get("cover"))),
+            "characters": extras.characters,
+            "scenes": extras.scenes,
             "output_dir": str(args.output_dir),
         }
     )
+    return values, extras
 
 
-def _fingerprint(values: BookInput) -> str:
-    return json.dumps(values.model_dump(mode="json"), sort_keys=True)
+def _fingerprint(values: BookInput, extras: Story) -> str:
+    """Odcisk wszystkich pól, także bohaterów i scen z błędem, których nie ma w `values`."""
+    return json.dumps([values.model_dump(mode="json"), extras.raw], sort_keys=True)
 
 
 def _ask(args: UiArgs) -> None:
     """Wartości z chwili kliknięcia: pole zatwierdzone tuż przed nim już je zmieniło."""
-    st.session_state[_ASKED] = _fingerprint(_values(args))
+    st.session_state[_ASKED] = _fingerprint(*_values(args))
 
 
-def _check(config: AppConfig, values: BookInput) -> Checked:
-    """Kontrole kroku 1 i plan, bez wywołań API i bez zapisu; błędy przypisane do pól."""
+def _check(config: AppConfig, values: BookInput, extras: Story) -> Checked:
+    """Kontrole kroku 1 i plan, bez wywołań API i bez zapisu; błędy przypisane do pól.
+    Błąd bohaterów albo scen (`parse_characters()`, `parse_scenes()`) nie daje planu, ale
+    usługa i tak sprawdza resztę formularza, żeby wszystkie błędy były widać naraz."""
     progress = NoteProgress()
     request = NewBookRequest(values=values)
+    checked = Checked()
+    for section, lines in extras.errors.items():
+        checked.fields.setdefault(section, []).extend(lines)
+    plan: StepPlan | None
     try:
         plan = new_book_plan(config, request, progress)
     except AppError as e:
-        checked = Checked(notes=progress.lines)
         for line in e.errors:
             name = _field_of(line)
             if name is None:
                 checked.general.append(line)
             else:
                 checked.fields.setdefault(name, []).append(line)
-        return checked
-    return Checked(notes=progress.lines, plan=plan, target=Path(plan.book))
+        plan = None
+    checked.notes = progress.lines
+    if plan is not None and not extras.errors:
+        checked.plan = plan
+        checked.target = Path(plan.book)
+    return checked
 
 
 def _field_of(error: str) -> str | None:
@@ -238,7 +271,7 @@ def _errors(checked: Checked, name: str) -> None:
         st.error(plain(line), icon=":material/error:")
 
 
-def _form(config: AppConfig, checked: Checked) -> None:
+def _form(config: AppConfig, checked: Checked, args: UiArgs) -> None:
     """Pola formularza; opisy profili pod wyborem, błędy pod polem, którego dotyczą."""
     with st.container(border=True, key=FORM_KEY):
         st.text_input(
@@ -248,6 +281,7 @@ def _form(config: AppConfig, checked: Checked) -> None:
             help="Po polsku albo po angielsku; z tematu model wymyśli sceny wszystkich stron.",
         )
         _errors(checked, "theme")
+        characters_section(args.output_dir, checked.fields.get("characters", []))
         left, right = st.columns(2)
         with left:
             _profile("Wiek", "age", {k: (p.name, p.description) for k, p in config.ages.items()})
@@ -263,13 +297,21 @@ def _form(config: AppConfig, checked: Checked) -> None:
             )
             _errors(checked, "format")
         with right:
-            st.number_input(
-                "Liczba stron z grafikami",
-                min_value=PAGES_MIN,
-                max_value=PAGES_MAX,
-                step=1,
-                key=FIELDS["pages"],
-            )
+            if scenes_on():  # FR-26: tyle stron, ile scen
+                st.number_input(
+                    "Liczba stron z grafikami",
+                    value=scene_count(),
+                    disabled=True,
+                    help="Przy własnych scenach liczba stron to liczba scen.",
+                )
+            else:
+                st.number_input(
+                    "Liczba stron z grafikami",
+                    min_value=PAGES_MIN,
+                    max_value=PAGES_MAX,
+                    step=1,
+                    key=FIELDS["pages"],
+                )
             _errors(checked, "pages")
             markets = config.markets.markets
             st.selectbox(
@@ -297,6 +339,8 @@ def _form(config: AppConfig, checked: Checked) -> None:
                 help="Wszystkie kroki tej książki razem (FR-10).",
             )
             _errors(checked, "max_cost")
+        cast = [row["name"] or f"character {n}" for n, row in enumerate(character_rows(), 1)]
+        scenes_section(cast, checked.fields.get("scenes", []))
         st.toggle(
             "Strony wstępne z grafiką (strona 1 i instrukcja)",
             key=FIELDS["front_matter"],
@@ -335,10 +379,10 @@ def _start(args: UiArgs, target: Path) -> None:
     ścieżka z pliku wskazywałaby ten sam katalog inną drogą (`ksiazki/../output`), a pod
     nią UI szuka przebiegu kroku. Pole zmienione tuż przed kliknięciem chowa plan i nic
     nie startuje: płatny krok tylko dla wartości z pokazanego planu."""
-    values = _values(args)
-    if st.session_state.get(_ASKED) != _fingerprint(values):
+    values, extras = _values(args)
+    if st.session_state.get(_ASKED) != _fingerprint(values, extras) or extras.errors:
         return
-    path = write_book_file(_files_dir(args) / f"{target.name}.yaml", values)
+    path = write_book_file(_files_dir(args) / f"{target.name}.yaml", values, character_files())
     request = NewBookRequest(values=BookInput(output_dir=values.output_dir), config_file=path)
     step_runner().start(target, "new-book", request)
     st.session_state[_TARGET] = str(target)

@@ -229,12 +229,19 @@ def load_scenes(path: Path, source: str = "--scenes") -> list[UserScene]:
     """Plik scen: lista YAML (albo JSON) w UTF-8 (FR-26). `source` to flaga albo klucz pliku
     parametrów, z którego pochodzi ścieżka."""
     try:
-        data = yaml.safe_load(path.read_bytes().decode("utf-8"))
+        raw = path.read_bytes()
     except OSError as e:
         raise BookInputError([f"{source}: nie można odczytać {path}: {e.strerror}"]) from e
+    return read_scenes(raw, path.name)
+
+
+def read_scenes(raw: bytes, name: str) -> list[UserScene]:
+    """Treść pliku scen o nazwie `name` (jak `load_scenes()`), np. wgranego w UI."""
+    try:
+        data = yaml.safe_load(raw.decode("utf-8"))
     except (UnicodeDecodeError, yaml.YAMLError) as e:
-        raise BookInputError([f"{path.name}: to nie jest poprawny YAML w UTF-8 ({e})"]) from e
-    return parse_scenes(data, path.name)
+        raise BookInputError([f"{name}: to nie jest poprawny YAML w UTF-8 ({e})"]) from e
+    return parse_scenes(data, name)
 
 
 _HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$")
@@ -275,17 +282,33 @@ def load_character(path: Path, source: str = "--character") -> Character:
     """Plik bohatera w UTF-8 (FR-27): YAML albo JSON z polami look, name i personality,
     a każdy inny plik (np. `.md`) z takimi nagłówkami."""
     try:
-        text = path.read_bytes().decode("utf-8")
-        if path.suffix.lower() not in CHARACTER_YAML:
-            return _character(_character_sections(text, path.name), path.name)
-        data = yaml.safe_load(text)
+        raw = path.read_bytes()
     except OSError as e:
         raise BookInputError([f"{source}: nie można odczytać {path}: {e.strerror}"]) from e
+    return parse_character(raw, path.name)
+
+
+def parse_character(raw: bytes, name: str) -> Character:
+    """Treść pliku bohatera o nazwie `name` (jak `load_character()`), np. wgranego w UI;
+    rozszerzenie nazwy mówi, czy to YAML, czy tekst z nagłówkami."""
+    try:
+        text = raw.decode("utf-8")
+        if Path(name).suffix.lower() not in CHARACTER_YAML:
+            return _character(_character_sections(text, name), name)
+        data = yaml.safe_load(text)
     except UnicodeDecodeError as e:
-        raise BookInputError([f"{path.name}: to nie jest plik w UTF-8 ({e})"]) from e
+        raise BookInputError([f"{name}: to nie jest plik w UTF-8 ({e})"]) from e
     except yaml.YAMLError as e:
-        raise BookInputError([f"{path.name}: to nie jest poprawny YAML ({e})"]) from e
-    return _character(data, path.name)
+        raise BookInputError([f"{name}: to nie jest poprawny YAML ({e})"]) from e
+    return _character(data, name)
+
+
+def character_text(character: Character) -> str:
+    """Plik bohatera z nagłówkami `# Look`, `# Name` i `# Personality`, który
+    `load_character()` wczyta z powrotem (biblioteka bohaterów do serii, UI-10)."""
+    parts = [("Look", character.look), ("Name", character.name)]
+    parts.append(("Personality", character.personality))
+    return "\n".join(f"# {heading}\n{text}\n" for heading, text in parts if text)
 
 
 def parse_characters(data: Any, label: str, base: Path) -> list[Character]:

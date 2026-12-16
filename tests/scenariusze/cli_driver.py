@@ -137,6 +137,15 @@ def _is_copy(book: Path) -> bool:
     return path.is_file() and json.loads(path.read_text(encoding="utf-8"))["source"] is not None
 
 
+def ideas_with_name(name: str) -> dict[str, Any]:
+    """Pomysły z bohaterem na każdej stronie. Model łamie tu zakaz imion w scenach, więc imię
+    musi usunąć program (FR-27)."""
+    response = llm_ideas_response(300)
+    for page in response["pages"]:
+        page.update(scene=f"{name}: {page['scene']}", cast=[name])
+    return response
+
+
 class CliDriver:
     def __init__(self, capsys: pytest.CaptureFixture[str], fakes: Fakes) -> None:
         self._capsys = capsys
@@ -162,11 +171,7 @@ class CliDriver:
         return self._run(*args, "--age", "przedszkole", "--style", "kawaii")
 
     def new_book_with_character(self, theme: str, pages: int, name: str, look: str) -> Result:
-        # Model łamie tu zakaz imion w scenach, więc imię musi usunąć program.
-        response = llm_ideas_response(300)
-        for page in response["pages"]:
-            page.update(scene=f"{name}: {page['scene']}", cast=[name])
-        self._fakes.answer("_LLMIdeas", response)
+        self._fakes.answer("_LLMIdeas", ideas_with_name(name))
         path = Path("bohater.md")
         path.write_text(f"# Look\n{look}\n\n# Name\n{name}\n", encoding="utf-8")
         args = ["generate", "--theme", theme, "--pages", str(pages), "--character", f"@{path}"]
