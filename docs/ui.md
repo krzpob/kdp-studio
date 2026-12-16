@@ -54,6 +54,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-9 ✅ | Kopia na inny rynek (FR-29): przycisk na stronie książki, wybór rynku o innym języku, plan z kosztem, po kroku przejście do kopii (PR #147) | #140 | tak (`market-copy`) |
 | UI-10 ✅ | Bohaterowie (FR-27) i własne sceny (FR-26) w formularzu nowej książki, z biblioteką bohaterów do serii (PR #161) | #149 | tak (krok pomysłów) |
 | Pobieranie ✅ | Przyciski „Pobierz wnętrze (PDF)” i „Pobierz okładkę (PDF)”: nagłówek książki, ramka gotowej książki w kreatorze, karta „Okładka”; gotowość liczy usługa `state.kdp_files()` | #156 | nie |
+| UI-11 | Dodawanie stron (FR-32): ramka „Dodaj strony” nad galerią, liczba stron albo nowe sceny, plan ze skutkami (margines, okładka, cena), krok `pages`, potem kreator wraca do grafik | #162 | tak (pomysły z modelu, gdy rezerwa nie wystarczy) |
 
 ### UI-2: podgląd książki (zrobione)
 
@@ -199,6 +200,14 @@ Przed tym etapem książkę z bohaterami (FR-27) albo z własnymi scenami (FR-26
 - **Klucze widżetów (NFR-14):** sekcja `new_characters` z wierszami `new_character_<n>_look`, `new_character_<n>_name`, `new_character_<n>_personality`, `new_character_<n>_remove`, `new_character_<n>_save` (zapis do biblioteki; przy innym pliku `new_character_<n>_overwrite_confirm` i `new_character_<n>_keep`), przyciski `new_character_add`, wgranie `new_character_upload`, lista `new_character_library`; sceny `new_scenes_on` (przełącznik), tabela `new_scenes`, `new_scenes_upload`. Pole `new_pages` jest tylko przy scenach od modelu. Bohaterowie w nagłówku książki: `book_characters`.
 - **Scenariusze `@ui`:** `bohaterowie.feature` (sterownik wpisuje wygląd i imię w pola) i `wlasne-sceny.feature` (sterownik wgrywa plik scen, bo siatka tabeli jest na `canvas`; edycję tabeli sprawdzają testy `AppTest`). `FileFakes` dostaje odpowiedź `_LLMUserScenes` przygotowaną z góry dla znanych scen (`user_scenes_answer()` w `tests/conftest.py`).
 - **Jak działa:** sekcje są w `ui/story_form.py`. Pola są w stanie sesji, a `story()` składa z nich bohaterów i sceny także w wywołaniach zwrotnych przycisków, przed narysowaniem pól. Tabela scen to `DataFrame` z typami kolumn (pusta lista nie ma typów i nie przyjęłaby tekstu); wiersze to dane startowe z poprawkami ze stanu tabeli (`scene_rows()`), a wyłączenie przełącznika albo wgranie pliku przenosi poprawki do danych startowych i czyści stan tabeli, bo niewidoczna tabela traci stan. Testy: `tests/test_ui_story.py` (AppTest, także wgrania plików i edycja tabeli) i część UI-10 w `tests/test_wizard.py` (bez Streamlita).
+
+### UI-11: dodawanie stron (plan, #162)
+
+Książka ma stałą liczbę stron od kroku pomysłów, więc po obejrzeniu grafik nie da się jej powiększyć bez zaczynania od nowa. Zachowanie, ograniczenia i skutki opisuje FR-32 w `requirements.md`; tu tylko strona UI.
+
+- **Ramka „Dodaj strony”** (`add_pages`) nad galerią, zwinięta, bez niej dla książki opublikowanej i w trakcie kroku. Pole liczby nowych stron `add_pages_count` (od 1, górna granica z limitów FR-32 policzona przez usługę). Dla książki z własnymi scenami (FR-26) zamiast pola tabela nowych scen `add_pages_scenes` i wgranie pliku `add_pages_upload`, z tymi samymi funkcjami i błędami pod sekcją co w UI-10.
+- **Plan:** `redo.plan_box()` z rodzajem `ADD_PAGES` (klucze `add_pages_plan`, `add_pages_confirm`); plan z `add_pages_plan()` w procesie UI, bez zapisu. Pod planem lista skutków z usługi (margines przy grzbiecie, okładka do zrobienia od nowa, cena, A+, kopie na inne rynki). Plan bez wywołań API (same pomysły z rezerwy) potwierdza się jak darmowy krok („Potwierdź: … bez kosztu”, `RedoKind.free`).
+- **Po kroku:** `STEPS` dostaje `pages`; po wyniku kreator pokazuje krok grafik jako bieżący (`wizard_steps()`, strony `pending`), a „Dalej” prowadzi do jego planu.
 
 **Kryterium wyjścia etapu 4 roadmapy:** po UI-6 książkę od tematu do `interior.pdf` i `cover.pdf` da się zrobić bez terminala (spełnione, #93). UI-7 dokłada resztę poleceń (spełnione, #94).
 

@@ -45,6 +45,7 @@ Stan na 17.11.2026. ✅ zrobione, 🟡 częściowo, ⬜ do zrobienia, ↪ zastą
 | FR-29 | ✅ | #147 | Poza MVP. Zgłoszenie: #140. Kopia gotowej książki na rynek o innym języku (`kdp-studio market-copy`): wnętrze, grafiki okładki i A+ z oryginału, tytuł, podtytuł i słowa kluczowe pisane od nowa pod rynek, opis KDP i teksty A+ tłumaczone, teksty rysowane przez program renderowane od nowa. W UI etap UI-9: przycisk „Kopia na inny rynek” na stronie książki. |
 | FR-30 | ⬜ | | Poza MVP. Zgłoszenie: #152. Rodzaj książki „dot markers” (`--book-type dot-markers`): jeden duży, prosty obiekt na stronie, a kropki do stemplowania markerami dorysowuje program w zamkniętych polach przy `finalize`. Tylko style `kawaii` i `basic`, wiek `maluchy` (nowy profil, 1–3 lata) i `przedszkole`. |
 | FR-31 | ⬜ | | Poza MVP. Zgłoszenie: #157. Plakietka z wiekiem na przodzie okładki, gdy podtytuł byłby nieczytelny w miniaturze (zamiast podtytułu; konkurencja na amazon.com nie ma podtytułów na okładkach): dwie linie („FOR KIDS” / „6-8” albo „AGES” / „6-8”) w chmurce, gwiazdce wieloramiennej albo kółku, rysowane przez program (FR-15). |
+| FR-32 | ⬜ | | Poza MVP. Zgłoszenie: #162. Dodawanie stron do istniejącej książki (`kdp-studio pages <książka> --add N`, w UI ramka „Dodaj strony”, etap UI-11): pomysły najpierw z rezerwy, brakujące od modelu z przeglądem, nowe strony `pending` do zwykłego kroku `images`; plan pokazuje skutki (margines przy grzbiecie, okładka, cena, A+). Odmowa dla opublikowanej książki i przy przejściu przez 100 grafik. |
 | Profile (§7) | ✅ | #3, #15, #22 | |
 
 **Wymagania pozafunkcjonalne**
@@ -1913,6 +1914,47 @@ Zakres z profilu wieku (`age_range`), zawsze ze zwykłym łącznikiem (#154). Pr
 **Poza zakresem:** inne plakietki (liczba stron, „single-sided”), plakietka na grzbiecie i w A+.
 
 **Do sprawdzenia po pierwszej książce:** czy KDP przyjmuje okładkę bez podtytułu (`badge`); przy odrzuceniu domyślnym wariantem staje się `badge_small_subtitle`, a wynik trafia tutaj.
+
+### ⬜ FR-32: Dodawanie stron po wygenerowaniu pomysłów i grafik (poza MVP)
+
+Zgłoszenie: #162. Pomysł z 16.12.2026. Liczba stron (`pages`) jest dziś stałą cechą książki: należy do `BOOK_KEYS`, więc każdy krok porównuje ją z manifestem (FR-20), a żadne polecenie jej nie zmienia. Kto po obejrzeniu grafik chce kilka stron więcej (np. żeby książka była grubsza albo cena lepiej wyglądała przy liczbie stron), musi dziś zaczynać od nowa i płacić za wszystkie grafiki jeszcze raz. FR-32 dodaje strony do istniejącej książki, a płaci się tylko za nowe grafiki (i ewentualnie za nowe pomysły).
+
+**Polecenie.** `kdp-studio pages <katalog-książki> --add N` albo `--pages M` (docelowa liczba grafik, większa od obecnej; obie flagi naraz to kod 1), z `--plan [--json]` jak inne kroki (FR-10, #90), `--max-cost`, `--log-level`. Usługa `services/pages.py` (`add_pages()`, `add_pages_plan()`, D11), krok `pages` w procesie UI (UI-3). Polecenie tylko przygotowuje strony: dopisuje pomysły i pozycje w manifeście, a grafiki robi potem zwykły krok `images` (FR-17). `generate` nie dostaje tej opcji.
+
+**Skąd pomysły.**
+1. Najpierw rezerwa (FR-03: `pages + ceil(pages × reserve_ratio)` pomysłów, przy `reserve_ratio` 0.2 i 30 stronach 6 w rezerwie), czyli pomysły nieprzypisane do stron i nieodrzucone przez QA, w kolejności z `ideas.json`, z wyjątkiem pomysłów z chronioną nazwą (FR-21, `protected_last()`). To nic nie kosztuje.
+2. Brakujące pomysły dorabia model: `IdeaGenerator.generate_more()` z podpowiedziami z `redo_hints()` (wartości tagów, które w książce są już przy limicie, i brakujące sceny z kilkoma postaciami, FR-03b), potem przegląd tylko nowych pomysłów (`IdeaReviewer`, FR-03a), tak jak `ideas --redo`. Te same reguły promptu (`profile_prompt()`: chronione nazwy FR-21, bohaterowie FR-27).
+3. Na koniec rezerwa jest uzupełniana do pełnego zapasu dla nowej liczby stron, w tym samym wywołaniu co punkt 2 (gdy model i tak jest wołany) albo jednym osobnym wywołaniem (gdy rezerwa wystarczyła na strony, ale spadła poniżej zapasu). Bez `review_ideas` przegląd jest pomijany jak w kroku 1.
+4. Różnorodność (FR-03b) i pokrycie słów kluczowych (`keyword_support()`) są mierzone dla nowej listy stron; przekroczenia to ostrzeżenia, a program nie zmienia stron, które mają już grafikę.
+
+Nowe pomysły dostają kolejne id (`idea_37`, …), istniejące id się nie zmieniają. Metadane (tytuł, podtytuł, opis, słowa kluczowe) zostają bez zmian; nowe słowa kluczowe to dalej `kdp-studio keywords`.
+
+**Książka z własnymi scenami (FR-26).** Pomysły modelu nie mogą stać się stronami takiej książki, więc `--add` i `--pages` dają kod 1 z podpowiedzią. Nowe strony daje `--add-scenes <plik>` (format `--scenes`, `load_scenes()`): jedno wywołanie tłumaczące nowe sceny (schemat bez metadanych, reguły `SCENES_RULES`), sceny ze źródłem `user` dopisane jako nowe strony w kolejności z pliku. Chronione nazwy i bohaterowie w scenach jak w FR-26 i FR-27, przed API. Uzupełnienie rezerwy jak wyżej (`RESERVE_STYLE`). `manifest.input.scenes` dostaje nowe sceny na końcu.
+
+**Manifest i pliki.** Pod blokadą książki (`book_session()`):
+- `ideas.json`: nowe pomysły i ślad przeglądu (`review`), koszt wywołań w `add_ideas_cost()`;
+- `manifest.input.pages` = nowa liczba grafik, `layout` przeliczony (`pages_in_book`, `margin_in`, FR-02, FR-06, FR-22), nowe strony na końcu ze statusem `pending` i przypisanym `idea_id`, prompty z `PromptBuilder` (blok stylu identyczny jak na starych stronach, więc ich `prompt_sha256` się nie zmienia), status książki z `update_status()` (`partial`);
+- log `pages_added` (liczba przed i po, źródła pomysłów, koszt).
+Plik parametrów FR-20, z którego powstała książka, nie jest zmieniany: kolejne kroki z `--config-file` porównują `pages` z manifestem, więc ten jeden klucz przy porównaniu (`book_mismatch()`) wygrywa manifest, z ostrzeżeniem, że plik ma starą liczbę.
+
+**Skutki, które plan pokazuje przed potwierdzeniem** (kod liczy je z nowego `layout`, bez API):
+- **margines przy grzbiecie:** gdy `pages_in_book` przechodzi próg tabeli KDP (§7.4, np. 150 → 151), zmienia się `margin_in` i hash obróbki, więc `finalize` przeliczy wszystkie strony (bez kosztu, dłużej); poniżej progu stare strony zostają bez zmian;
+- **okładka (FR-15):** nieaktualna, bo zmienia się szerokość grzbietu (i od `spine_text_min_pages` tekst na grzbiecie). Plan podaje koszt nowej okładki; kolorowany przód jest użyty ponownie, jeśli jego strona i prompt się nie zmieniły. `finalize` i `book_state()` ostrzegają o nieaktualnej okładce jak dziś przy zmianie trybu druku;
+- **wnętrze (FR-22):** `interior.pdf` jest kasowany przy dodaniu stron (nie zgadza się z książką) i powstaje w `finalize`, gdy wszystkie strony są `ok`;
+- **cena (FR-16):** nowa cena minimalna i tantiemy, z ostrzeżeniem, gdy książka przechodzi próg ceny płaskiej (110 stron, AU 108);
+- **opis i A+ (FR-24):** fakty z liczbą grafik w `description.html` i w nakładce A+ przelicza `finalize` i ponowny krok `aplus` (grafiki A+ bez modelu, teksty bez zmian);
+- **kopie na inne rynki (FR-29):** kopie są osobnymi książkami i się nie zmieniają; plan wymienia je z informacją, że strony trzeba dodać w każdej osobno.
+
+**Ograniczenia (kod 1 przed API, także w planie):**
+- książka opublikowana (FR-28): odmowa (bez `--force`), bo w KDP zmiana liczby stron to nowe wydanie, a nie poprawka; komunikat podpowiada nową książkę albo kopię;
+- krok w toku albo zajęta książka (`BookBusyError`);
+- `pages_in_book` po dodaniu powyżej limitu formatu (`max_pages_in_book`, §7.3) albo tabeli marginesów (§7.4), FR-02; limit `--pages` z FR-02 (200 grafik) obowiązuje tak samo;
+- przejście przez 100 grafik: nazwy stron mają wtedy trzy cyfry (`page_name()`, `page_07` → `page_007`), więc wszystkie pliki starych stron musiałyby zmienić nazwy. W tej wersji odmowa z kodem 1; zmiana nazw to osobne zgłoszenie, jeśli będzie potrzebne;
+- limit kosztu książki (FR-10, #128) jak w innych krokach; plan bez wywołań (sama rezerwa) jest bezpłatny.
+
+**UI (FR-25, etap UI-11, [`ui.md`](ui.md)).** Na stronie książki, nad galerią, ramka „Dodaj strony” (klucz `add_pages`): pole liczby nowych stron (`add_pages_count`) albo, dla książki z własnymi scenami, tabela i wgranie pliku scen jak w UI-10 (`add_pages_scenes`, `add_pages_upload`), „Pokaż plan i koszt” (`redo.plan_box()`, plan z `add_pages_plan()` w procesie UI) i „Potwierdź”, który startuje krok `pages`. Plan wymienia skutki z listy wyżej. Po kroku kreator (`wizard_steps()`) pokazuje jako bieżący krok grafik, bo nowe strony są `pending`. Ramki nie ma dla książki opublikowanej. Scenariusz NFR-14 `dodawanie-stron.feature` (`@cli @uslugi @ui`): rezerwa bez wywołania modelu, dopisanie pomysłów przez model, odmowa dla opublikowanej książki i przy przejściu przez 100 grafik.
+
+**Poza zakresem:** usuwanie stron (z pomysłem wracającym do rezerwy i przenumerowaniem plików), zmiana kolejności stron i wstawianie stron w środek; zmiana nazw plików przy przejściu przez 100 grafik.
 
 ## 7. Profile (konfiguracja YAML)
 
