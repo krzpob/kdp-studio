@@ -1,5 +1,5 @@
 # language: pl
-@FR-26 @FR-17 @cli
+@FR-26 @FR-17 @FR-25 @cli @ui
 Funkcja: Książka z własnych scen
   Autor opowiadań sam opisuje sceny. Program ich nie wymyśla: tłumaczy je do promptów
   i rysuje po jednej na stronę, w kolejności z pliku.

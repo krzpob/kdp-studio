@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -460,14 +461,21 @@ def new_book_plan(config: AppConfig, request: NewBookRequest, progress: Progress
     model = settings.models.text
     limit = cost_limit(config, book.resolved.input.max_cost, [model])
     estimator = Estimator(settings.api_pricing, settings.cost_estimate)
-    items = [
-        PlanItem(
+    if book.spec.scenes:  # FR-26: model tłumaczy sceny użytkownika, a nie wymyśla nowych
+        scenes = plural(len(book.spec.scenes), "własna scena", "własne sceny", "własnych scen")
+        first = PlanItem(
+            name="tłumaczenie scen",
+            reason=f"{scenes}, zapas dla QA, metadane i opis",
+            calls=[estimator.call("text", model, 1, DEFAULT_MAX_ATTEMPTS)],
+        )
+    else:
+        first = PlanItem(
             name="pomysły",
             reason=f"{plural(book.spec.pages, 'strona', 'strony', 'stron')} z zapasem, "
             "metadane i opis",
             calls=[estimator.call("text", model, 1, DEFAULT_MAX_ATTEMPTS)],
         )
-    ]
+    items = [first]
     if book.review:
         # Ocena, potem do DEFAULT_MAX_TOPUPS rund (nowe pomysły i ich ocena) i wyrównanie.
         top = 1 + 2 * DEFAULT_MAX_TOPUPS + 1
@@ -494,14 +502,24 @@ def new_book_plan(config: AppConfig, request: NewBookRequest, progress: Progress
 # --- Plik parametrów z formularza UI (FR-20) ------------------------------------------------------
 
 
-def write_book_file(path: Path, values: BookInput) -> Path:
+def write_book_file(
+    path: Path, values: BookInput, character_files: Sequence[Path | None] = ()
+) -> Path:
     """Plik parametrów książki (FR-20) z wartości formularza, atomowo. Ścieżki zapisuje
-    względem katalogu pliku, jak w pliku pisanym ręcznie; `load_book_file()` je odtworzy."""
+    względem katalogu pliku, jak w pliku pisanym ręcznie; `load_book_file()` je odtworzy.
+    `character_files[i]` to plik z biblioteki bohaterów (UI-10), z którego pochodzi bohater
+    `i`: plik parametrów wskazuje go wtedy jako `file:` zamiast powtarzać opis."""
     data = values.model_dump(mode="json", exclude_none=True)
     base = path.resolve().parent
+
+    def relative(target: str | Path) -> str:
+        return Path(os.path.relpath(Path(target).resolve(), base)).as_posix()
+
     if values.output_dir is not None:
-        data["output_dir"] = Path(os.path.relpath(Path(values.output_dir).resolve(), base))
-        data["output_dir"] = data["output_dir"].as_posix()
+        data["output_dir"] = relative(values.output_dir)
+    for number, file in enumerate(character_files):
+        if file is not None and number < len(data.get("characters", [])):
+            data["characters"][number] = {"file": relative(file)}
     text = yaml.safe_dump(data, allow_unicode=True, sort_keys=False)
     write_bytes_atomic(path, text.encode("utf-8"))
     return path

@@ -1,4 +1,5 @@
-"""FR-25, UI-6: stan kroków kreatora z plików książki i plik parametrów z formularza (FR-20)."""
+"""FR-25, UI-6 i UI-10: stan kroków kreatora z plików książki i plik parametrów z formularza
+(FR-20), także z bohaterami (FR-27) i własnymi scenami (FR-26)."""
 
 from __future__ import annotations
 
@@ -7,8 +8,18 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kdp_studio.book_input import BookInput, CoverInput, SectionInput, load_book_file
+from kdp_studio.book_input import (
+    BookInput,
+    BookInputError,
+    CoverInput,
+    SectionInput,
+    character_text,
+    load_book_file,
+    load_character,
+    read_scenes,
+)
 from kdp_studio.cli import ExitCode, main
+from kdp_studio.models import Character
 from kdp_studio.pipeline.interior import INTERIOR_FILE
 from kdp_studio.pipeline.manifest import CoverInfo, Manifest
 from kdp_studio.services.common import open_book, read_config
@@ -25,6 +36,7 @@ from tests.test_cli import BOOK_DIR, fake_text_provider  # noqa: F401  (autouse)
 
 IDEAS = ["ideas", "--theme", "Dinozaury", "--age", "przedszkole", "--style", "kawaii"]
 FINALIZE = ["finalize", str(BOOK_DIR)]
+LOOK = "a small ginger kitten with a blue scarf"
 
 
 def _steps(manifest: Manifest, interior_pdf: bool = True) -> dict[str, str]:
@@ -167,3 +179,55 @@ def test_book_file_round_trip() -> None:
     assert manifest.input.theme == "Kotki w kuchni" and manifest.input.max_cost == 2.5
     assert manifest.input.config_file is not None
     assert Path(manifest.input.config_file.path) == path
+
+
+# --- UI-10: pliki bohaterów i scen, odnośniki do biblioteki, plan własnych scen ---------------
+
+
+def test_character_file_round_trip(tmp_path: Path) -> None:
+    character = Character(look=LOOK, name="Feliks", personality="curious and brave")
+    path = tmp_path / "feliks.md"
+    path.write_text(character_text(character), encoding="utf-8")
+    assert path.read_text(encoding="utf-8").startswith("# Look\n")
+    assert load_character(path) == character
+    path.write_text(character_text(Character(look=LOOK)), encoding="utf-8")
+    assert "# Name" not in path.read_text(encoding="utf-8")
+    assert load_character(path) == Character(look=LOOK)
+
+
+def test_scenes_from_bytes_report_the_file_name() -> None:
+    raw = yaml.safe_dump([{"title": "Las", "scene": "Lisek w lesie"}]).encode()
+    assert read_scenes(raw, "sceny.yaml")[0].title == "Las"
+    with pytest.raises(BookInputError, match=r"sceny\.yaml: scena 1"):
+        read_scenes(yaml.safe_dump([{"title": "Las"}]).encode(), "sceny.yaml")
+
+
+def test_book_file_points_to_library_characters(tmp_path: Path) -> None:
+    library = tmp_path / "postacie"
+    library.mkdir()
+    file = library / "feliks.md"
+    feliks = Character(look=LOOK, name="Feliks")
+    file.write_text(character_text(feliks), encoding="utf-8")
+    other = Character(look="a tall grey owl")
+    values = _form_input().model_copy(update={"characters": [feliks, other]})
+    path = write_book_file(tmp_path / "ksiazki" / "lisy.yaml", values, [file, None])
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert data["characters"] == [{"file": "../postacie/feliks.md"}, {"look": "a tall grey owl"}]
+    assert load_book_file(path).input.characters == [feliks, other]
+
+
+def test_plan_for_own_scenes_translates_them() -> None:
+    scenes = read_scenes(
+        yaml.safe_dump([{"title": f"S{i}", "scene": f"Scena {i}"} for i in range(1, 25)]).encode(),
+        "sceny.yaml",
+    )
+    values = _form_input().model_copy(update={"scenes": scenes, "pages": None})
+    plan = new_book_plan(read_config(), NewBookRequest(values=values), RecordedProgress())
+    assert plan.items[0].name == "tłumaczenie scen"
+    assert "24 własne sceny" in plan.items[0].reason
+
+
+def _form_input() -> BookInput:
+    return BookInput(
+        theme="Lisy", age="przedszkole", style="kawaii", pages=24, output_dir=str(Path("output"))
+    )

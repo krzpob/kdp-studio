@@ -1,8 +1,8 @@
 """Sterownik UI (NFR-14, FR-25): klika w `kdp-studio ui` przez Selenium.
 
-Akcje, których UI jeszcze nie ma (książka z własnych scen albo z bohaterem, tryb ścisły),
-dziedziczy ze sterownika CLI, tak jak sterownik usług. Stan książki też czyta z plików jak
-on: to wynik akcji, a nie część strony. Nowa akcja w UI to kolejna metoda nadpisana tutaj.
+Akcje, których UI jeszcze nie ma (tryb ścisły), dziedziczy ze sterownika CLI, tak jak
+sterownik usług. Stan książki też czyta z plików jak on: to wynik akcji, a nie część strony.
+Nowa akcja w UI to kolejna metoda nadpisana tutaj.
 
 Elementy strony wskazują klucze widżetów (klasa `st-key-<klucz>`) i role ARIA, nigdy klasy
 generowane przez Streamlita ani położenie na stronie.
@@ -15,8 +15,10 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
+import yaml
 from selenium import webdriver
 from selenium.common.exceptions import (
     ElementClickInterceptedException,
@@ -59,14 +61,16 @@ from kdp_studio.ui.ideas_tab import (
     SAVED,
 )
 from kdp_studio.ui.labels import STEP_DONE, STEP_ERRORS, STEP_PARTIAL
-from kdp_studio.ui.new_book_page import CHECK_KEY, CONFIRM_KEY, FIELDS
+from kdp_studio.ui.new_book_page import CHECK_KEY, CONFIRM_KEY, FIELDS, FORM_KEY
 from kdp_studio.ui.price_tab import MARKETS_KEY, market_key
 from kdp_studio.ui.published import force_key
 from kdp_studio.ui.redo import PAGES
 from kdp_studio.ui.step_panel import CLOSE_KEY, FINALIZE_KEY, OUTCOME_KEY, PANEL_KEY
+from kdp_studio.ui.story_form import ADD_KEY, SCENES_ON, SCENES_UPLOAD, SECTION_KEY, row_key
 from kdp_studio.ui.wizard import COVER, DONE_KEY, FRONT, IMAGES
 from kdp_studio.ui.wizard import FINALIZE_KEY as WIZARD_FINALIZE_KEY
-from tests.scenariusze.cli_driver import CliDriver, new_ideas_response
+from tests.conftest import user_scenes_answer
+from tests.scenariusze.cli_driver import CliDriver, ideas_with_name, new_ideas_response
 from tests.scenariusze.driver import IdeasPlan, Plan, Price, Result
 from tests.scenariusze.fakes import Fakes
 
@@ -133,14 +137,50 @@ class UiDriver(CliDriver):
         """UI-6: formularz, plan i pomysły, potem kreator krok po kroku do gotowej książki."""
         if strict:  # formularz nie ma trybu ścisłego
             return super().new_book(theme, pages, max_cost=max_cost, strict=strict)
+        self._new_book_form(theme)
+        self._number(FIELDS["pages"], str(pages))
+        if max_cost is not None:
+            self._number(FIELDS["max_cost"], max_cost)
+        return self._create_book()
+
+    def new_book_from_scenes(self, theme: str, scenes: list[str]) -> Result:
+        """UI-10: przełącznik „Mam własne sceny” i plik scen; tabelę (siatka na `canvas`)
+        sprawdzają testy AppTest."""
+        path = Path("sceny.yaml").resolve()
+        data = [{"title": f"Scena {i}", "scene": scene} for i, scene in enumerate(scenes, 1)]
+        path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+        numbered = [{"number": i, "scene": s, "elements": []} for i, s in enumerate(scenes, 1)]
+        self._fakes.answer("_LLMUserScenes", user_scenes_answer(numbered))
+        self._new_book_form(theme)
+        self._toggle(_css(SCENES_ON), on=True)
+        self._find(f"{_css(SCENES_UPLOAD)} input[type=file]").send_keys(str(path))
+        self._wait(lambda: "Wczytano sceny" in self._text(_css(FORM_KEY)) or None, "sceny z pliku")
+        return self._create_book()
+
+    def new_book_with_character(self, theme: str, pages: int, name: str, look: str) -> Result:
+        """UI-10: sekcja „Bohaterowie”, wygląd i imię wpisane w pola."""
+        self._fakes.answer("_LLMIdeas", ideas_with_name(name))
+        self._new_book_form(theme)
+        self._number(FIELDS["pages"], str(pages))
+        section = _css(SECTION_KEY)
+        if self._find(f"{section} details").get_attribute("open") is None:
+            self._click(f"{section} summary")
+        self._click(f"{_css(ADD_KEY)} button")
+        self._replace_text(self._find(f"{_css(row_key(1, 'look'))} textarea"), look)
+        self._replace_text(self._find(f"{_css(row_key(1, 'name'))} input"), name)
+        self._find(f"{_css(row_key(1, 'name'))} input").send_keys(Keys.ENTER)
+        return self._create_book()
+
+    def _new_book_form(self, theme: str) -> None:
+        """Formularz nowej książki z tematem i profilami jak w sterowniku CLI."""
         self._browser.get(self._url)
         self._click(f"{_css(NEW_BOOK_KEY)} a")
         self._replace_text(self._find(f"{_css(FIELDS['theme'])} input"), theme)
         self._profile("age", "przedszkole")
         self._profile("style", "kawaii")
-        self._number(FIELDS["pages"], str(pages))
-        if max_cost is not None:
-            self._number(FIELDS["max_cost"], max_cost)
+
+    def _create_book(self) -> Result:
+        """Plan, potwierdzenie i kreator krok po kroku do gotowej książki."""
         self._click(f"{_css(CHECK_KEY)} button")
         self._click(f"{_css(CONFIRM_KEY)} button")
         outputs = []

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from kdp_studio.characters import cast_ids
 from kdp_studio.models import BookIdeas
 from kdp_studio.pipeline.aplus_preview import PREVIEW_FILE
 from kdp_studio.pipeline.book import LOCK_FILE
@@ -55,6 +56,7 @@ from kdp_studio.validation import plural
 BOOK_PARAM = "book"
 BOOK_KEY = "book_choice"
 TABS_KEY = "book_tabs"
+CHARACTERS_KEY = "book_characters"  # UI-10: bohaterowie w nagłówku, tylko do odczytu
 FINALIZE_TAB, PRICE_TAB = "Składanie", "Cena"
 PAGES_TAB, APLUS_TAB = "Strony", "A+ Content"
 FRONT_TAB, COVER_TAB = "Strony wstępne", "Okładka"
@@ -170,6 +172,7 @@ def _header(state: BookState, running: bool) -> None:
     theme = plain(f"{state.path.name} · temat: {manifest.input.theme}")
     st.markdown(f"{badge(BOOK_STATUS[manifest.status])} {theme}")
     source_caption(state)  # FR-29
+    _characters(state)  # FR-27, UI-10
     if state.busy and not running:
         st.info(
             "Na tej książce pracuje teraz inne uruchomienie KDP Studio. Odśwież stronę później. "
@@ -201,6 +204,24 @@ def _header(state: BookState, running: bool) -> None:
     if state.warnings:
         with st.expander(f"Błędy i ostrzeżenia: {len(state.warnings)}", expanded=True):
             st.markdown("\n".join(f"- {plain(line)}" for line in state.warnings))
+
+
+def _characters(state: BookState) -> None:
+    """Bohaterowie książki tylko do odczytu: po utworzeniu książki się ich nie zmienia,
+    jak w `ideas --redo` (FR-27)."""
+    characters = state.manifest.input.characters or []
+    if not characters:
+        return
+    with st.container(key=CHARACTERS_KEY), st.expander(f"Bohaterowie ({len(characters)})"):
+        for cast_id, character in zip(cast_ids(characters), characters, strict=True):
+            line = f"**{plain(cast_id)}**: {plain(character.look)}"
+            if character.personality:
+                line += f" · {plain(character.personality)}"
+            st.markdown(line)
+        st.caption(
+            "Wygląd trafia do promptów grafik, imię i charakter tylko do tekstów. Bohaterów "
+            "książki już nie zmienisz: nową obsadę daje nowa książka."
+        )
 
 
 # --- Obrazy ----------------------------------------------------------------------------------

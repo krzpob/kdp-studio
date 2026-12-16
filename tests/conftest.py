@@ -129,6 +129,12 @@ def llm_ideas_response(count: int, **book: Any) -> dict[str, Any]:
 def user_scenes_response(system: str, user: str) -> dict[str, Any]:
     """Odpowiedź `_LLMUserScenes` (FR-26): „tłumaczenie” każdej sceny z promptu i zapas."""
     scenes = [json.loads(line) for line in user.splitlines() if line.startswith('{"number"')]
+    return user_scenes_answer(scenes)
+
+
+def user_scenes_answer(scenes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Odpowiedź `_LLMUserScenes` dla scen `{"number", "scene", "elements"}` znanych z góry,
+    np. zapisana w pliku dostawcy `fake` dla UI (NFR-14)."""
     base = llm_ideas_response(60)
     return {
         "book": base["book"],

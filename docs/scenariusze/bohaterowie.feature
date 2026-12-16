@@ -1,5 +1,5 @@
 # language: pl
-@FR-27 @FR-04 @cli
+@FR-27 @FR-04 @FR-25 @cli @ui
 Funkcja: Książka z bohaterem
   Użytkownik opisuje bohatera. Wygląd jest taki sam w opisie każdej grafiki, a imię zna tylko
   model, który wymyśla sceny, bo model obrazu mógłby napisać je na stronie.

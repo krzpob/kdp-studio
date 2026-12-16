@@ -72,6 +72,12 @@ ignore_missing_imports = true
 module = ["fontTools", "fontTools.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# pandas (zależność Streamlita) nie ma znacznika py.typed; tabela scen w UI-10 to DataFrame,
+# bo pusta lista nie ma typów kolumn.
+module = ["pandas", "pandas.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # NFR-14: scenariusze @ui (Selenium) biegną osobno: `uv run pytest -m ui`.
