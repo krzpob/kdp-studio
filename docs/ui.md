@@ -54,7 +54,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-9 ✅ | Kopia na inny rynek (FR-29): przycisk na stronie książki, wybór rynku o innym języku, plan z kosztem, po kroku przejście do kopii (PR #147) | #140 | tak (`market-copy`) |
 | UI-10 ✅ | Bohaterowie (FR-27) i własne sceny (FR-26) w formularzu nowej książki, z biblioteką bohaterów do serii (PR #161) | #149 | tak (krok pomysłów) |
 | Pobieranie ✅ | Przyciski „Pobierz wnętrze (PDF)” i „Pobierz okładkę (PDF)”: nagłówek książki, ramka gotowej książki w kreatorze, karta „Okładka”; gotowość liczy usługa `state.kdp_files()` | #156 | nie |
-| UI-11 ✅ | Dodawanie stron (FR-32): ramka „Dodaj strony” nad galerią, liczba stron albo nowe sceny, plan ze skutkami (margines, okładka, cena), krok `pages`, potem kreator wraca do grafik | #162 | tak (pomysły z modelu, gdy rezerwa nie wystarczy) |
+| UI-11 ✅ | Dodawanie stron (FR-32): ramka „Dodaj strony” nad galerią, liczba stron albo nowe sceny, plan ze skutkami (margines, okładka, cena), krok `pages`, potem kreator wraca do grafik (PR #164) | #162 | tak (pomysły z modelu, gdy rezerwa nie wystarczy) |
 
 ### UI-2: podgląd książki (zrobione)
 
