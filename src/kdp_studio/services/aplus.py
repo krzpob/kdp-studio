@@ -171,7 +171,7 @@ def _prepare(config: AppConfig, request: AplusRequest, progress: Progress) -> _P
     quality = image_quality(config, section.image_quality)
     writer = open_book(request.book)
     manifest = writer.manifest
-    check_book_file(resolved, manifest)
+    check_book_file(resolved, manifest, progress)
     blockers = aplus_blockers(request.book, manifest)
     if blockers:
         raise DataError(blockers)

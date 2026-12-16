@@ -119,13 +119,17 @@ class _Setup:
 
 
 def _setup(
-    config: AppConfig, request: ImagesRequest, resolved: Resolved, manifest: Manifest
+    config: AppConfig,
+    request: ImagesRequest,
+    resolved: Resolved,
+    manifest: Manifest,
+    progress: Progress | None = None,
 ) -> _Setup:
     """Kontrole bez wywołań API, wspólne dla kroku i planu."""
     inp = resolved.input
     workers = concurrency(config, inp.concurrency)
     quality = image_quality(config, inp.image_quality)
-    check_book_file(resolved, manifest)
+    check_book_file(resolved, manifest, progress)
     return _Setup(workers, quality, bool(inp.qa), redo_pages(request.redo, manifest))
 
 
@@ -156,7 +160,7 @@ def images_book(
         progress.info(f"Plik parametrów książki: {resolved.file.path}")
     level = check_log_level(config, resolved.input.log_level)
     writer = open_book(request.book)
-    setup = _setup(config, request, resolved, writer.manifest)
+    setup = _setup(config, request, resolved, writer.manifest, progress)
     images, vision = image_providers(
         config,
         writer.manifest.input.format,

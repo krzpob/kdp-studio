@@ -15,6 +15,7 @@ from kdp_studio.book_input import (
     LoadedFile,
     Resolved,
     book_mismatch,
+    grown_book_notes,
     load_book_file,
     resolve_input,
 )
@@ -32,6 +33,7 @@ from kdp_studio.pipeline.book import BookError, BookLock, load_ideas, lock_pid
 from kdp_studio.pipeline.manifest import Manifest, ManifestError, ManifestLayout, ManifestWriter
 from kdp_studio.pipeline.postprocess import PageGeometry, page_margin_in
 from kdp_studio.services.errors import AppError, BookBusyError, DataError
+from kdp_studio.services.progress import Progress, warn
 
 _log = logging.getLogger(__name__)
 
@@ -64,12 +66,17 @@ def load_file(path: Path | None) -> LoadedFile | None:
         raise DataError(e.errors) from e
 
 
-def check_book_file(resolved: Resolved, manifest: Manifest) -> None:
-    """W krokach z katalogiem plik musi opisywać tę samą książkę co manifest (FR-20)."""
+def check_book_file(
+    resolved: Resolved, manifest: Manifest, progress: Progress | None = None
+) -> None:
+    """W krokach z katalogiem plik musi opisywać tę samą książkę co manifest (FR-20). Plik
+    sprzed dodania stron (FR-32) przechodzi z ostrzeżeniem w `progress`."""
     if resolved.file is not None:
         problems = book_mismatch(resolved.file, manifest.input)
         if problems:
             raise DataError(problems)
+        if progress is not None:
+            warn(progress, grown_book_notes(resolved.file, manifest.input))
 
 
 IMAGE_QUALITIES: tuple[str, ...] = get_args(ImageQuality)

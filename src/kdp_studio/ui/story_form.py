@@ -354,10 +354,23 @@ def _row(number: int, directory: Path) -> None:
 # --- Własne sceny ------------------------------------------------------------------------------
 
 
-def scene_rows() -> list[dict[str, Any]]:
+@dataclass(frozen=True)
+class SceneKeys:
+    """Klucze tabeli scen: formularz nowej książki (UI-10) albo nowe strony (UI-11)."""
+
+    table: str  # `st.data_editor`
+    upload: str  # `st.file_uploader`
+    data: str  # wiersze bez poprawek z bieżącej tabeli
+    notes: str  # (rodzaj, tekst) po wgraniu pliku
+
+
+NEW_SCENES = SceneKeys(SCENES_TABLE, SCENES_UPLOAD, _SCENES_DATA, _SCENES_NOTES)
+
+
+def scene_rows(keys: SceneKeys = NEW_SCENES) -> list[dict[str, Any]]:
     """Wiersze tabeli scen: dane startowe z poprawkami, dodanymi i usuniętymi wierszami."""
-    rows = [dict(row) for row in st.session_state.get(_SCENES_DATA, [])]
-    state = st.session_state.get(SCENES_TABLE)
+    rows = [dict(row) for row in st.session_state.get(keys.data, [])]
+    state = st.session_state.get(keys.table)
     if not isinstance(state, dict):
         return rows
     for index, edits in (state.get("edited_rows") or {}).items():
@@ -401,33 +414,39 @@ def _table_rows(scenes: list[UserScene]) -> list[dict[str, Any]]:
     ]
 
 
-def _fold() -> None:
+def fold_scenes(keys: SceneKeys = NEW_SCENES) -> None:
     """Poprawki z tabeli trafiają do danych startowych, a stan tabeli znika: tabela, której
-    nie widać, traci stan, a po powrocie przełącznika sceny mają zostać."""
-    st.session_state[_SCENES_DATA] = scene_rows()
-    st.session_state.pop(SCENES_TABLE, None)
+    nie widać, traci stan, a po powrocie sceny mają zostać."""
+    st.session_state[keys.data] = scene_rows(keys)
+    st.session_state.pop(keys.table, None)
+
+
+def clear_scenes(keys: SceneKeys) -> None:
+    """Pusta tabela, np. po starcie kroku z jej scenami."""
+    for key in (keys.data, keys.table, keys.notes):
+        st.session_state.pop(key, None)
 
 
 def _scenes_toggled() -> None:
     st.session_state[_SCENES_NOTES] = []
     if not st.session_state.get(SCENES_ON):  # tabela znika z tej strony
-        _fold()
+        fold_scenes()
 
 
-def _scenes_uploaded() -> None:
+def _scenes_uploaded(keys: SceneKeys) -> None:
     """Plik jak `--scenes` zastępuje tabelę; dalej można ją poprawiać."""
-    file = st.session_state.get(SCENES_UPLOAD)
+    file = st.session_state.get(keys.upload)
     if file is None:
         return
     try:
         scenes = read_scenes(file.getvalue(), file.name)
     except BookInputError as e:
-        st.session_state[_SCENES_NOTES] = [("error", line) for line in e.errors]
+        st.session_state[keys.notes] = [("error", line) for line in e.errors]
         return
-    st.session_state[_SCENES_DATA] = _table_rows(scenes)
-    st.session_state.pop(SCENES_TABLE, None)
+    st.session_state[keys.data] = _table_rows(scenes)
+    st.session_state.pop(keys.table, None)
     count = len(scenes)
-    st.session_state[_SCENES_NOTES] = [("success", f"Wczytano sceny z pliku {file.name}: {count}.")]
+    st.session_state[keys.notes] = [("success", f"Wczytano sceny z pliku {file.name}: {count}.")]
 
 
 def scenes_on() -> bool:
@@ -449,6 +468,11 @@ def scenes_section(cast: list[str], errors: list[str]) -> None:
     )
     if not scenes_on():
         return
+    scenes_table(NEW_SCENES, cast, errors)
+
+
+def scenes_table(keys: SceneKeys, cast: list[str], errors: list[str]) -> None:
+    """Tabela scen, wgranie pliku i błędy pod nimi (UI-10, UI-11)."""
     columns: dict[str, Any] = {
         "title": st.column_config.TextColumn("Tytuł", required=True),
         "scene": st.column_config.TextColumn("Scena", required=True, width="large"),
@@ -458,7 +482,7 @@ def scenes_section(cast: list[str], errors: list[str]) -> None:
         columns["characters"] = st.column_config.MultiselectColumn(
             "Bohaterowie w scenie", options=cast
         )
-    rows = st.session_state.get(_SCENES_DATA, [])
+    rows = st.session_state.get(keys.data, [])
     # Kolumny z typem: pusta tabela bez typów nie przyjmuje tekstu, a ma dać się wypełnić.
     data = pd.DataFrame(
         {
@@ -477,7 +501,7 @@ def scenes_section(cast: list[str], errors: list[str]) -> None:
     )
     st.data_editor(
         data,
-        key=SCENES_TABLE,
+        key=keys.table,
         num_rows="dynamic",
         hide_index=True,
         column_config=columns,
@@ -488,12 +512,13 @@ def scenes_section(cast: list[str], errors: list[str]) -> None:
     st.file_uploader(
         "Wgraj plik scen",
         type=["yaml", "yml", "json"],
-        key=SCENES_UPLOAD,
+        key=keys.upload,
         on_change=_scenes_uploaded,
+        args=(keys,),
         help="Ten sam format co `--scenes`: lista z polami title, scene, elements "
         "i characters. Zastępuje tabelę.",
     )
-    for kind, line in st.session_state.get(_SCENES_NOTES, []):
+    for kind, line in st.session_state.get(keys.notes, []):
         (st.success if kind == "success" else st.error)(plain(line))
     for line in errors:
         st.error(plain(line), icon=":material/error:")

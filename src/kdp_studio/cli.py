@@ -164,6 +164,7 @@ from kdp_studio.services.new_book import (
     new_book_dir,
     new_book_plan,
 )
+from kdp_studio.services.pages import AddPagesRequest, add_pages, add_pages_plan
 from kdp_studio.services.price import (
     MarketPrice,
     PriceRequest,
@@ -225,6 +226,7 @@ STEP_LABELS = {
     "aplus": "A+ Content",
     "keywords": "słowa kluczowe",
     "market-copy": "kopia na inny rynek",
+    "pages": "nowe strony",
 }
 COST_LABELS = {"ideas": "pomysły", "images": "grafiki", "qa": "QA", "aplus": "teksty A+"}
 
@@ -1522,6 +1524,51 @@ def market_copy_command(
     result = market_copy(config, request, PROGRESS, _factory(), _converter)
     if not result.complete:
         raise typer.Exit(ExitCode.PARTIAL)
+
+
+@app.command("pages")
+def pages_command(
+    book: BookArg,
+    add: Annotated[
+        int | None,
+        typer.Option("--add", help="Liczba nowych stron na końcu książki."),
+    ] = None,
+    pages: Annotated[
+        int | None,
+        typer.Option("--pages", help="Docelowa liczba grafik, większa od obecnej (zamiast --add)."),
+    ] = None,
+    add_scenes: Annotated[
+        Path | None,
+        typer.Option(
+            "--add-scenes",
+            help="Plik nowych scen (format --scenes): nowe strony książki z własnymi scenami.",
+        ),
+    ] = None,
+    review_ideas: ReviewOpt = None,
+    max_cost: MaxCostOpt = None,
+    plan: PlanOpt = False,
+    as_json: JsonOpt = False,
+    log_level: LogLevelOpt = None,
+) -> None:
+    """Nowe strony na końcu gotowej książki (FR-32): pomysły najpierw z zapasu, brakujące od
+    modelu tekstowego. Grafiki nowych stron robi potem kdp-studio images."""
+    config = read_config()
+    scenes = None
+    if add_scenes is not None:
+        try:
+            scenes = load_scenes(add_scenes, "--add-scenes")
+        except BookInputError as e:
+            raise _fail(e.errors) from e
+    request = AddPagesRequest(
+        book=book,
+        add=add,
+        pages=pages,
+        scenes=scenes,
+        values=_cli_input(review_ideas=review_ideas, max_cost=max_cost, log_level=log_level),
+    )
+    if _plan_wanted(plan, as_json):
+        _show_plan(add_pages_plan(config, request), as_json)
+    add_pages(config, request, PROGRESS, _factory())
 
 
 # --- Koszt druku, cena minimalna i tantiemy (FR-16) --------------------------------------------

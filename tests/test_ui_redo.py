@@ -95,7 +95,7 @@ def _keys(app: AppTest) -> set[str]:
 
 
 def _expanders(app: AppTest) -> list[str]:
-    return [e.label for e in app.expander]
+    return [e.label for e in app.expander if e.label != "Dodaj strony"]  # UI-11
 
 
 def _files(book: Path) -> dict[str, bytes]:

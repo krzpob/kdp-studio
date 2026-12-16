@@ -45,6 +45,7 @@ MANIFEST_ONLY_KEYS = (
     "overrides",
     "logo_constraints",
     "section_limits",
+    "pages_before_added",
 )
 
 
@@ -584,12 +585,48 @@ def _scenes_diff(scenes: list[UserScene], saved: list[UserScene]) -> str:
     return f"inne niż w książce są sceny {', '.join(changed)}"
 
 
+def _grown(key: str, value: object, saved: object, before: object) -> bool:
+    """Plik sprzed dodania stron (FR-32): mniej grafik albo początek scen książki, ale nie
+    mniej niż przed pierwszym dodaniem (`before`). Książka, która nie rosła, nie ma `before`,
+    więc mniejsza liczba w pliku jest jak dotąd błędem."""
+    if not isinstance(before, int):
+        return False
+    if key == "pages":
+        return isinstance(value, int) and isinstance(saved, int) and before <= value < saved
+    if key == "scenes":
+        return (
+            isinstance(value, list)
+            and isinstance(saved, list)
+            and before <= len(value) < len(saved)
+            and saved[: len(value)] == value
+        )
+    return False
+
+
+def grown_book_notes(file: LoadedFile, manifest_input: BaseModel) -> list[str]:
+    """Ostrzeżenia o pliku parametrów sprzed dodania stron (FR-32): wygrywa manifest."""
+    notes = []
+    for key in ("pages", "scenes"):
+        value, saved = getattr(file.input, key), getattr(manifest_input, key, None)
+        if _grown(key, value, saved, getattr(manifest_input, "pages_before_added", None)):
+            count = len(saved) if isinstance(saved, list) else saved
+            have = len(value) if isinstance(value, list) else value
+            notes.append(
+                f"{file.label}: {key}: plik ma {have}, a książka po dodaniu stron {count}; "
+                "liczy się książka (manifest.json)"
+            )
+    return notes
+
+
 def book_mismatch(file: LoadedFile, manifest_input: BaseModel) -> list[str]:
-    """Klucze opisujące książkę, które w pliku różnią się od `input` w manifeście."""
+    """Klucze opisujące książkę, które w pliku różnią się od `input` w manifeście. Plik sprzed
+    dodania stron (FR-32) nie jest błędem: `grown_book_notes()`."""
     problems = []
     for key in BOOK_KEYS:
         value = getattr(file.input, key)
         saved = getattr(manifest_input, key, None)
+        if _grown(key, value, saved, getattr(manifest_input, "pages_before_added", None)):
+            continue
         if key == "scenes" and value is not None and value != saved:
             problems.append(
                 f"{file.label}: scenes: {_scenes_diff(value, saved or [])}; "

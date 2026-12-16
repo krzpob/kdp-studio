@@ -24,6 +24,7 @@ from tests.conftest import (
     banner_texts_response,
     keyword_entries,
     llm_ideas_response,
+    more_ideas,
     scene_tags,
 )
 from tests.scenariusze.driver import (
@@ -43,6 +44,10 @@ PRICE_LINE = re.compile(
     r"Cena minimalna: (?P<minimum>[\d.]+) (?P=currency)\."
 )
 
+
+# Nowe pomysły od fałszywego modelu tekstu przy dodawaniu stron (FR-32), z zapasem na każdą
+# liczbę stron ze scenariuszy.
+MORE_IDEAS: dict[str, Any] = {"pages": more_ideas(20)}
 
 # Odpowiedź modelu tekstu w kroku A+ (FR-24): nagłówki, kolumny i teksty alternatywne.
 # Nowe słowa kluczowe od fałszywego modelu tekstu (`keywords`).
@@ -252,6 +257,25 @@ class CliDriver:
 
     def mark_published(self, asin: str) -> Result:
         return self._run("published", str(self._book_dir()), "--asin", asin)
+
+    def add_reserve_ideas(self, count: int) -> None:
+        path = self._book_dir() / IDEAS_FILE
+        ideas = json.loads(path.read_text(encoding="utf-8"))
+        first = len(ideas["pages"]) + 1
+        for number, idea in enumerate(more_ideas(count, 500), start=first):
+            ideas["pages"].append({"id": f"idea_{number:02d}", **idea})
+        path.write_text(json.dumps(ideas), encoding="utf-8")
+
+    def add_pages(self, count: int) -> Result:
+        self._fakes.answer("_LLMMoreIdeas", MORE_IDEAS)
+        return self._run("pages", str(self._book_dir()), "--add", str(count))
+
+    def continue_book(self) -> Result:
+        book = str(self._book_dir())
+        result = self._run("images", book)
+        if result.code != ExitCode.OK:
+            return result
+        return self._run("finalize", book)
 
     def market_copy(self, market: str) -> Result:
         return self._run("market-copy", str(self._book_dir()), "--market", market)
