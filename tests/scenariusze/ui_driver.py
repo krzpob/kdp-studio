@@ -36,7 +36,7 @@ from kdp_studio.cli import EXIT_CODES, ExitCode
 from kdp_studio.pipeline.book import find_page
 from kdp_studio.pipeline.plan import CALL_LABELS
 from kdp_studio.services.common import open_book
-from kdp_studio.ui import market_copy, published
+from kdp_studio.ui import add_pages, market_copy, published
 from kdp_studio.ui.aplus_tab import APLUS, LAYOUT_KEY, LAYOUTS, TEXTS_EDIT, TEXTS_SAVE, text_key
 from kdp_studio.ui.book_limit import LIMIT_KEY
 from kdp_studio.ui.book_page import (
@@ -70,7 +70,12 @@ from kdp_studio.ui.story_form import ADD_KEY, SCENES_ON, SCENES_UPLOAD, SECTION_
 from kdp_studio.ui.wizard import COVER, DONE_KEY, FRONT, IMAGES
 from kdp_studio.ui.wizard import FINALIZE_KEY as WIZARD_FINALIZE_KEY
 from tests.conftest import user_scenes_answer
-from tests.scenariusze.cli_driver import CliDriver, ideas_with_name, new_ideas_response
+from tests.scenariusze.cli_driver import (
+    MORE_IDEAS,
+    CliDriver,
+    ideas_with_name,
+    new_ideas_response,
+)
 from tests.scenariusze.driver import IdeasPlan, Plan, Price, Result
 from tests.scenariusze.fakes import Fakes
 
@@ -342,6 +347,48 @@ class UiDriver(CliDriver):
             lambda: (self._now(f"{box} input").get_attribute("value") or "") == text or None,
             f"{box}: {text}",
         )
+
+    def add_pages(self, count: int) -> Result:
+        """UI-11: ramka „Dodaj strony” nad galerią, liczba stron, plan i potwierdzenie. Ramki
+        nie ma dla opublikowanej książki, a pole nie przyjmie więcej stron, niż pozwala
+        FR-32: UI mówi to zamiast błędu danych."""
+        self._fakes.answer("_LLMMoreIdeas", MORE_IDEAS)
+        self._open_book()
+        self._open_tab(PAGES_TAB)
+        self._close_old_result()
+        self._find(_css(PAGES.item("page_01")))  # galeria już jest na stronie
+        frame = _css(add_pages.FRAME_KEY)
+        if not self._all(frame):
+            return Result(ExitCode.VALIDATION_ERROR, "na stronie nie ma ramki „Dodaj strony”")
+        if self._find(f"{frame} details").get_attribute("open") is None:
+            self._click(f"{frame} summary")
+        top = self._find(f"{_css(add_pages.COUNT_KEY)} input").get_attribute("max")
+        if top is None:
+            raise RuntimeError("pole liczby nowych stron bez górnej granicy")
+        if count > int(top):
+            return Result(
+                ExitCode.VALIDATION_ERROR,
+                f"pole przyjmuje najwyżej {top} stron\n{self._text(frame)}",
+            )
+        self._number(add_pages.COUNT_KEY, str(count))
+        kind = add_pages.ADD_PAGES
+        self._click(f"{_css(kind.key('plan'))} button")
+        self._click(f"{_css(kind.key('confirm'))} button")
+        return self._outcome()
+
+    def continue_book(self) -> Result:
+        """UI-6: kreator od bieżącego kroku (po nowych stronach: grafiki) do gotowej książki."""
+        self._open_book()
+        self._find(f"{_css(TABS_KEY)} [role=tab]")  # panel starego kroku jest przed kartami
+        self._close_old_result()
+        outputs = []
+        while self._next_step():
+            result = self._outcome()
+            outputs.append(result.output)
+            if result.code != ExitCode.OK:
+                return Result(result.code, "\n".join(outputs))
+            self._click(f"{_css(CLOSE_KEY)} button")  # „Dalej”
+        return Result(ExitCode.OK, "\n".join(outputs))
 
     def redo_pages(self, pages: list[int]) -> Result:
         """UI-4: zaznaczone strony w galerii, plan z kosztem, potwierdzenie."""

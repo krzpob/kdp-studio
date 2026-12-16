@@ -36,6 +36,7 @@ from kdp_studio.services.state import (
     kdp_files,
     recent_events,
 )
+from kdp_studio.ui.add_pages import add_pages_box
 from kdp_studio.ui.aplus_tab import aplus_box, preview, texts_editor
 from kdp_studio.ui.book_limit import LIMIT_KEY, LIMIT_LABEL, current_limit, limit_editor
 from kdp_studio.ui.cover_tab import COVER, cover_box, cover_details, cover_summary
@@ -286,6 +287,7 @@ def _idea_lines(page: PageState, ideas: BookIdeas | None) -> list[str]:
 
 
 def _pages(state: BookState, busy: bool) -> None:
+    add_pages_box(state, busy)  # UI-11: nowe strony na końcu książki (FR-32)
     pages_box(state, busy)  # UI-4: zaznaczone strony, plan i koszt, potwierdzenie
     grid = st.grid(min_column_width=260, border=True)
     for page in state.pages:

@@ -59,6 +59,7 @@ STEP_NAMES = {
     "cover": "Okładka",
     "aplus": "A+ Content",
     "market-copy": "Kopia na inny rynek",
+    "pages": "Nowe strony",
 }
 STEP_DONE: Label = ("green", "gotowe")
 STEP_PARTIAL: Label = ("orange", "częściowo")

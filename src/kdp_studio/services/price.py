@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -219,6 +219,19 @@ def _pricing_info(config: AppConfig, manifest: Manifest) -> PricingInfo | None:
     if saved is not None and info.model_copy(update={"created_at": saved.created_at}) == saved:
         return saved
     return info
+
+
+def book_quote(
+    config: AppConfig, manifest: Manifest, images: int | None = None
+) -> MarketPrice | None:
+    """Cena na rynku książki z manifestu, także dla innej liczby grafik `images` (FR-32);
+    None, gdy rynek nie ma cennika."""
+    book = _manifest_book(manifest)
+    if book.market not in config.markets.markets:
+        return None
+    if images is not None:
+        book = replace(book, images=images)
+    return _market_price(config, book.market, book, PriceRequest())
 
 
 def _finished_book(config: AppConfig, request: PriceRequest, target: Path) -> _Book:

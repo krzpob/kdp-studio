@@ -1180,7 +1180,7 @@ def _setup(
     template = None if section.template is None else Path(section.template)
     writer = open_book(book)
     manifest = writer.manifest
-    check_book_file(resolved, manifest)
+    check_book_file(resolved, manifest, progress)
     given = given_limit(resolved, "cover")
     config = config.for_market(manifest.input.market)  # czcionka tytułu rynku (FR-19)
     settings = config.settings

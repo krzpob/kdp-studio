@@ -41,11 +41,13 @@ from kdp_studio.services.ideas import (
 from kdp_studio.services.images import ImagesRequest, images_book, images_plan
 from kdp_studio.services.market_copy import MarketCopyRequest, market_copy
 from kdp_studio.services.new_book import NewBookRequest, new_book
+from kdp_studio.services.pages import AddPagesRequest, add_pages
 from kdp_studio.services.price import PriceRequest, price_book
 from kdp_studio.services.providers import ProviderFactory, set_book_limit
 from kdp_studio.services.published import PublishedRequest, mark_published
 from kdp_studio.services.state import WizardKey, book_state, current_step, wizard_steps
 from tests.scenariusze.cli_driver import (
+    MORE_IDEAS,
     CliDriver,
     aplus_headline,
     aplus_modules,
@@ -103,6 +105,23 @@ WIZARD: dict[WizardKey, Service] = {
 }
 
 
+def _wizard(
+    config: AppConfig, book: Path, progress: RecordedProgress, factory: ProviderFactory
+) -> ExitCode:
+    """Kroki kreatora od bieżącego do gotowej książki (FR-25, UI-6)."""
+    done: set[WizardKey] = set()
+    while True:
+        manifest = open_book(book).manifest
+        step = current_step(wizard_steps(manifest, config.settings.interior.pdf))
+        if step is None:
+            return ExitCode.OK
+        if step.key in done:  # krok skończył się, ale książka nadal na niego czeka
+            return ExitCode.PARTIAL
+        done.add(step.key)
+        if not WIZARD[step.key](config, book, progress, factory).complete:
+            return ExitCode.PARTIAL
+
+
 class ServiceDriver(CliDriver):
     def new_book(
         self, theme: str, pages: int, *, max_cost: str | None = None, strict: bool = False
@@ -126,19 +145,24 @@ class ServiceDriver(CliDriver):
 
         try:
             book = new_book(config, NewBookRequest(values=values), progress, factory).book
-            done: set[WizardKey] = set()
-            while True:
-                manifest = open_book(book).manifest
-                step = current_step(wizard_steps(manifest, config.settings.interior.pdf))
-                if step is None:
-                    return result(ExitCode.OK)
-                if step.key in done:  # krok skończył się, ale książka nadal na niego czeka
-                    return result(ExitCode.PARTIAL)
-                done.add(step.key)
-                if not WIZARD[step.key](config, book, progress, factory).complete:
-                    return result(ExitCode.PARTIAL)
+            return result(_wizard(config, book, progress, factory))
         except AppError as e:
             return result(EXIT_CODES[type(e)], *e.errors)
+
+    def add_pages(self, count: int) -> Result:
+        self._fakes.answer("_LLMMoreIdeas", MORE_IDEAS)
+        request = AddPagesRequest(book=self._book_dir(), add=count)
+        return self._call(lambda c, p: add_pages(c, request, p, cli._factory()))
+
+    def continue_book(self) -> Result:
+        """Jak „Dalej” w kreatorze UI: kroki z `wizard_steps()` do gotowej książki."""
+        config = load_config()
+        progress = RecordedProgress()
+        try:
+            code = _wizard(config, self._book_dir(), progress, cli._factory())
+        except AppError as e:
+            return Result(EXIT_CODES[type(e)], "\n".join(e.errors))
+        return Result(code, "\n".join(progress.infos + progress.warnings))
 
     def redo_pages(self, pages: list[int]) -> Result:
         progress = RecordedProgress()

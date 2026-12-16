@@ -236,6 +236,42 @@ def market_copy_response(**book: Any) -> dict[str, Any]:
 REVIEW_ID = re.compile(r"^(idea_\d+) \|", re.MULTILINE)
 
 
+MORE_COUNT = re.compile(r"Return exactly (\d+) NEW page ideas")
+MORE_SCENES = re.compile(r"exactly (\d+) reserve scenes")
+
+
+def more_ideas(count: int, start: int = 1, subject: str = "dinosaur") -> list[dict[str, Any]]:
+    """`count` nowych pomysłów `_LLMPage` o tytułach „Extra N” od `start` (FR-32, `--redo`)."""
+    return [
+        {
+            "title": f"Extra {subject} {i}",
+            "scene": f"A {subject} number {i} plays with a kite on a hill",
+            "elements": [subject, f"kite{i}"],
+            **scene_tags(subject, characters=2 if i % 2 else 1),
+        }
+        for i in range(start, start + count)
+    ]
+
+
+def more_ideas_response(system: str, user: str) -> dict[str, Any]:
+    """Odpowiedź `_LLMMoreIdeas`: tyle nowych pomysłów, ile prosi prompt, różnych od listy
+    w prompcie (numeracja za liczbą linii listy)."""
+    match = MORE_COUNT.search(user)
+    count = int(match[1]) if match else 1
+    listed = user.count("\n- ")
+    return {"pages": more_ideas(count, listed + 1)}
+
+
+def more_scenes_response(system: str, user: str) -> dict[str, Any]:
+    """Odpowiedź `_LLMMoreScenes` (FR-32 `--add-scenes`): „tłumaczenie” nowych scen i zapas."""
+    scenes = [json.loads(line) for line in user.splitlines() if line.startswith('{"number"')]
+    match = MORE_SCENES.search(user)
+    reserve = int(match[1]) if match else 0
+    answer = user_scenes_answer(scenes)
+    listed = user.count("\n- ")
+    return {"scenes": answer["scenes"], "reserve": more_ideas(reserve, listed + 1, "fox")}
+
+
 def review_response(user: str, **verdicts: dict[str, Any]) -> dict[str, Any]:
     """Werdykty weryfikacji dla pomysłów z sekcji "Ideas to review"; domyślnie `ok`."""
     pending = user.split("Ideas to review:", 1)[1]
@@ -299,6 +335,7 @@ def install_fake_cli(
             "_Review": approve_all,
             "_LLMUserScenes": user_scenes_response,
             "_LLMMarketCopy": market_copy_response(),
+            "_LLMMoreScenes": more_scenes_response,
         },
     )
 

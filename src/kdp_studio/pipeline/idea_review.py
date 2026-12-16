@@ -44,6 +44,7 @@ from kdp_studio.pipeline.ideas import (
     SUBJECT_HELP,
     THEME_RULE,
     IdeaGenerator,
+    page_id,
     profile_prompt,
     reserve_count,
     tag,
@@ -496,6 +497,53 @@ class IdeaReviewer:
         )
         return ReviewResult(ideas=result, usage=usage, warnings=warnings)
 
+    def _fresh(
+        self,
+        spec: BookSpec,
+        ideas: BookIdeas,
+        count: int,
+        others: Sequence[PageIdea],
+        generator: IdeaGenerator,
+        rejected: list[RejectedIdea],
+        *,
+        review: bool,
+        hints: Sequence[str],
+    ) -> _Fresh:
+        """Do `count` nowych pomysłów różnych od całej książki, przejrzanych (gdy `review`)
+        względem `others`, w najwyżej `1 + max_topups` rundach. Odrzucone dopisuje do
+        `rejected`; id są tymczasowe, od największego numeru w książce."""
+        fresh: list[PageIdea] = []
+        revised: list[tuple[PageIdea, RevisedIdea]] = []
+        seen = {_key(idea.scene) for idea in ideas.pages}
+        usage = Usage()
+        next_number = next_idea_number(ideas.pages)
+        added = rounds = 0
+        names = book_names(self.config, spec, ideas.theme_check)
+        while len(fresh) < count and rounds <= self.max_topups:
+            rounds += 1
+            known = [
+                *ideas.pages,
+                *fresh,
+                *(
+                    PageIdea(id="idea_00", title=r.title, scene=r.scene, elements=[])
+                    for r in rejected
+                ),
+            ]
+            pending, call_usage = generator.generate_more(
+                spec, count - len(fresh), known, next_number, hints
+            )
+            usage += call_usage
+            next_number += len(pending)
+            added += len(pending)
+            if not pending:
+                break
+            verdicts: dict[str, _Verdict] = {}
+            if review:
+                verdicts, call_usage = self._judge(spec, pending, [*others, *fresh])
+                usage += call_usage
+            self._apply(pending, verdicts, fresh, rejected, revised, seen, spec.characters, names)
+        return _Fresh(fresh[:count], revised, usage, added, rounds)
+
     def replace(
         self,
         spec: BookSpec,
@@ -513,47 +561,19 @@ class IdeaReviewer:
         targets = list(dict.fromkeys(ids))
         by_id = {idea.id: idea for idea in ideas.pages}
         others = [idea for idea in ideas.pages if idea.id not in targets]
-        fresh: list[PageIdea] = []
         rejected: list[RejectedIdea] = [
             RejectedIdea(title=by_id[i].title, scene=by_id[i].scene, reason="zastąpiony (--redo)")
             for i in targets
         ]
-        revised: list[tuple[PageIdea, RevisedIdea]] = []
-        seen = {_key(idea.scene) for idea in ideas.pages}
-        usage = Usage()
-        next_number = max((int(i.id.split("_")[1]) for i in ideas.pages), default=0) + 1
-        added = rounds = 0
         # Nowe pomysły trafiają na miejsce zastępowanych, więc wskazówki liczą się z reszty
         # stron książki: czego jest już dość i czego brakuje (FR-03b).
         limits = DiversityLimits.from_config(spec, self.config, ideas.theme_anchors)
         book_rest = [i for i in ideas.pages[: spec.pages] if i.id not in targets]
         hints = redo_hints(book_rest, limits, spec.pages, spec.pages - len(book_rest))
-        names = book_names(self.config, spec, ideas.theme_check)
-
-        while len(fresh) < len(targets) and rounds <= self.max_topups:
-            rounds += 1
-            known = [
-                *ideas.pages,
-                *fresh,
-                *(
-                    PageIdea(id="idea_00", title=r.title, scene=r.scene, elements=[])
-                    for r in rejected
-                ),
-            ]
-            pending, call_usage = generator.generate_more(
-                spec, len(targets) - len(fresh), known, next_number, hints
-            )
-            usage += call_usage
-            next_number += len(pending)
-            added += len(pending)
-            if not pending:
-                break
-            verdicts: dict[str, _Verdict] = {}
-            if review:
-                verdicts, call_usage = self._judge(spec, pending, others + fresh)
-                usage += call_usage
-            self._apply(pending, verdicts, fresh, rejected, revised, seen, spec.characters, names)
-
+        done = self._fresh(
+            spec, ideas, len(targets), others, generator, rejected, review=review, hints=hints
+        )
+        fresh = done.ideas
         if len(fresh) < len(targets):
             raise ProviderError(
                 f"udało się wymyślić {len(fresh)} z {len(targets)} nowych pomysłów "
@@ -561,26 +581,127 @@ class IdeaReviewer:
             )
         new_ids = {idea.id: target for idea, target in zip(fresh, targets, strict=False)}
         replacements = {
-            new_ids[idea.id]: idea.model_copy(update={"id": new_ids[idea.id]})
-            for idea in fresh[: len(targets)]
+            new_ids[idea.id]: idea.model_copy(update={"id": new_ids[idea.id]}) for idea in fresh
         }
         pages = [replacements.get(idea.id, idea) for idea in ideas.pages]
-        trail = [
-            note.model_copy(update={"id": new_ids[idea.id]})
-            for idea, note in revised
-            if idea.id in new_ids
-        ]
-        old = ideas.review or IdeaReview(rounds=0)
-        history = IdeaReview(
-            rejected=[*old.rejected, *rejected],
-            revised=[*old.revised, *trail],
-            flagged=old.flagged,
-            added=old.added + added,
-            rounds=old.rounds + rounds,
-        )
+        history = _history(ideas.review, rejected, done, new_ids)
         diversity = diversity_report(pages[: spec.pages], limits)
         result = ideas.model_copy(
             update={"pages": pages, "review": history, "diversity": diversity}
         )
         warnings = [f"różnorodność: {issue}" for issue in diversity.issues]
-        return ReviewResult(ideas=result, usage=usage, warnings=warnings)
+        return ReviewResult(ideas=result, usage=done.usage, warnings=warnings)
+
+    def extend(
+        self,
+        spec: BookSpec,
+        ideas: BookIdeas,
+        needed: int,
+        wanted: int,
+        generator: IdeaGenerator,
+        *,
+        review: bool = True,
+    ) -> ExtendResult:
+        """FR-32: `wanted` nowych pomysłów dla książki `spec` (już z nową liczbą stron), z
+        czego `needed` dostanie nowe strony, a reszta uzupełni zapas QA.
+
+        `ideas` ma pomysły stron książki na początku (w kolejności stron), potem zapas.
+        Nowe pomysły dostają kolejne id; za mało pomysłów na strony to ProviderError, za mało
+        na zapas to ostrzeżenie. Pomysły na strony biorą pierwsze dobre, więc wskazówki
+        różnorodności liczą się z obecnych stron książki.
+        """
+        limits = DiversityLimits.from_config(spec, self.config, ideas.theme_anchors)
+        book = ideas.pages[: spec.pages - needed]
+        hints = redo_hints(book, limits, spec.pages, needed)
+        rejected: list[RejectedIdea] = []
+        done = self._fresh(
+            spec, ideas, wanted, ideas.pages, generator, rejected, review=review, hints=hints
+        )
+        if len(done.ideas) < needed:
+            raise ProviderError(
+                f"udało się wymyślić {len(done.ideas)} z {needed} pomysłów na nowe strony "
+                f"(odrzucono {len(rejected)})"
+            )
+        first = next_idea_number(ideas.pages)
+        new_ids = {idea.id: page_id(first + i) for i, idea in enumerate(done.ideas)}
+        fresh = [idea.model_copy(update={"id": new_ids[idea.id]}) for idea in done.ideas]
+        warnings = []
+        if len(fresh) < wanted:
+            warnings.append(
+                f"zapas na odrzucone strony uzupełniony o {len(fresh) - needed} pomysłów "
+                f"zamiast {wanted - needed}"
+            )
+        return ExtendResult(
+            pages=fresh[:needed],
+            reserve=fresh[needed:],
+            review=_history(ideas.review, rejected, done, new_ids),
+            usage=done.usage,
+            warnings=warnings,
+        )
+
+    def review_new(
+        self,
+        spec: BookSpec,
+        ideas: BookIdeas,
+        pending: Sequence[PageIdea],
+        others: Sequence[PageIdea],
+    ) -> tuple[list[PageIdea], IdeaReview, Usage]:
+        """Jedna runda weryfikacji nowych pomysłów `pending` względem `others`, bez
+        dogenerowania (FR-32: zapas z wywołania tłumaczącego nowe sceny). Zwraca przyjęte,
+        ślad przeglądu i zużycie."""
+        names = book_names(self.config, spec, ideas.theme_check)
+        verdicts, usage = self._judge(spec, pending, others)
+        accepted: list[PageIdea] = []
+        rejected: list[RejectedIdea] = []
+        revised: list[tuple[PageIdea, RevisedIdea]] = []
+        seen = {_key(idea.scene) for idea in ideas.pages}
+        self._apply(pending, verdicts, accepted, rejected, revised, seen, spec.characters, names)
+        done = _Fresh(accepted, revised, usage, 0, 1)
+        return accepted, _history(ideas.review, rejected, done, {}), usage
+
+
+@dataclass(frozen=True)
+class _Fresh:
+    ideas: list[PageIdea]
+    revised: list[tuple[PageIdea, RevisedIdea]]
+    usage: Usage
+    added: int
+    rounds: int
+
+
+@dataclass(frozen=True)
+class ExtendResult:
+    pages: list[PageIdea]  # pomysły na nowe strony, z ostatecznymi id
+    reserve: list[PageIdea]  # nowe pomysły zapasowe
+    review: IdeaReview  # ślad przeglądu z poprzednimi rundami
+    usage: Usage
+    warnings: list[str] = field(default_factory=list)
+
+
+def _history(
+    old: IdeaReview | None,
+    rejected: Sequence[RejectedIdea],
+    done: _Fresh,
+    new_ids: dict[str, str],
+) -> IdeaReview:
+    """Ślad przeglądu książki z dopisanymi odrzuceniami i poprawkami (`new_ids`: id tymczasowe
+    → ostateczne; bez wpisu id zostaje)."""
+    trail = [
+        note.model_copy(update={"id": new_ids.get(idea.id, idea.id)})
+        for idea, note in done.revised
+        if not new_ids or idea.id in new_ids
+    ]
+    old = old or IdeaReview(rounds=0)
+    return IdeaReview(
+        rejected=[*old.rejected, *rejected],
+        revised=[*old.revised, *trail],
+        flagged=old.flagged,
+        added=old.added + done.added,
+        rounds=old.rounds + done.rounds,
+    )
+
+
+def next_idea_number(ideas: Sequence[PageIdea]) -> int:
+    """Następny wolny numer `idea_NN` (id spoza wzorca się nie liczą)."""
+    numbers = [int(m[1]) for i in ideas if (m := re.fullmatch(r"idea_(\d+)", i.id))]
+    return max(numbers, default=0) + 1

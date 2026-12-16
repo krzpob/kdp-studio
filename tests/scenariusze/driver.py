@@ -152,6 +152,19 @@ class Driver(Protocol):
         """Nowy nagłówek modułu z okładkami w tekstach A+, bez wywołań API."""
         ...
 
+    def add_reserve_ideas(self, count: int) -> None:
+        """Więcej pomysłów w zapasie książki, dopisanych ręcznie do ideas.json (FR-17)."""
+        ...
+
+    def add_pages(self, count: int) -> Result:
+        """Nowe strony na końcu książki, bez grafik (FR-32); pomysły od modelu tylko, gdy
+        zapas nie wystarcza."""
+        ...
+
+    def continue_book(self) -> Result:
+        """Kolejne kroki książki (grafiki, składanie) do gotowej, jak kreator UI."""
+        ...
+
     def book_price(self, market: str) -> Price:
         """Koszt druku i cena minimalna książki na rynku."""
         ...

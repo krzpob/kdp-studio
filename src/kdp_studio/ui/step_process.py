@@ -40,6 +40,7 @@ from kdp_studio.services.ideas import RedoIdeasRequest, RedoIdeasResult, redo_id
 from kdp_studio.services.images import ImagesRequest, ImagesResult, images_book
 from kdp_studio.services.market_copy import MarketCopyRequest, MarketCopyResult, market_copy
 from kdp_studio.services.new_book import NewBookRequest, NewBookResult, new_book
+from kdp_studio.services.pages import AddPagesRequest, AddPagesResult, add_pages
 from kdp_studio.services.progress import Progress
 
 
@@ -71,6 +72,7 @@ STEPS = {
     "cover": Step(CoverRequest, CoverResult, cover_book),
     "aplus": Step(AplusRequest, AplusResult, aplus_book),
     "market-copy": Step(MarketCopyRequest, MarketCopyResult, market_copy),  # FR-29
+    "pages": Step(AddPagesRequest, AddPagesResult, add_pages),  # FR-32
 }
 
 

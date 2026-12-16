@@ -103,6 +103,9 @@ class ManifestInput(BookInput):
     config_file: ConfigFileInfo | None = None  # FR-20: użyty plik parametrów
     # FR-21: prompty obrazu z `no logos, no brand marks`; stara książka bez tego pola nie.
     logo_constraints: bool = False
+    # FR-32: liczba grafik przed pierwszym dodaniem stron; None: książka nie rosła. Plik
+    # parametrów z liczbą od tej do obecnej jest starszy od książki, a nie jej poprawką.
+    pages_before_added: int | None = None
     # FR-10 (#128): `max_cost` sekcji tylko podany jawnie; stara książka ma tam kopię
     # `max_cost_usd` z settings.yaml, której kroki nie biorą (limit książki).
     section_limits: bool = False
@@ -585,6 +588,12 @@ class ManifestWriter:
             pages=pages,
         )
         return cls(book_dir, manifest)
+
+    def add_pages(self, pages: Iterable[ManifestPage]) -> None:
+        """Nowe strony na końcu książki (FR-32); zapis robi `update_status()`."""
+        for page in pages:
+            self._index[page.page] = len(self.manifest.pages)
+            self.manifest.pages.append(page)
 
     def save(self) -> None:
         self.manifest.updated_at = _now()

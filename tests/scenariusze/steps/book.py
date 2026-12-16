@@ -107,6 +107,12 @@ def published_book(driver: Driver, asin: str) -> Before:
     return Before(_book(driver), driver.api_calls())
 
 
+@given(parsers.parse("zapas książki ma {count:d} dodatkowych pomysłów"), target_fixture="before")
+def more_reserve(driver: Driver, count: int) -> Before:
+    driver.add_reserve_ideas(count)
+    return Before(_book(driver), driver.api_calls())
+
+
 def own_scenes(count: int) -> list[str]:
     return [f"lisek niesie koszyk numer {i}" for i in range(1, count + 1)]
 
@@ -202,6 +208,20 @@ def change_limit(driver: Driver, limit: str) -> None:
 @when(parsers.parse("zmieniam tytuł książki na „{title}”"))
 def rename_book(driver: Driver, title: str) -> None:
     _require_ok(driver.rename_book(title))
+
+
+@when(
+    parsers.re(r"dodaję (?P<count>\d+) stron(y)?"),
+    converters={"count": int},
+    target_fixture="result",
+)
+def add_pages(driver: Driver, count: int) -> Result:
+    return driver.add_pages(count)
+
+
+@when("kończę książkę z nowymi stronami", target_fixture="result")
+def continue_book(driver: Driver) -> Result:
+    return driver.continue_book()
 
 
 @when("składam książkę", target_fixture="result")
@@ -302,6 +322,22 @@ def prompts_have_the_look(driver: Driver) -> None:
 @then(parsers.parse("opis żadnej grafiki nie zawiera imienia „{name}”"))
 def prompts_have_no_name(driver: Driver, name: str) -> None:
     assert not any(name in page.prompt for page in _book(driver).pages.values())
+
+
+@then(
+    parsers.re(
+        r"książka ma (?P<total>\d+) grafik(i)?, z czego (?P<new>\d+) ostatni(e|ch) czek(a|ają) "
+        r"na grafikę"
+    ),
+    converters={"total": int, "new": int},
+)
+def pages_added(driver: Driver, before: Before, total: int, new: int) -> None:
+    pages = _book(driver).pages
+    assert sorted(pages) == list(range(1, total + 1))
+    old = total - new
+    assert [pages[n].status for n in range(old + 1, total + 1)] == ["pending"] * new
+    assert all(pages[n].raw is None for n in range(old + 1, total + 1))
+    assert {n: pages[n] for n in range(1, old + 1)} == before.book.pages  # stare bez zmian
 
 
 @then("nie ma pliku wnętrza")
