@@ -109,6 +109,8 @@ from kdp_studio.services.cover import (
     CoverRequest,
     CoverResult,
     CoverSetup,
+    badge_problems,
+    badge_text,
     cover_book,
     cover_geometry,
     cover_pages,
@@ -408,6 +410,31 @@ TitleColorOpt = Annotated[
         help="Kolor tytułu na przodzie: palette (kolor z pokolorowanej grafiki, nasycony i inny "
         "niż tło za tytułem) albo config (cover.title_fill_rgb i subtitle_fill_rgb). Domyślnie "
         "cover.title_color.",
+    ),
+]
+SubtitleModeOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--subtitle-mode",
+        help="Podtytuł na przodzie (FR-31): auto (plakietka z wiekiem, gdy podtytuł jest "
+        "nieczytelny w miniaturze), text (podtytuł), badge (plakietka zamiast podtytułu) albo "
+        "badge_small_subtitle (plakietka i mały podtytuł na dole). Domyślnie cover.subtitle.",
+    ),
+]
+BadgeLabelOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--badge-label",
+        help="Napis plakietki z wiekiem: ages („AGES 6-8”) albo kids („FOR KIDS 6-8”), "
+        "w języku rynku (terms.age_badge). Domyślnie cover.age_badge.label.",
+    ),
+]
+BadgeShapeOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--badge-shape",
+        help="Kształt plakietki: auto (z motywu książki), cloud, starburst, circle, snowflake, "
+        "heart, egg albo splat. Domyślnie cover.age_badge.shape.",
     ),
 ]
 BookArg = Annotated[Path, typer.Argument(help="Katalog książki (z kroku kdp-studio ideas).")]
@@ -1028,6 +1055,9 @@ def generate(
     single_sided: SidedOpt = None,
     cover_: GenerateCoverOpt = None,
     spine_band: SpineBandOpt = None,
+    subtitle_mode: SubtitleModeOpt = None,
+    badge_label: BadgeLabelOpt = None,
+    badge_shape: BadgeShapeOpt = None,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
 ) -> None:
@@ -1063,7 +1093,13 @@ def generate(
             log_level=log_level,
             front_matter=_cli_section(enabled=front_matter),
             belongs_to=_cli_section(enabled=belongs_to_page),
-            cover=_cli_cover(enabled=cover_, spine_band=spine_band),
+            cover=_cli_cover(
+                enabled=cover_,
+                spine_band=spine_band,
+                subtitle_mode=subtitle_mode,
+                badge_label=badge_label,
+                badge_shape=badge_shape,
+            ),
         ),
         GENERATE_FLAGS,
     )
@@ -1188,7 +1224,7 @@ def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) 
         raise _fail(
             [f"--cover: okładka potrzebuje co najmniej {count + 1} stron (przód i miniatury)"]
         )
-    return _service(
+    setup = _service(
         lambda: cover_setup(
             config,
             cover.color,
@@ -1199,8 +1235,16 @@ def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) 
             _quality(config, cover.image_quality),
             _converter,
             title_color=cover.title_color,
+            subtitle_mode=cover.subtitle_mode,
+            badge_label=cover.badge_label,
+            badge_shape=cover.badge_shape,
         )
     )
+    problems = badge_problems(config, spec.market, spec.age, setup.subtitle_mode)
+    if problems:
+        raise _fail(problems)
+    _service(lambda: check_glyphs(config, spec.market, "cover", badge_text(config, spec, setup)))
+    return setup
 
 
 def _step_cover(
@@ -1388,7 +1432,19 @@ def cover(
     qa: CoverQaOpt = None,
     back_text: BackTextOpt = None,
     spine_band: SpineBandOpt = None,
+    subtitle_mode: SubtitleModeOpt = None,
+    badge_label: BadgeLabelOpt = None,
+    badge_shape: BadgeShapeOpt = None,
     title_color: TitleColorOpt = None,
+    new_images: Annotated[
+        bool,
+        typer.Option(
+            "--new-images",
+            help="Nowe grafiki z modelu nawet wtedy, gdy zmieniają się tylko napisy przodu "
+            "(--subtitle-mode, --badge-label, --badge-shape, --title-color); bez tej flagi "
+            "okładka powstaje wtedy z zapisanych grafik, bez kosztu (FR-31).",
+        ),
+    ] = False,
     image_provider: ImageProviderOpt = None,
     image_quality: QualityOpt = None,
     max_cost: MaxCostOpt = None,
@@ -1422,6 +1478,10 @@ def cover(
                 back_text=back_text,
                 spine_band=spine_band,
                 title_color=title_color,
+                subtitle_mode=subtitle_mode,
+                badge_label=badge_label,
+                badge_shape=badge_shape,
+                new_images=new_images or None,
                 qa=qa,
                 image_quality=image_quality,
                 max_cost=max_cost,

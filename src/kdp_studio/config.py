@@ -526,6 +526,70 @@ class TitlePaletteSettings(_Strict):
     min_delta_e: Annotated[float, Field(ge=0)] = 25  # różnica od tła pasa tytułu
 
 
+# FR-31: podtytuł na przodzie albo plakietka z wiekiem zamiast niego.
+SubtitleMode = Literal["auto", "text", "badge", "badge_small_subtitle"]
+SUBTITLE_MODES: tuple[SubtitleMode, ...] = ("auto", "text", "badge", "badge_small_subtitle")
+BadgeLabel = Literal["kids", "ages"]  # „FOR KIDS” / „6-8” albo „AGES” / „6-8”
+BADGE_LABELS: tuple[BadgeLabel, ...] = ("kids", "ages")
+BadgeShape = Literal["cloud", "starburst", "circle", "snowflake", "heart", "egg", "splat"]
+BADGE_SHAPES: tuple[BadgeShape, ...] = (
+    "cloud",
+    "starburst",
+    "circle",
+    "snowflake",
+    "heart",
+    "egg",
+    "splat",
+)
+BadgeShapeChoice = Literal[
+    "auto", "cloud", "starburst", "circle", "snowflake", "heart", "egg", "splat"
+]
+BadgeCorner = Literal["top_right", "bottom_right", "bottom_left", "top_left"]
+
+
+class ThemeShape(_Strict):
+    """Słowa motywu książki (`theme_anchors`, tytuł), przy których plakietka ma ten kształt."""
+
+    words: Annotated[list[Annotated[str, Field(min_length=1)]], Field(min_length=1)]
+    shape: BadgeShape
+
+
+class AgeBadgeSettings(_Strict):
+    """Plakietka z wiekiem na przodzie okładki (FR-31), rysowana przez program."""
+
+    label: BadgeLabel = "ages"  # --badge-label
+    shape: BadgeShapeChoice = "auto"  # --badge-shape; auto: z theme_shapes
+    default_shape: BadgeShape = "starburst"  # auto bez dopasowania w theme_shapes
+    theme_shapes: list[ThemeShape] = []  # pierwsze dopasowanie wygrywa
+    points: Annotated[int, Field(ge=8, le=40)] = 16  # ramiona gwiazdki
+    corners: Annotated[list[BadgeCorner], Field(min_length=1)] = [
+        "top_right",
+        "bottom_right",
+        "bottom_left",
+        "top_left",
+    ]
+    # Litery mniejszej linii w miniaturze thumbnail_check_px (co najmniej thumbnail_min_text_px).
+    min_text_px: Annotated[float, Field(gt=0)] = 8.0
+    range_scale: Annotated[float, Field(ge=1, le=2.5)] = 1.4  # druga linia (zakres) większa
+    max_width: Annotated[float, Field(gt=0, le=0.6)] = 0.45  # część szerokości przodu po cięciu
+    padding: Annotated[float, Field(ge=0, lt=1)] = 0.15  # margines tekstu w kształcie
+    outline_pt: Annotated[float, Field(ge=0)] = 2.5  # czarny obrys K100 kształtu i liter
+    fill_rgb: tuple[ColorChannel, ColorChannel, ColorChannel] = (205, 32, 44)  # bez palety
+    # Gdy fill_rgb jest za bliski tłu pod plakietką: pierwszy z tych, który się od niego różni.
+    fallback_rgb: list[tuple[ColorChannel, ColorChannel, ColorChannel]] = [
+        (30, 90, 200),
+        (20, 120, 60),
+        (110, 40, 160),
+    ]
+    text_rgb: tuple[ColorChannel, ColorChannel, ColorChannel] = (255, 255, 255)
+
+    @model_validator(mode="after")
+    def _corners_once(self) -> Self:
+        if len(set(self.corners)) != len(self.corners):
+            raise ValueError("cover.age_badge.corners: róg podany dwa razy")
+        return self
+
+
 class CoverSettings(_Strict):
     """Nasze ustawienia okładki (FR-15)."""
 
@@ -537,6 +601,10 @@ class CoverSettings(_Strict):
     thumbnail_check_px: Annotated[int, Field(gt=0)] = 160
     title_band: Annotated[float, Field(gt=0.1, lt=0.6)] = 0.3  # górna część przodu na tytuł
     subtitle_scale: Annotated[float, Field(gt=0, le=1)] = 0.45  # podtytuł względem tytułu
+    subtitle: SubtitleMode = "auto"  # FR-31, --subtitle-mode
+    subtitle_max_lines: Annotated[int, Field(ge=1)] = 2  # więcej linii podtytułu: auto → badge
+    subtitle_badge_scale: Annotated[float, Field(gt=0, le=1)] = 0.3  # badge_small_subtitle
+    age_badge: AgeBadgeSettings = AgeBadgeSettings()
     # Rozmiar odniesienia: od niego zaczyna tekst grzbietu, a tytuł przodu nie może być mniejszy
     # niż 35% tej wartości. Rozmiar tytułu przodu wynika z title_width i wysokości pasa (#135).
     title_font_pt: Annotated[float, Field(gt=0)] = 64
@@ -919,6 +987,34 @@ class MarketPricing(_Strict):
         return self
 
 
+class AgeBadgeTerms(_Strict):
+    """Dwie linie plakietki z wiekiem (FR-31); druga z polami {min} i {max}."""
+
+    kids: tuple[Annotated[str, Field(min_length=1)], Annotated[str, Field(min_length=1)]]
+    ages: tuple[Annotated[str, Field(min_length=1)], Annotated[str, Field(min_length=1)]]
+
+    @model_validator(mode="after")
+    def _range_fields(self) -> Self:
+        for name in BADGE_LABELS:
+            first, second = getattr(self, name)
+            if "{" in first:
+                raise ValueError(f"terms.age_badge.{name}: pierwsza linia bez pól")
+            try:
+                filled = second.format(min=0, max=0)
+            except (KeyError, IndexError, ValueError) as e:
+                raise ValueError(
+                    f"terms.age_badge.{name}: nieznane pole {e}; dozwolone: {{min}}, {{max}}"
+                ) from e
+            if filled == second or "{min}" not in second or "{max}" not in second:
+                raise ValueError(f"terms.age_badge.{name}: druga linia bez pól {{min}} i {{max}}")
+        return self
+
+    def lines(self, label: BadgeLabel, age_range: tuple[int, int]) -> tuple[str, str]:
+        """Linie plakietki; zakres zawsze ze zwykłym łącznikiem (#154)."""
+        first, second = getattr(self, label)
+        return first, second.format(min=age_range[0], max=age_range[1])
+
+
 class MarketTerms(_Strict):
     """Stałe teksty rynku, które wpisuje program (FR-14, FR-15) i wskazuje modelowi (FR-03)."""
 
@@ -926,6 +1022,7 @@ class MarketTerms(_Strict):
     belongs_to: Annotated[str, Field(min_length=1)]
     ages: Annotated[str, Field(min_length=1)]  # z polami {min} i {max}
     adults: Annotated[str, Field(min_length=1)]
+    age_badge: AgeBadgeTerms | None = None  # FR-31; bez niej rynek nie ma plakietki wieku
 
     @model_validator(mode="after")
     def _ages_fields(self) -> Self:

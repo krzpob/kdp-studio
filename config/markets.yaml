@@ -71,6 +71,9 @@ markets:
       belongs_to: "This book belongs to:"
       ages: "for Kids Ages {min}–{max}"
       adults: for Adults
+      age_badge:  # FR-31: plakietka z wiekiem na okładce; zakres zawsze ze zwykłym łącznikiem
+        kids: ["FOR KIDS", "{min}-{max}"]
+        ages: ["AGES", "{min}-{max}"]
     spelling:                      # pisownia rynku: słowo innej odmiany → poprawne
       colour: color
       colours: colors
@@ -97,6 +100,9 @@ markets:
       belongs_to: "This book belongs to:"
       ages: "for Kids Ages {min}–{max}"
       adults: for Adults
+      age_badge:
+        kids: ["FOR KIDS", "{min}-{max}"]
+        ages: ["AGES", "{min}-{max}"]
     spelling:
       color: colour
       colors: colours
@@ -123,6 +129,9 @@ markets:
       belongs_to: "This book belongs to:"
       ages: "for Kids Ages {min}–{max}"
       adults: for Adults
+      age_badge:
+        kids: ["FOR KIDS", "{min}-{max}"]
+        ages: ["AGES", "{min}-{max}"]
     spelling:
       color: colour
       colors: colours
@@ -149,6 +158,9 @@ markets:
       belongs_to: "This book belongs to:"
       ages: "for Kids Ages {min}–{max}"
       adults: for Adults
+      age_badge:
+        kids: ["FOR KIDS", "{min}-{max}"]
+        ages: ["AGES", "{min}-{max}"]
     spelling:
       color: colour
       colors: colours
@@ -169,6 +181,9 @@ markets:
       belongs_to: "Dieses Buch gehört:"
       ages: "für Kinder von {min} bis {max} Jahren"
       adults: für Erwachsene
+      age_badge:
+        kids: ["FÜR KINDER", "{min}-{max} JAHRE"]
+        ages: ["ALTER", "{min}-{max} JAHRE"]
     alphabet: äöüßÄÖÜ
 
   FR:
@@ -183,6 +198,9 @@ markets:
       belongs_to: "Ce livre appartient à :"
       ages: "pour enfants de {min} à {max} ans"
       adults: pour adultes
+      age_badge:
+        kids: ["POUR ENFANTS", "{min}-{max} ANS"]
+        ages: ["ÂGE", "{min}-{max} ANS"]
     alphabet: àâæçéèêëîïôœùûüÿÀÂÆÇÉÈÊËÎÏÔŒÙÛÜŸ«»
 
   ES:
@@ -197,6 +215,9 @@ markets:
       belongs_to: "Este libro pertenece a:"
       ages: "para niños de {min} a {max} años"
       adults: para adultos
+      age_badge:
+        kids: ["PARA NIÑOS", "{min}-{max} AÑOS"]
+        ages: ["EDAD", "{min}-{max} AÑOS"]
     alphabet: áéíóúüñÁÉÍÓÚÜÑ¿¡
 
   IT:
@@ -211,6 +232,9 @@ markets:
       belongs_to: "Questo libro appartiene a:"
       ages: "per bambini da {min} a {max} anni"
       adults: per adulti
+      age_badge:
+        kids: ["PER BAMBINI", "{min}-{max} ANNI"]
+        ages: ["ETÀ", "{min}-{max} ANNI"]
     alphabet: àèéìíòóùúÀÈÉÌÍÒÓÙÚ
 
   NL:
@@ -225,6 +249,9 @@ markets:
       belongs_to: "Dit boek is van:"
       ages: "voor kinderen van {min} tot {max} jaar"
       adults: voor volwassenen
+      age_badge:
+        kids: ["VOOR KINDEREN", "{min}-{max} JAAR"]
+        ages: ["LEEFTIJD", "{min}-{max} JAAR"]
     alphabet: éëïöüÉËÏÖÜ
 
   PL:
@@ -246,6 +273,9 @@ markets:
       belongs_to: "Ta książka należy do:"
       ages: "dla dzieci w wieku {min}–{max} lat"
       adults: dla dorosłych
+      age_badge:
+        kids: ["DLA DZIECI", "{min}-{max} LAT"]
+        ages: ["WIEK", "{min}-{max} LAT"]
     alphabet: ąćęłńóśźżĄĆĘŁŃÓŚŹŻ
 
   SE:
@@ -267,6 +297,9 @@ markets:
       belongs_to: "Den här boken tillhör:"
       ages: "för barn {min}–{max} år"
       adults: för vuxna
+      age_badge:
+        kids: ["FÖR BARN", "{min}-{max} ÅR"]
+        ages: ["ÅLDER", "{min}-{max} ÅR"]
     alphabet: åäöéÅÄÖÉ
 
   JP:

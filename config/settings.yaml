@@ -209,6 +209,36 @@ cover:
   thumbnail_check_px: 160       # szerokość miniatury przodu w wynikach Amazon (kontrola czytelności)
   title_band: 0.3               # górna część przodu na tytuł i podtytuł
   subtitle_scale: 0.45
+  # FR-31: podtytuł albo plakietka z wiekiem (--subtitle-mode). auto: plakietka zamiast podtytułu,
+  # gdy podtytuł w miniaturze ma litery niższe niż thumbnail_min_text_px albo potrzebuje więcej
+  # niż subtitle_max_lines linii; text: sam podtytuł; badge: plakietka zamiast podtytułu;
+  # badge_small_subtitle: plakietka i mały podtytuł (subtitle_badge_scale) przy dolnej krawędzi.
+  # Profil bez age_range (dorośli) nie dostaje plakietki.
+  subtitle: auto
+  subtitle_max_lines: 2
+  subtitle_badge_scale: 0.3
+  age_badge:
+    label: ages                 # ages: „AGES” / „6-8”; kids: „FOR KIDS” / „6-8” (terms.age_badge)
+    shape: auto                 # cloud, starburst, circle, snowflake, heart, egg, splat albo auto
+    default_shape: starburst    # auto bez dopasowania w theme_shapes
+    # auto: słowa z theme_anchors i tytułu książki → kształt; pierwsze dopasowanie wygrywa,
+    # więc świąteczne monster trucki dostają płatek śniegu.
+    theme_shapes:
+      - {words: [christmas, winter, snow, snowman, snowflake, frozen, santa], shape: snowflake}
+      - {words: [valentine, valentines, love], shape: heart}
+      - {words: [easter, egg, eggs], shape: egg}
+      - {words: [monster truck, monster trucks, off-road, offroad, mud], shape: splat}
+      - {words: [cloud, clouds, sky, rainbow, unicorn, unicorns], shape: cloud}
+    points: 16                  # ramiona gwiazdki
+    corners: [top_right, bottom_right, bottom_left, top_left]  # kolejność przy remisie
+    min_text_px: 8              # litery mniejszej linii w miniaturze thumbnail_check_px
+    range_scale: 1.4            # zakres wieku większy niż pierwsza linia
+    max_width: 0.45             # najwyżej tyle szerokości przodu po przycięciu
+    padding: 0.15               # margines tekstu w kształcie (względem wysokości tekstu)
+    outline_pt: 2.5             # obrys K100 kształtu i liter
+    fill_rgb: [205, 32, 44]     # wypełnienie bez palety (przód bez koloru albo żaden kolor nie pasuje)
+    fallback_rgb: [[30, 90, 200], [20, 120, 60], [110, 40, 160]]  # gdy fill_rgb jest jak tło
+    text_rgb: [255, 255, 255]
   title_font_pt: 64             # odniesienie: start tekstu grzbietu; tytuł przodu ≥ 35% tego
   # Okładka pod miniaturkę (#135). Tytuł zajmuje title_width szerokości przodu po przycięciu
   # (rozmiar w obie strony, granicą jest wysokość pasa tytułu); poniżej title_width_min

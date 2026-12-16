@@ -141,6 +141,12 @@ Część GUI zgłoszenia #135 (FR-15, „Okładka pod miniaturkę”, punkty 1�
 - **Klucze widżetów (NFR-14):** `<ramka>_title_color` (ramki `cover` i `wizard_cover`), podgląd `cover_thumb`, paleta `cover_palette`. Scenariusz okładki bez koloru (`okladka-i-aplus.feature`, także `@ui`) sprawdza, że powstała miniaturka 160 px.
 - **Implementacja:** „Kolor tytułu” to `st.segmented_control` z wartością `CoverInput.title_color`; podsumowanie rysuje `cover_tab.cover_details()` pod `cover_summary()`: miniaturka dwa razy `st.image` o szerokości pliku i dwukrotnej, próbki kolorów jako `st.html` (tylko liczby z manifestu).
 
+### Plakietka z wiekiem w karcie okładki (FR-31, #157)
+
+- **Opcje** (karta „Okładka” i krok 5 kreatora, w `cover_options()`): „Podtytuł na przodzie” (`auto`, „podtytuł”, „plakietka”, „plakietka i mały podtytuł”), „Napis plakietki” (AGES albo FOR KIDS, w języku rynku) i „Kształt plakietki” („z motywu” albo jeden z siedmiu kształtów); napis i kształt są wyłączone przy samym podtytule. Gdy książka ma już okładkę, pole „Nowe grafiki z modelu”: bez niego zmiana samych napisów (podtytuł, plakietka, kolor tytułu) składa okładkę z zapisanych grafik, a plan pokazuje ją bez kosztu.
+- **Podsumowanie:** linia z użytym trybem, literami podtytułu w miniaturze i plakietką (napis, kształt, litery w miniaturze), z ostrzeżeniem poniżej `thumbnail_min_text_px`.
+- **Klucze widżetów (NFR-14):** `<ramka>_subtitle_mode`, `<ramka>_badge_label`, `<ramka>_badge_shape`, `<ramka>_new_images`, podsumowanie `cover_subtitle`.
+
 ### UI-7b: układy przodu okładki (plan, #137)
 
 Część GUI zgłoszenia #137 (FR-15, „Okładka pod miniaturkę”, punkt 5), po UI-7a.

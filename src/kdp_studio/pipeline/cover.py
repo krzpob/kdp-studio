@@ -25,7 +25,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from kdp_studio.config import CoverSettings, TitleColorMode
+from kdp_studio.config import BadgeCorner, BadgeShape, CoverSettings, SubtitleMode, TitleColorMode
+from kdp_studio.pipeline.age_badge import box_size, shape_mask, text_center
 from kdp_studio.pipeline.cover_band import (
     RGB,
     PaletteColor,
@@ -37,7 +38,7 @@ from kdp_studio.pipeline.cover_band import (
     main_palette,
     sample_pixels,
 )
-from kdp_studio.pipeline.cover_colors import band_colors, hex_color
+from kdp_studio.pipeline.cover_colors import band_colors, hex_color, to_lab
 from kdp_studio.pipeline.cover_geometry import CoverGeometry, RectPx
 from kdp_studio.pipeline.fonts import load_font
 from kdp_studio.pipeline.registration import ecc_affine, warp_back
@@ -93,6 +94,11 @@ class CoverBuild:
     palette: list[PaletteColor] = field(default_factory=list)  # główne kolory przodu (#135)
     title_colors: TitleColors | None = None  # wypełnienie tytułu i podtytułu
     title_width: float = 0.0  # szerokość tytułu względem szerokości przodu (#135)
+    subtitle_mode: SubtitleMode | None = None  # użyty tryb (FR-31): text, badge, …
+    subtitle_thumb_px: float | None = None  # litery podtytułu w miniaturze; None: bez podtytułu
+    age_badge: AgeBadge | None = None
+    notes: list[str] = field(default_factory=list)  # informacje dla wyniku kroku (nie ostrzeżenia)
+    badge_possible: bool = False  # książka ma plakietkę z wiekiem (nie dla dorosłych)
 
 
 # --- Pomocnicze ----------------------------------------------------------------------------
@@ -294,6 +300,78 @@ class TitleInfo:
     placements: dict[str, RectPx]
     letter_height_px: int  # najmniejsza wysokość liter tytułu na okładce
     width_share: float  # szerokość tytułu (z obrysem) względem szerokości przodu po przycięciu
+    subtitle_letter_height_px: int | None = None  # podtytuł na okładce; None: bez podtytułu
+    subtitle_lines: int = 0  # linie podtytułu w rozmiarze nominalnym (FR-31)
+    title_size: int = 0  # rozmiar czcionki tytułu (odniesienie małego podtytułu)
+
+
+@dataclass(frozen=True)
+class _TitleBlocks:
+    texts: list[_Text]
+    sub_text: _Text | None
+    line_gap: int
+    size: int  # rozmiar czcionki tytułu przed zmniejszeniem do pasa
+    sub_lines: int  # linie podtytułu w rozmiarze nominalnym przy szerokości przodu
+
+
+def _title_blocks(
+    geometry: CoverGeometry, settings: CoverSettings, title: str, subtitle: str
+) -> _TitleBlocks:
+    """Napisy tytułu i podtytułu w rozmiarze, w jakim trafią do pasa tytułu (bez rysowania)."""
+    left, top, right, bottom = geometry.px(geometry.key_front)
+    band = top + round((bottom - top) * settings.title_band)
+    width = right - left
+    trim_width = round(geometry.trim_in[0] * geometry.dpi)
+    reference = round(settings.title_font_pt / POINTS_PER_INCH * geometry.dpi)
+    radius = round(settings.title_outline_pt / POINTS_PER_INCH * geometry.dpi)
+    max_width = min(width, round(trim_width * settings.title_width)) - 2 * radius
+    extra = 0.3 + settings.subtitle_scale * 1.3 if subtitle else 0.0  # odstępy i podtytuł
+    lines = _title_lines(settings, title, max(1, max_width), band - top, extra)
+    size = int(lines[0][1].size)
+    if size < reference * MIN_TITLE_SCALE:
+        raise CoverError("tytuł nie mieści się na przodzie okładki (za długi)")
+    texts = [_outlined(line, font, radius) for line, font in lines]
+    sub_text = None
+    sub_lines = 0
+    if subtitle:
+        sub_radius = max(1, round(radius * settings.subtitle_scale))
+        # Od większego z rozmiarów: długi tytuł maleje do title_width, a podtytuł nie musi.
+        sub_size = round(max(size, reference) * settings.subtitle_scale)
+        nominal = load_font(settings.title_font_path, sub_size, settings.title_font_variation)
+        wrapped = wrap_words(subtitle.split(), nominal, width - 2 * sub_radius)
+        sub_lines = len(wrapped) if wrapped is not None else len(subtitle.split())
+        sub_font = _fit_font(settings, subtitle, sub_size, width - 2 * sub_radius)
+        sub_text = _outlined(subtitle, sub_font, sub_radius)
+    line_gap = round(0.1 * size)
+
+    def total() -> int:
+        height = sum(t.outline.shape[0] for t in texts) + line_gap * (len(texts) - 1)
+        if sub_text is not None:
+            height += line_gap * 2 + sub_text.outline.shape[0]
+        return int(height)
+
+    scale = min(1.0, (band - top) / total())
+    if scale < 1.0:  # pas za niski: zmniejsz wszystko proporcjonalnie
+        texts = [_resized(t, scale) for t in texts]
+        sub_text = _resized(sub_text, scale) if sub_text is not None else None
+        line_gap = math.floor(line_gap * scale)
+    return _TitleBlocks(texts, sub_text, line_gap, size, sub_lines)
+
+
+def subtitle_fit(
+    geometry: CoverGeometry, settings: CoverSettings, title: str, subtitle: str
+) -> tuple[float, int]:
+    """Podtytuł z trybu `text` (FR-31): wysokość liter w miniaturze `thumbnail_check_px`
+    i liczba linii, których potrzebuje w rozmiarze nominalnym."""
+    blocks = _title_blocks(geometry, settings, title, subtitle)
+    assert blocks.sub_text is not None
+    return blocks.sub_text.letter_height * thumbnail_scale(geometry, settings), blocks.sub_lines
+
+
+def thumbnail_scale(geometry: CoverGeometry, settings: CoverSettings) -> float:
+    """Ile razy przód zmniejsza się w miniaturze wyników Amazona."""
+    left, _, right, _ = geometry.px(geometry.front_panel)
+    return settings.thumbnail_check_px / (right - left)
 
 
 def place_titles(
@@ -314,38 +392,14 @@ def place_titles(
     band = top + round((bottom - top) * settings.title_band)
     width = right - left
     trim_width = round(geometry.trim_in[0] * geometry.dpi)
-    reference = round(settings.title_font_pt / POINTS_PER_INCH * geometry.dpi)
-    radius = round(settings.title_outline_pt / POINTS_PER_INCH * geometry.dpi)
-    max_width = min(width, round(trim_width * settings.title_width)) - 2 * radius
-    extra = 0.3 + settings.subtitle_scale * 1.3 if subtitle else 0.0  # odstępy i podtytuł
-    lines = _title_lines(settings, title, max(1, max_width), band - top, extra)
-    size = int(lines[0][1].size)
-    if size < reference * MIN_TITLE_SCALE:
-        raise CoverError("tytuł nie mieści się na przodzie okładki (za długi)")
-    texts = [_outlined(line, font, radius) for line, font in lines]
-    sub_text = None
-    if subtitle:
-        sub_radius = max(1, round(radius * settings.subtitle_scale))
-        # Od większego z rozmiarów: długi tytuł maleje do title_width, a podtytuł nie musi.
-        sub_size = round(max(size, reference) * settings.subtitle_scale)
-        sub_font = _fit_font(settings, subtitle, sub_size, width - 2 * sub_radius)
-        sub_text = _outlined(subtitle, sub_font, sub_radius)
-    line_gap = round(0.1 * size)
-
-    def total() -> int:
-        height = sum(t.outline.shape[0] for t in texts) + line_gap * (len(texts) - 1)
-        if sub_text is not None:
-            height += line_gap * 2 + sub_text.outline.shape[0]
-        return int(height)
-
-    scale = min(1.0, (band - top) / total())
-    if scale < 1.0:  # pas za niski: zmniejsz wszystko proporcjonalnie
-        texts = [_resized(t, scale) for t in texts]
-        sub_text = _resized(sub_text, scale) if sub_text is not None else None
-        line_gap = math.floor(line_gap * scale)
+    blocks = _title_blocks(geometry, settings, title, subtitle)
+    texts, sub_text, line_gap = blocks.texts, blocks.sub_text, blocks.line_gap
+    height = sum(t.outline.shape[0] for t in texts) + line_gap * (len(texts) - 1)
+    if sub_text is not None:
+        height += line_gap * 2 + sub_text.outline.shape[0]
 
     placements: dict[str, RectPx] = {}
-    y = top + max(0, band - top - total()) // 2
+    y = top + max(0, band - top - height) // 2
     rects = []
     title_fill, subtitle_fill = fills or (settings.title_fill_rgb, settings.subtitle_fill_rgb)
     for text in texts:
@@ -369,7 +423,290 @@ def place_titles(
         placements=placements,
         letter_height_px=min(t.letter_height for t in texts),
         width_share=round((rect[2] - rect[0]) / trim_width, 3),
+        subtitle_letter_height_px=None if sub_text is None else sub_text.letter_height,
+        subtitle_lines=blocks.sub_lines,
+        title_size=blocks.size,
     )
+
+
+def place_small_subtitle(
+    layers: CoverLayers,
+    geometry: CoverGeometry,
+    settings: CoverSettings,
+    subtitle: str,
+    fill: RGB,
+    title_size: int,
+) -> tuple[RectPx, int]:
+    """FR-31 `badge_small_subtitle`: cały podtytuł w jednej linii przy dolnej krawędzi strefy
+    przodu, w rozmiarze `subtitle_badge_scale` tytułu (prostokąt i wysokość liter)."""
+    left, _, right, bottom = geometry.px(geometry.key_front)
+    reference = round(settings.title_font_pt / POINTS_PER_INCH * geometry.dpi)
+    radius = round(settings.title_outline_pt / POINTS_PER_INCH * geometry.dpi)
+    sub_radius = max(1, round(radius * settings.subtitle_badge_scale))
+    size = max(1, round(max(title_size, reference) * settings.subtitle_badge_scale))
+    font = _fit_font(settings, subtitle, size, right - left - 2 * sub_radius)
+    text = _outlined(subtitle, font, sub_radius)
+    h, w = text.outline.shape
+    rect = _paste_text(layers, text, (left + (right - left - w) // 2, bottom - h), fill)
+    return rect, text.letter_height
+
+
+# --- Plakietka z wiekiem (FR-31) -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class BadgeRequest:
+    """Plakietka do narysowania: linie z rynku, kształt i ziarno plamy."""
+
+    lines: tuple[str, str]
+    shape: BadgeShape
+    seed: int = 0
+
+
+@dataclass(frozen=True)
+class AgeBadge:
+    """Narysowana plakietka (manifest `cover.age_badge`)."""
+
+    shape: BadgeShape
+    corner: BadgeCorner
+    lines: tuple[str, str]
+    rect: RectPx
+    fill: RGB
+    text: RGB
+    fill_source: str  # palette albo config
+    contrast: float  # kontrast WCAG tekstu z wypełnieniem
+    background_delta_e: float  # różnica wypełnienia od tła pod plakietką
+    letter_heights_px: tuple[int, int]  # wysokość liter obu linii na okładce
+    thumb_px: float  # litery mniejszej linii w miniaturze
+    seed: int
+
+
+@dataclass(frozen=True)
+class _BadgeLayout:
+    texts: tuple[_Text, _Text]
+    gap: int
+    size: tuple[int, int]  # ramka kształtu
+    pad: int  # miejsce na obrys wokół ramki
+    mask: np.ndarray  # kształt w płótnie size + 2·pad
+    ring: np.ndarray  # obrys K100
+
+
+def _badge_layout(
+    request: BadgeRequest,
+    settings: CoverSettings,
+    letter_px: float,
+    max_box: tuple[int, int],
+    dpi: int,
+) -> _BadgeLayout:
+    """Napisy i kształt tak duże, żeby mniejsza linia miała `letter_px` px liter, chyba że
+    ramka przekroczyłaby `max_box`: wtedy wszystko maleje do niej."""
+    badge = settings.age_badge
+    radius = max(1, round(badge.outline_pt / POINTS_PER_INCH * dpi))
+    text_radius = max(1, round(radius * 0.6))
+
+    def build(height: float) -> tuple[tuple[_Text, _Text], int, tuple[int, int]]:
+        texts = []
+        for line, scale in zip(request.lines, (1.0, badge.range_scale), strict=True):
+            probe = load_font(settings.title_font_path, 100, settings.title_font_variation)
+            measured = max(1, _text_mask(line, probe).height)
+            size = max(1, math.ceil(100 * height * scale / measured))
+            font = load_font(settings.title_font_path, size, settings.title_font_variation)
+            texts.append(_outlined(line, font, text_radius))
+        first, second = texts
+        gap = round(0.15 * first.outline.shape[0])
+        width = max(first.outline.shape[1], second.outline.shape[1])
+        tall = first.outline.shape[0] + gap + second.outline.shape[0]
+        pad = badge.padding * tall
+        box = box_size(request.shape, width + 2 * pad, tall + 2 * pad)
+        return (first, second), gap, box
+
+    texts, gap, box = build(letter_px)
+    shrink = min(1.0, (max_box[0] - 2 * radius) / box[0], (max_box[1] - 2 * radius) / box[1])
+    if shrink < 1.0:
+        texts, gap, box = build(letter_px * shrink * 0.98)
+    mask = np.pad(shape_mask(request.shape, box, points=badge.points, seed=request.seed), radius)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
+    ring = (cv2.dilate(mask.astype(np.uint8), kernel) > 0) & ~mask
+    return _BadgeLayout(texts, gap, box, radius, mask, np.asarray(ring))
+
+
+def _corner_rect(corner: BadgeCorner, area: RectPx, size: tuple[int, int]) -> RectPx:
+    x0, y0, x1, y1 = area
+    w, h = size
+    x = x1 - w if corner.endswith("right") else x0
+    y = y0 if corner.startswith("top") else y1 - h
+    return (x, y, x + w, y + h)
+
+
+def _edge_density(layers: CoverLayers, rect: RectPx, mask: np.ndarray) -> float:
+    """Udział krawędzi (Canny) pokolorowanego przodu pod kształtem plakietki."""
+    gray = cv2.cvtColor(np.asarray(flatten(layers, rect)), cv2.COLOR_RGB2GRAY)
+    edges = cv2.Canny(gray, 50, 150) > 0
+    return float(edges[mask].mean()) if mask.any() else 0.0
+
+
+def _chroma(rgb: RGB) -> float:
+    lab = to_lab(np.array([rgb], dtype=np.float64))[0]
+    return float(math.hypot(lab[1], lab[2]))
+
+
+def _delta_e(first: RGB, second: np.ndarray) -> float:
+    a = to_lab(np.array([first], dtype=np.float64))[0]
+    b = to_lab(np.array([second], dtype=np.float64))[0]
+    return float(np.linalg.norm(a - b))
+
+
+def _badge_fill(
+    build: CoverBuild,
+    settings: CoverSettings,
+    background: np.ndarray,
+    print_delta: PrintDelta | None,
+) -> tuple[RGB, str]:
+    """Wypełnienie z palety (najpierw kolor tytułu, potem najbardziej nasycone): kontrast
+    z tekstem ≥ `title_min_contrast`, różnica od tła pod plakietką ≥ `title_palette.min_delta_e`
+    i stały w druku; bez kandydata `age_badge.fill_rgb`, a gdy ten jest jak tło, pierwszy
+    inny z `age_badge.fallback_rgb`."""
+    badge = settings.age_badge
+    candidates: list[RGB] = []
+    colors = build.title_colors
+    if build.colorized and colors is not None and colors.source == "palette":
+        candidates.append(colors.title)
+    for color in sorted((c.rgb for c in build.palette), key=_chroma, reverse=True):
+        if color not in candidates:
+            candidates.append(color)
+    text = np.array(badge.text_rgb)
+    fitting = [
+        c
+        for c in candidates
+        if contrast_ratio(np.array(c), text) >= settings.title_min_contrast
+        and _delta_e(c, background) >= settings.title_palette.min_delta_e
+    ]
+    if print_delta is not None and fitting:
+        changes = print_delta(fitting)
+        fitting = [
+            c
+            for c, change in zip(fitting, changes, strict=True)
+            if change <= settings.cmyk.gamut_warn_delta_e
+        ]
+    if fitting:
+        return fitting[0], "palette"
+    fallback = [badge.fill_rgb, *badge.fallback_rgb]
+    distinct = (
+        c for c in fallback if _delta_e(c, background) >= settings.title_palette.min_delta_e
+    )
+    return next(distinct, badge.fill_rgb), "config"
+
+
+def place_age_badge(
+    build: CoverBuild,
+    geometry: CoverGeometry,
+    settings: CoverSettings,
+    request: BadgeRequest,
+    area: RectPx,
+    print_delta: PrintDelta | None = None,
+) -> AgeBadge:
+    """Plakietka w rogu `area` (część przodu pod pasem tytułu) z najmniejszą gęstością
+    krawędzi pod kształtem; kształt i litery w warstwie koloru, obrysy K100."""
+    layers = build.layers
+    badge = settings.age_badge
+    scale = thumbnail_scale(geometry, settings)
+    letter_px = max(badge.min_text_px, settings.thumbnail_min_text_px) / scale
+    trim_width = round(geometry.trim_in[0] * geometry.dpi)
+    area_w, area_h = area[2] - area[0], area[3] - area[1]
+    max_box = (min(round(trim_width * badge.max_width), area_w), area_h)
+    if min(max_box) <= 0:
+        raise CoverError("na przodzie nie ma miejsca na plakietkę z wiekiem")
+    layout = _badge_layout(request, settings, letter_px, max_box, geometry.dpi)
+    canvas = (layout.mask.shape[1], layout.mask.shape[0])
+    outline = layout.mask | layout.ring
+    scores = [
+        (_edge_density(layers, _corner_rect(c, area, canvas), outline), index, c)
+        for index, c in enumerate(badge.corners)
+    ]
+    _, _, corner = min(scores)
+    rect = _corner_rect(corner, area, canvas)
+    under = np.asarray(flatten(layers, rect))[outline]
+    background = np.median(under, axis=0) if under.size else np.array([255.0, 255.0, 255.0])
+    fill, source = _badge_fill(build, settings, background, print_delta)
+
+    x, y = rect[:2]
+    color = np.asarray(layers.color.crop(rect)).copy()
+    black = np.asarray(layers.black.crop(rect)).copy()
+    paper = np.asarray(layers.paper.crop(rect)).copy()
+    color[layout.mask] = fill
+    black[layout.mask] = WHITE
+    black[layout.ring] = BLACK
+    paper[outline] = WHITE
+    layers.color.paste(Image.fromarray(color), (x, y))
+    layers.black.paste(Image.fromarray(black), (x, y))
+    layers.paper.paste(Image.fromarray(paper), (x, y))
+
+    cx, cy = text_center(request.shape, layout.size)
+    first, second = layout.texts
+    tall = first.outline.shape[0] + layout.gap + second.outline.shape[0]
+    top = round(y + layout.pad + cy - tall / 2)
+    for text, offset in ((first, 0), (second, first.outline.shape[0] + layout.gap)):
+        w = text.outline.shape[1]
+        _paste_text(
+            layers, text, (round(x + layout.pad + cx - w / 2), top + offset), badge.text_rgb
+        )
+    heights = (first.letter_height, second.letter_height)
+    return AgeBadge(
+        shape=request.shape,
+        corner=corner,
+        lines=request.lines,
+        rect=rect,
+        fill=fill,
+        text=badge.text_rgb,
+        fill_source=source,
+        contrast=round(contrast_ratio(np.array(fill), np.array(badge.text_rgb)), 2),
+        background_delta_e=round(_delta_e(fill, background), 2),
+        letter_heights_px=heights,
+        thumb_px=round(min(heights) * scale, 1),
+        seed=request.seed,
+    )
+
+
+def _badge_area(
+    geometry: CoverGeometry, settings: CoverSettings, bottom_limit: int | None
+) -> RectPx:
+    """Część strefy przodu pod pasem tytułu (i nad małym podtytułem)."""
+    left, top, right, bottom = geometry.px(geometry.key_front)
+    band = top + round((bottom - top) * settings.title_band)
+    gap = round(GAP_IN * geometry.dpi)
+    lower = bottom if bottom_limit is None else bottom_limit - gap
+    return (left, band + gap, right, lower)
+
+
+def resolve_subtitle_mode(
+    mode: SubtitleMode,
+    badge: BadgeRequest | None,
+    geometry: CoverGeometry,
+    settings: CoverSettings,
+    title: str,
+    subtitle: str,
+) -> tuple[SubtitleMode, list[str], list[str]]:
+    """Tryb do narysowania, informacje i ostrzeżenia. `auto` mierzy podtytuł jak w trybie
+    `text`: za małe litery w miniaturze albo za dużo linii to plakietka."""
+    if not subtitle and mode in ("auto", "text", "badge_small_subtitle"):
+        return ("badge" if badge is not None and mode != "text" else "text"), [], []
+    if mode == "text":
+        return "text", [], []
+    if badge is None:
+        if mode == "auto":
+            return "text", [], []
+        return "text", [], ["książka nie ma plakietki z wiekiem (profil dla dorosłych): podtytuł"]
+    if mode != "auto":
+        return mode, [], []
+    thumb, lines = subtitle_fit(geometry, settings, title, subtitle)
+    if thumb < settings.thumbnail_min_text_px or lines > settings.subtitle_max_lines:
+        why = (
+            f"litery {thumb:.1f} px w miniaturze"
+            if thumb < settings.thumbnail_min_text_px
+            else f"{lines} linie"
+        )
+        return "badge", [f"Podtytuł nieczytelny w miniaturze ({why}): plakietka z wiekiem."], []
+    return "text", [], []
 
 
 # --- Kolor przodu (etap 2) -------------------------------------------------------------------
@@ -697,13 +1034,16 @@ def build_cover(
     spine_band: Callable[[], SpineBand | None] | None = None,
     title_color: TitleColorMode = "config",
     print_delta: PrintDelta | None = None,
+    subtitle_mode: SubtitleMode = "text",
+    badge: BadgeRequest | None = None,
 ) -> CoverBuild:
     """Okładka w warstwach. `colorize(szkic przodu) -> obraz RGB` to kolor z modelu (etap 2);
     bez niego przód zostaje szkicem na białym tle. `paint_back(gotowy przód) -> tył z
     grzbietem` (etap 3) działa tylko po pokolorowaniu przodu. `back_text`: opis na tyle.
     `spine_band` (po `paint_back`): pas na grzbiecie albo None, gdy styk jest dobry lub
     wygładzony. `title_color`: kolor tytułu z palety pokolorowanego przodu (`palette`, ze
-    zmianą w druku z `print_delta`) albo z ustawień."""
+    zmianą w druku z `print_delta`) albo z ustawień. `subtitle_mode` i `badge` (FR-31):
+    podtytuł, plakietka z wiekiem zamiast niego albo oba."""
     layers = CoverLayers.blank(geometry.size_px)
     with Image.open(front_page) as img:
         front = img.convert("L")
@@ -760,10 +1100,32 @@ def build_cover(
 
     colors = _title_colors(build, geometry, settings, title_color, print_delta)
     build.title_colors = colors
+    mode, notes, warnings = resolve_subtitle_mode(
+        subtitle_mode, badge, geometry, settings, title, subtitle
+    )
+    build.subtitle_mode = mode
+    build.badge_possible = badge is not None
+    build.notes += notes
+    build.warnings += warnings
+    band_subtitle = subtitle if mode == "text" else ""
     titles = place_titles(
-        layers, geometry, settings, title, subtitle, (colors.title, colors.subtitle)
+        layers, geometry, settings, title, band_subtitle, (colors.title, colors.subtitle)
     )
     build.placements.update(titles.placements)
+    small_height: int | None = None
+    if mode == "badge_small_subtitle" and subtitle:
+        rect, small_height = place_small_subtitle(
+            layers, geometry, settings, subtitle, colors.subtitle, titles.title_size
+        )
+        build.placements["subtitle"] = rect
+    if mode in ("badge", "badge_small_subtitle") and badge is not None:
+        limit = build.placements["subtitle"][1] if small_height is not None else None
+        area = _badge_area(geometry, settings, limit)
+        build.age_badge = place_age_badge(build, geometry, settings, badge, area, print_delta)
+        build.placements["age_badge"] = build.age_badge.rect
+    sub_height = titles.subtitle_letter_height_px if mode == "text" else small_height
+    if sub_height is not None:
+        build.subtitle_thumb_px = round(sub_height * thumbnail_scale(geometry, settings), 1)
     check_readability(build, geometry, settings, titles)
     check_placements(build, geometry)
     return build
@@ -832,6 +1194,24 @@ def check_readability(
             f"słaby kontrast tytułu z tłem ({build.title_contrast:g}:1, "
             f"zalecane ≥ {settings.title_min_contrast:g}:1)"
         )
+    minimum = settings.thumbnail_min_text_px
+    if build.subtitle_thumb_px is not None and build.subtitle_thumb_px < minimum:
+        if build.subtitle_mode != "text":
+            hint = "to mały podtytuł obok plakietki, w miniaturze liczy się plakietka"
+        elif build.badge_possible:
+            hint = "plakietka z wiekiem: --subtitle-mode badge"
+        else:  # dorośli (FR-31): plakietki z wiekiem nie ma
+            hint = "skróć podtytuł; książka dla dorosłych nie ma plakietki z wiekiem"
+        build.warnings.append(
+            f"podtytuł w miniaturze {settings.thumbnail_check_px} px ma litery wysokości "
+            f"{build.subtitle_thumb_px:g} px (zalecane ≥ {minimum:g} px): {hint}"
+        )
+    badge = build.age_badge
+    if badge is not None and badge.thumb_px < minimum:
+        build.warnings.append(
+            f"plakietka z wiekiem w miniaturze ma litery wysokości {badge.thumb_px:g} px "
+            f"(zalecane ≥ {minimum:g} px): na przodzie zabrakło miejsca"
+        )
     if build.spine_band is not None and build.spine_text:  # tekst grzbietu to czerń K100
         band = np.array(build.spine_band.rgb)
         build.spine_contrast = round(contrast_ratio(np.zeros(3), band), 2)
@@ -853,6 +1233,11 @@ def check_placements(build: CoverBuild, geometry: CoverGeometry) -> None:
     problems = []
     if band is not None and _overlaps(band, barcode):
         problems.append("pas na grzbiecie wchodzi w pole kodu kreskowego")
+    badge = build.placements.get("age_badge")
+    for name in ("title", "subtitle"):
+        rect = build.placements.get(name)
+        if badge is not None and rect is not None and _overlaps(badge, rect):
+            problems.append(f"plakietka z wiekiem zasłania {name}")
     for name, rect in build.placements.items():
         if name == "spine_band":
             continue

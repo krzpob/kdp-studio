@@ -20,7 +20,15 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kdp_studio import __version__
 from kdp_studio.book_input import BookInput, ConfigFileInfo
-from kdp_studio.config import CopyrightVariant
+from kdp_studio.config import (
+    BadgeCorner,
+    BadgeLabel,
+    BadgeShape,
+    BadgeShapeChoice,
+    CopyrightVariant,
+    SubtitleMode,
+    TitleColorMode,
+)
 from kdp_studio.pipeline.aplus_models import AplusInfo
 from kdp_studio.pipeline.belongs_to import FRONT_NAME, BelongsToOutcome, Layout
 from kdp_studio.pipeline.cost import COST_DIGITS
@@ -383,6 +391,32 @@ class CoverSelectionInfo(_Model):
     warnings: list[str] = []
 
 
+class CoverTextOptions(_Model):
+    """Opcje napisów przodu, o które prosiło uruchomienie (FR-31). Inne niż przy poprzedniej
+    okładce: nowe napisy na zapisanych grafikach, bez modelu obrazu."""
+
+    subtitle_mode: SubtitleMode = "text"  # okładki sprzed FR-31 mają podtytuł
+    badge_label: BadgeLabel = "ages"
+    badge_shape: BadgeShapeChoice = "auto"
+    title_color: TitleColorMode = "config"
+
+
+class CoverAgeBadge(_Model):
+    """Plakietka z wiekiem na przodzie (FR-31), rysowana przez program."""
+
+    label: BadgeLabel  # terms.age_badge
+    shape: BadgeShape
+    corner: BadgeCorner
+    lines: list[str]
+    fill_rgb: tuple[int, int, int]
+    text_rgb: tuple[int, int, int]
+    fill_source: str  # palette albo config
+    contrast: float  # kontrast WCAG tekstu z wypełnieniem
+    background_delta_e: float  # różnica wypełnienia od tła pod plakietką
+    thumb_px: float  # litery mniejszej linii w miniaturze thumbnail_check_px
+    seed: int  # ziarno plamy (splat)
+
+
 class CoverInfo(_Model):
     """Okładka paperback (FR-15, `kdp-studio cover`)."""
 
@@ -405,6 +439,11 @@ class CoverInfo(_Model):
     back_text: bool = False
     title_width: float | None = None  # szerokość tytułu / szerokość przodu (#135)
     title_colors: CoverTitleColors | None = None
+    # FR-31: użyty tryb podtytułu (text, badge, badge_small_subtitle); None: okładka sprzed FR-31
+    subtitle_mode: SubtitleMode | None = None
+    text_options: CoverTextOptions | None = None  # None: okładka sprzed FR-31
+    subtitle_thumb_px: float | None = None  # litery podtytułu w miniaturze; None: bez podtytułu
+    age_badge: CoverAgeBadge | None = None
     palette: list[CoverPaletteColor] = []  # główne kolory pokolorowanego przodu
     qa: CoverQAResult | None = None
     qa_error: str | None = None

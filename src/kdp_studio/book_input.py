@@ -22,10 +22,13 @@ from kdp_studio.config import (
     AplusComparisonBook,
     AplusLayout,
     AppConfig,
+    BadgeLabel,
+    BadgeShapeChoice,
     CopyrightVariant,
     FirstPage,
     ImageQuality,
     LogLevel,
+    SubtitleMode,
     TitleColorMode,
 )
 from kdp_studio.models import Character, UserScene
@@ -75,6 +78,12 @@ class CoverInput(_Input):
     back_text: bool | None = None
     spine_band: bool | None = None
     title_color: TitleColorMode | None = None  # palette albo config (#135)
+    # FR-31: podtytuł albo plakietka z wiekiem; zmiana samych napisów okładki składa ją
+    # z zapisanych grafik modelu, chyba że `new_images` (--new-images)
+    subtitle_mode: SubtitleMode | None = None
+    badge_label: BadgeLabel | None = None
+    badge_shape: BadgeShapeChoice | None = None
+    new_images: bool | None = None
     qa: bool | None = None
     image_quality: ImageQuality | None = None
     max_cost: Annotated[float, Field(gt=0)] | None = None
