@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -82,6 +83,9 @@ from tests.scenariusze.fakes import Fakes
 PAGE_TIMEOUT_S = 30
 STEP_TIMEOUT_S = 120
 LIST_OPEN_S = 2  # tyle czeka na pozycje listy, zanim kliknie ją ponownie
+NUMBER_TIMEOUT_S = 5.0  # jedna próba wpisania liczby (_number), potem następna
+STABLE_S = 0.5  # tyle po Enterze pole ma pokazywać wartość przy bezczynnej stronie
+PLAN_TRIES = 3  # kliknięcia „Pokaż plan i koszt”, gdy przycisk potwierdzenia się nie pojawia
 IDLE = {"initial", "notRunning"}  # data-test-script-state bez trwającego przebiegu
 # Streamlit podmienia elementy przy każdym odświeżeniu strony, więc próbę trzeba powtórzyć.
 RETRY = (
@@ -126,6 +130,14 @@ def _usd(text: str) -> float:
     if match is None:
         raise RuntimeError(f"to nie jest kwota: {text}")
     return float(match[1])
+
+
+def _same_number(shown: str, value: str) -> bool:
+    """Wartość pola liczby po zatwierdzeniu (Streamlit formatuje ją po swojemu, np. 2.50)."""
+    try:
+        return float(shown) == float(value)
+    except ValueError:
+        return shown == value
 
 
 class UiDriver(CliDriver):
@@ -230,10 +242,29 @@ class UiDriver(CliDriver):
         )
 
     def _number(self, key: str, value: str) -> None:
-        """Pole liczby: nowa wartość zatwierdzona Enterem."""
-        field = self._find(f"{_css(key)} input")
-        self._replace_text(field, value)
-        field.send_keys(Keys.ENTER)
+        """Pole liczby: nowa wartość zatwierdzona Enterem, potem sprawdzona po przebiegu skryptu.
+
+        Pisanie w trakcie przebiegu bywa przerwane: Streamlit rysuje pole od nowa ze starą
+        wartością, a dopisana cyfra daje np. „18”, które pole przycina do maksimum (CI #165:
+        8 nowych stron zamiast tego 14). Dlatego najpierw bezczynność, a po Enterze kontrola
+        wartości w świeżo narysowanym polu i najwyżej dwie kolejne próby."""
+        css = f"{_css(key)} input"
+        for _ in range(3):
+            self._wait(lambda: self._idle() or None, "strona bez trwającego przebiegu")
+            field = self._find(css)
+            self._replace_text(field, value)
+            field.send_keys(Keys.ENTER)
+
+            try:
+                self._wait(
+                    partial(self._committed, css, value, []),
+                    f"pole {key} z „{value}”",
+                    NUMBER_TIMEOUT_S,
+                )
+                return
+            except RuntimeError:
+                continue  # inna wartość po przebiegu: wpisz jeszcze raz
+        raise RuntimeError(f"pole {key} nie przyjęło wartości {value}")
 
     def finish_book(self) -> Result:
         self._open_book()
@@ -372,9 +403,31 @@ class UiDriver(CliDriver):
             )
         self._number(add_pages.COUNT_KEY, str(count))
         kind = add_pages.ADD_PAGES
-        self._click(f"{_css(kind.key('plan'))} button")
+        self._show_plan(kind.key("plan"), kind.key("confirm"))
         self._click(f"{_css(kind.key('confirm'))} button")
         return self._outcome()
+
+    def _committed(self, css: str, value: str, since: list[float]) -> bool | None:
+        """Pole pokazuje `value` przy bezczynnej stronie od co najmniej STABLE_S. Bezczynność
+        tuż po Enterze bywa sprzed przebiegu, który Enter dopiero uruchomi."""
+        shown = self._now(css).get_attribute("value") or ""
+        if not (self._idle() and _same_number(shown, value)):
+            since.clear()
+            return None
+        since[:1] = since[:1] or [time.monotonic()]
+        return (time.monotonic() - since[0] >= STABLE_S) or None
+
+    def _show_plan(self, plan: str, confirm: str) -> None:
+        """„Pokaż plan i koszt”, aż pojawi się „Potwierdź”: klik w przebiegu, który Streamlit
+        przerwał, bywa zgubiony mimo kontroli bezczynności (CI #165)."""
+        for _ in range(PLAN_TRIES):
+            self._click(f"{_css(plan)} button")
+            try:
+                self._find(f"{_css(confirm)} button", NUMBER_TIMEOUT_S)
+                return
+            except RuntimeError:
+                continue
+        raise RuntimeError(f"po {PLAN_TRIES} kliknięciach {plan} nie ma {confirm}")
 
     def continue_book(self) -> Result:
         """UI-6: kreator od bieżącego kroku (po nowych stronach: grafiki) do gotowej książki."""
