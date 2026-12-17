@@ -27,7 +27,6 @@ from kdp_studio.config import (
     BadgeShapeChoice,
     CopyrightVariant,
     SubtitleMode,
-    TitleColorMode,
 )
 from kdp_studio.pipeline.aplus_models import AplusInfo
 from kdp_studio.pipeline.belongs_to import FRONT_NAME, BelongsToOutcome, Layout
@@ -299,7 +298,8 @@ class CoverTitleColors(_Model):
 
     title: tuple[int, int, int]
     subtitle: tuple[int, int, int]
-    source: Literal["palette", "config"]  # paleta przodu albo title_fill_rgb/subtitle_fill_rgb
+    # paleta przodu, title_fill_rgb/subtitle_fill_rgb albo kolor z --title-color (manual)
+    source: Literal["palette", "config", "manual"]
     title_delta_e: float | None = None  # różnica od tła pasa tytułu
     title_share: float | None = None  # udział koloru tytułu na przodzie
 
@@ -398,7 +398,10 @@ class CoverTextOptions(_Model):
     subtitle_mode: SubtitleMode = "text"  # okładki sprzed FR-31 mają podtytuł
     badge_label: BadgeLabel = "ages"
     badge_shape: BadgeShapeChoice = "auto"
-    title_color: TitleColorMode = "config"
+    title_color: str = "config"  # palette, config albo #RRGGBB
+    title_halo: bool = False  # biała otoczka liter tytułu
+    badge_fill: str = "auto"  # auto albo #RRGGBB
+    badge_text: str | None = None  # #RRGGBB; None: cover.age_badge.text_rgb
 
 
 class CoverAgeBadge(_Model):
@@ -410,7 +413,7 @@ class CoverAgeBadge(_Model):
     lines: list[str]
     fill_rgb: tuple[int, int, int]
     text_rgb: tuple[int, int, int]
-    fill_source: str  # palette albo config
+    fill_source: str  # palette, config albo manual (--badge-fill)
     contrast: float  # kontrast WCAG tekstu z wypełnieniem
     background_delta_e: float  # różnica wypełnienia od tła pod plakietką
     thumb_px: float  # litery mniejszej linii w miniaturze thumbnail_check_px

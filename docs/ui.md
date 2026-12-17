@@ -50,6 +50,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-7 ✅ | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
 | UI-7a ✅ | Okładka pod miniaturkę, część 1 (FR-15 #135): kolor tytułu, podgląd miniaturki w rozmiarze z wyników Amazona, paleta i szerokość tytułu | #135 | tak |
 | UI-7b | Okładka pod miniaturkę, część 2 (FR-15 #137): układ przodu `full`, `partial`, `grid` w karcie okładki i kroku 5 kreatora | #137 | tak |
+| UI-7c | Kolory napisów okładki (FR-31 #167): kolor tytułu z próbek palety albo dowolny, kolory plakietki z wiekiem, biała otoczka tytułu; zmiana składa okładkę z zapisanych grafik bez kosztu | #166 | nie (tylko QA przy `--qa`) |
 | UI-8 ✅ | Opublikowana książka (FR-28): przycisk „Opublikowano” z formularzem ASIN i ISBN, znacznik „w sprzedaży”, blokady tytułu, podtytułu, okładki i druku na stronach UI; po usłudze i poleceniu `published` (PR #145) | #119 | tak (`published`) |
 | UI-9 ✅ | Kopia na inny rynek (FR-29): przycisk na stronie książki, wybór rynku o innym języku, plan z kosztem, po kroku przejście do kopii (PR #147) | #140 | tak (`market-copy`) |
 | UI-10 ✅ | Bohaterowie (FR-27) i własne sceny (FR-26) w formularzu nowej książki, z biblioteką bohaterów do serii (PR #161) | #149 | tak (krok pomysłów) |

@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Self, get_args
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 CONFIG_DIR_ENV = "KDP_STUDIO_CONFIG_DIR"
 DEFAULT_CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
@@ -516,6 +523,59 @@ class SpineBandSettings(_Strict):
 
 
 TitleColorMode = Literal["palette", "config"]  # kolor tytułu z palety przodu albo z ustawień
+TITLE_COLOR_MODES: tuple[TitleColorMode, ...] = ("palette", "config")
+
+# Kolory napisów okładki podane przez użytkownika (--title-color, --badge-fill, --badge-text):
+# #RRGGBB, R,G,B albo jedna z tych nazw.
+NAMED_COLORS: dict[str, tuple[int, int, int]] = {
+    "white": (255, 255, 255),
+    "light-blue": (190, 226, 255),
+    "red": (205, 32, 44),
+}
+COLOR_HELP = "#RRGGBB, R,G,B albo " + ", ".join(NAMED_COLORS)
+
+
+def parse_color(value: str) -> tuple[int, int, int]:
+    """Kolor `#RRGGBB`, `R,G,B` albo nazwa z `NAMED_COLORS`; ValueError z opisem po polsku."""
+    text = value.strip().lower()
+    if text in NAMED_COLORS:
+        return NAMED_COLORS[text]
+    try:
+        if text.startswith("#") and len(text) == 7:
+            channels = [int(text[i : i + 2], 16) for i in (1, 3, 5)]
+        else:
+            channels = [int(part) for part in text.split(",")]
+    except ValueError:
+        channels = []
+    if len(channels) != 3 or not all(0 <= c <= 255 for c in channels):
+        raise ValueError(f"nieznany kolor {value!r}: podaj {COLOR_HELP}")
+    r, g, b = channels
+    return (r, g, b)
+
+
+def color_text(rgb: tuple[int, int, int]) -> str:
+    """Kolor w postaci zapisywanej w manifeście i porównywanej między uruchomieniami."""
+    r, g, b = rgb
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def _color(value: str) -> str:
+    return color_text(parse_color(value))
+
+
+def _title_color(value: str) -> str:
+    return value if value in TITLE_COLOR_MODES else _color(value)
+
+
+def _badge_fill(value: str) -> str:
+    return value if value == "auto" else _color(value)
+
+
+# Kolor tytułu: palette, config albo konkretny kolor (zapisany jako #RRGGBB).
+TitleColorChoice = Annotated[str, AfterValidator(_title_color)]
+# Wypełnienie plakietki z wiekiem: auto (paleta przodu) albo konkretny kolor.
+BadgeFillChoice = Annotated[str, AfterValidator(_badge_fill)]
+ColorChoice = Annotated[str, AfterValidator(_color)]  # konkretny kolor, zapisany jako #RRGGBB
 
 
 class TitlePaletteSettings(_Strict):
@@ -581,7 +641,10 @@ class AgeBadgeSettings(_Strict):
         (20, 120, 60),
         (110, 40, 160),
     ]
-    text_rgb: tuple[ColorChannel, ColorChannel, ColorChannel] = (255, 255, 255)
+    text_rgb: tuple[ColorChannel, ColorChannel, ColorChannel] = (255, 255, 255)  # --badge-text
+    # --badge-fill: auto (kolor z palety przodu, jak wyżej) albo konkretny kolor, który wygrywa
+    # z paletą; słaby kontrast albo kolor jak tło to wtedy tylko ostrzeżenie.
+    fill: BadgeFillChoice = "auto"
 
     @model_validator(mode="after")
     def _corners_once(self) -> Self:
@@ -610,7 +673,11 @@ class CoverSettings(_Strict):
     title_font_pt: Annotated[float, Field(gt=0)] = 64
     title_width: Annotated[float, Field(gt=0, le=1)] = 0.8  # udział szerokości przodu
     title_width_min: Annotated[float, Field(gt=0, le=1)] = 0.7  # mniej to ostrzeżenie
-    title_color: TitleColorMode = "palette"  # --title-color
+    title_color: TitleColorChoice = "palette"  # --title-color: palette, config albo kolor
+    # Biała otoczka wokół czarnego obrysu liter tytułu i podtytułu (--title-halo): odcina napis
+    # od ruchliwej grafiki pod nim, jak naklejka.
+    title_halo: bool = False
+    title_halo_pt: Annotated[float, Field(gt=0)] = 6.0
     title_palette: TitlePaletteSettings = TitlePaletteSettings()
     # Paleta przodu: odcienie bliżej niż palette_merge_delta_e to jeden kolor; liczą się kolory
     # z udziałem co najmniej palette_min_share, a więcej niż palette_max_colors to ostrzeżenie.

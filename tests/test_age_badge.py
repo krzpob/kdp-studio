@@ -299,6 +299,9 @@ def test_cover_records_the_badge_and_the_options(book: CoverVision) -> None:
         "badge_label": "kids",
         "badge_shape": "heart",
         "title_color": "palette",
+        "title_halo": False,
+        "badge_fill": "auto",
+        "badge_text": None,
     }
     badge = cover["age_badge"]
     assert badge["shape"] == "heart" and badge["label"] == "kids"

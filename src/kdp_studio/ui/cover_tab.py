@@ -35,6 +35,8 @@ FREE = "Okładka bez koloru: program składa szkic bez wywołań API, bez kosztu
 COVER = RedoKind("cover", "cover", "cover", NOUN, "Okładka", "z ponowieniami", free=FREE)
 AUTO = "auto"  # strona przodu, którą wybierze program albo model z wizją
 TITLE_COLORS = {"palette": "z grafiki", "config": "z ustawień"}  # --title-color
+# Skąd kolor tytułu narysowanej okładki; „podany ręcznie” to --title-color z kolorem (CLI).
+COLOR_SOURCES = {**TITLE_COLORS, "manual": "podany ręcznie"}
 SUBTITLE_MODES = {  # --subtitle-mode (FR-31)
     "auto": "auto",
     "text": "podtytuł",
@@ -131,7 +133,9 @@ def cover_options(
     title_key = kind.key("title_color")
     # Także None: Streamlit potrafi zostawić pusty stan kontrolki, która znikła z karty.
     if st.session_state.get(title_key) not in TITLE_COLORS:
-        st.session_state[title_key] = section.title_color or settings.title_color
+        start = section.title_color or settings.title_color
+        # Kolor podany wprost (#RRGGBB) ustawia na razie tylko CLI i plik parametrów.
+        st.session_state[title_key] = start if start in TITLE_COLORS else "palette"
     st.segmented_control(
         "Kolor tytułu",
         list(TITLE_COLORS),
@@ -347,7 +351,7 @@ def _title_and_palette(cover: CoverInfo, settings_min: float, max_colors: int) -
             st.caption(plain(text))
     colors = cover.title_colors
     if colors is not None:
-        origin = TITLE_COLORS[colors.source]
+        origin = COLOR_SOURCES[colors.source]
         st.html(
             f"<div>Kolory tytułu ({origin}): "
             + _swatch(colors.title, f"tytuł {hex_color(colors.title)}")

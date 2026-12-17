@@ -29,7 +29,9 @@ from kdp_studio.config import (
     BADGE_LABELS,
     BADGE_SHAPES,
     CMYK_PROFILE_ENV,
+    COLOR_HELP,
     SUBTITLE_MODES,
+    TITLE_COLOR_MODES,
     AppConfig,
     BadgeLabel,
     BadgeShapeChoice,
@@ -38,6 +40,8 @@ from kdp_studio.config import (
     LogLevel,
     SubtitleMode,
     TitleColorMode,
+    color_text,
+    parse_color,
 )
 from kdp_studio.models import BookIdeas, BookSpec
 from kdp_studio.observability import (
@@ -242,10 +246,13 @@ class CoverSetup:
     back_text: bool
     spine_band: bool
     quality: str
-    title_color: TitleColorMode = "palette"
+    title_color: str = "palette"  # palette, config albo #RRGGBB
     subtitle_mode: SubtitleMode = "auto"  # FR-31
     badge_label: BadgeLabel = "ages"
     badge_shape: BadgeShapeChoice = "auto"
+    title_halo: bool = False
+    badge_fill: str = "auto"  # auto albo #RRGGBB
+    badge_text: str | None = None  # #RRGGBB; None: cover.age_badge.text_rgb
 
     @property
     def needs_vision(self) -> bool:
@@ -275,19 +282,19 @@ def cover_setup(
     quality: str,
     converter: Converter = cmyk.converter_from,
     manual: bool = False,
-    title_color: TitleColorMode | None = None,
+    title_color: str | None = None,
     subtitle_mode: SubtitleMode | None = None,
     badge_label: BadgeLabel | None = None,
     badge_shape: BadgeShapeChoice | None = None,
+    title_halo: bool | None = None,
+    badge_fill: str | None = None,
+    badge_text: str | None = None,
 ) -> CoverSetup:
     """Flagi okładki (domyślnie z settings.yaml) i kontrole bez wywołań API."""
     settings = config.settings.cover
     if not settings.title_font_path.is_file():
         raise DataError([f"brak czcionki tytułu {settings.title_font_path} (cover.title_font)"])
-    if title_color not in (None, *TITLE_COLORS):
-        raise DataError(
-            [f"--title-color: nieznana wartość {title_color!r}; dozwolone: palette, config"]
-        )
+    colors = _text_colors(title_color, badge_fill, badge_text)
     for flag, value, allowed in (
         ("--subtitle-mode", subtitle_mode, SUBTITLE_MODES),
         ("--badge-label", badge_label, BADGE_LABELS),
@@ -313,11 +320,48 @@ def cover_setup(
         back_text=settings.back_text if back_text is None else back_text,
         spine_band=band,
         quality=quality,
-        title_color=settings.title_color if title_color is None else title_color,
+        title_color=settings.title_color if colors.title_color is None else colors.title_color,
         subtitle_mode=settings.subtitle if subtitle_mode is None else subtitle_mode,
         badge_label=settings.age_badge.label if badge_label is None else badge_label,
         badge_shape=settings.age_badge.shape if badge_shape is None else badge_shape,
+        title_halo=settings.title_halo if title_halo is None else title_halo,
+        badge_fill=settings.age_badge.fill if colors.badge_fill is None else colors.badge_fill,
+        badge_text=colors.badge_text,
     )
+
+
+@dataclass(frozen=True)
+class _TextColors:
+    title_color: str | None
+    badge_fill: str | None
+    badge_text: str | None
+
+
+def _text_colors(
+    title_color: str | None, badge_fill: str | None, badge_text: str | None
+) -> _TextColors:
+    """Kolory napisów z flag: tryb albo kolor zapisany jako #RRGGBB (wszystkie błędy naraz)."""
+    errors = []
+    values: list[str | None] = []
+    for flag, value, modes in (
+        ("--title-color", title_color, TITLE_COLOR_MODES),
+        ("--badge-fill", badge_fill, ("auto",)),
+        ("--badge-text", badge_text, ()),
+    ):
+        if value is None or value in modes:
+            values.append(value)
+            continue
+        try:
+            values.append(color_text(parse_color(value)))
+        except ValueError:
+            allowed = ", ".join(modes) + " albo kolor" if modes else "kolor"
+            errors.append(
+                f"{flag}: nieznana wartość {value!r}; dozwolone: {allowed} ({COLOR_HELP})"
+            )
+            values.append(None)
+    if errors:
+        raise DataError(errors)
+    return _TextColors(*values)
 
 
 def badge_problems(config: AppConfig, market: str, age: str, mode: SubtitleMode) -> list[str]:
@@ -353,7 +397,13 @@ def badge_request(
         return None
     words = [*ideas.theme_anchors, ideas.book.title]
     shape = choose_shape(config.settings.cover.age_badge, setup.badge_shape, words)
-    return BadgeRequest(lines, shape, shape_seed(ideas.book.title))
+    return BadgeRequest(
+        lines,
+        shape,
+        shape_seed(ideas.book.title),
+        fill=None if setup.badge_fill == "auto" else parse_color(setup.badge_fill),
+        text=None if setup.badge_text is None else parse_color(setup.badge_text),
+    )
 
 
 def badge_text(config: AppConfig, spec: BookSpec, setup: CoverSetup) -> str:
@@ -413,12 +463,15 @@ class CoverRun:
     back_text: bool = False
     costs: CostTracker | None = None
     cost_start: float = 0.0  # wydatki uruchomienia przed okładką (generate --cover)
-    title_color: TitleColorMode = "palette"
+    title_color: str = "palette"
     saved: bool = False  # FR-29: grafiki z modelu odczytane z okładki oryginału
     subtitle_mode: SubtitleMode = "text"  # FR-31
     badge: BadgeRequest | None = None
     badge_label: BadgeLabel = "ages"
     badge_shape: BadgeShapeChoice = "auto"
+    title_halo: bool = False
+    badge_fill: str = "auto"
+    badge_text: str | None = None
 
 
 def _spend(costs: CostTracker, model: str, usage: Usage) -> None:
@@ -495,6 +548,9 @@ def cover_run(
         badge=badge_request(config, spec, ideas, setup),
         badge_label=setup.badge_label,
         badge_shape=setup.badge_shape,
+        title_halo=setup.title_halo,
+        badge_fill=setup.badge_fill,
+        badge_text=setup.badge_text,
     )
     if images is not None and costs is not None:
         raw_dir = target / COVER_DIR / RAW_DIR
@@ -724,6 +780,7 @@ def make_cover(run: CoverRun) -> CoverResult:
             title_color=run.title_color,
             subtitle_mode=run.subtitle_mode,
             badge=run.badge,
+            title_halo=run.title_halo,
             print_delta=partial(
                 cmyk.print_delta_e,
                 converter=run.converter,
@@ -968,7 +1025,9 @@ def _report(
     )
     colors = build.title_colors
     if colors is not None:
-        origin = "z grafiki" if colors.source == "palette" else "z ustawień"
+        origin = {"palette": "z grafiki", "config": "z ustawień", "manual": "podane ręcznie"}[
+            colors.source
+        ]
         progress.info(
             f"Kolory tytułu {origin}: tytuł {hex_color(colors.title)}, "
             f"podtytuł {hex_color(colors.subtitle)}."
@@ -1021,6 +1080,9 @@ def text_options(run: CoverRun | CoverSetup) -> CoverTextOptions:
         badge_label=run.badge_label,
         badge_shape=run.badge_shape,
         title_color=run.title_color,
+        title_halo=run.title_halo,
+        badge_fill=run.badge_fill,
+        badge_text=run.badge_text,
     )
 
 
@@ -1187,6 +1249,9 @@ def saved_cover_setup(config: AppConfig, info: CoverInfo, converter: Converter) 
         subtitle_mode=options.subtitle_mode,
         badge_label=options.badge_label,
         badge_shape=options.badge_shape,
+        title_halo=options.title_halo,
+        badge_fill=options.badge_fill,
+        badge_text=options.badge_text,
     )
 
 
@@ -1367,6 +1432,9 @@ def _setup(
         subtitle_mode=section.subtitle_mode,
         badge_label=section.badge_label,
         badge_shape=section.badge_shape,
+        title_halo=section.title_halo,
+        badge_fill=section.badge_fill,
+        badge_text=section.badge_text,
     )
     spec = spec_from_manifest(manifest)
     problems = badge_problems(config, spec.market, spec.age, setup.subtitle_mode)
@@ -1532,6 +1600,9 @@ def _reuse_setup(s: _Setup) -> CoverSetup:
         subtitle_mode=s.setup.subtitle_mode,
         badge_label=s.setup.badge_label,
         badge_shape=s.setup.badge_shape,
+        title_halo=s.setup.title_halo,
+        badge_fill=s.setup.badge_fill,
+        badge_text=s.setup.badge_text,
     )
 
 

@@ -32,6 +32,7 @@ from kdp_studio.book_input import (
     resolve_input,
 )
 from kdp_studio.config import (
+    COLOR_HELP,
     MAX_CONCURRENCY,
     AplusLayout,
     AppConfig,
@@ -408,8 +409,33 @@ TitleColorOpt = Annotated[
     typer.Option(
         "--title-color",
         help="Kolor tytułu na przodzie: palette (kolor z pokolorowanej grafiki, nasycony i inny "
-        "niż tło za tytułem) albo config (cover.title_fill_rgb i subtitle_fill_rgb). Domyślnie "
+        "niż tło za tytułem), config (cover.title_fill_rgb i subtitle_fill_rgb) albo kolor "
+        f"({COLOR_HELP}), np. jeden z palety przodu, którą wypisuje polecenie cover. Domyślnie "
         "cover.title_color.",
+    ),
+]
+TitleHaloOpt = Annotated[
+    bool | None,
+    typer.Option(
+        "--title-halo/--no-title-halo",
+        help="Biała otoczka wokół czarnego obrysu liter tytułu (szerokość cover.title_halo_pt): "
+        "odcina tytuł od ruchliwej grafiki pod nim. Domyślnie cover.title_halo.",
+    ),
+]
+BadgeFillOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--badge-fill",
+        help="Wypełnienie plakietki z wiekiem (FR-31): auto (kolor z palety przodu) albo kolor "
+        f"({COLOR_HELP}), który wygrywa z paletą. Domyślnie cover.age_badge.fill.",
+    ),
+]
+BadgeTextOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--badge-text",
+        help=f"Kolor napisu plakietki z wiekiem ({COLOR_HELP}). Domyślnie "
+        "cover.age_badge.text_rgb.",
     ),
 ]
 SubtitleModeOpt = Annotated[
@@ -1058,6 +1084,10 @@ def generate(
     subtitle_mode: SubtitleModeOpt = None,
     badge_label: BadgeLabelOpt = None,
     badge_shape: BadgeShapeOpt = None,
+    title_color: TitleColorOpt = None,
+    title_halo: TitleHaloOpt = None,
+    badge_fill: BadgeFillOpt = None,
+    badge_text: BadgeTextOpt = None,
     max_cost: MaxCostOpt = None,
     log_level: LogLevelOpt = None,
 ) -> None:
@@ -1099,6 +1129,10 @@ def generate(
                 subtitle_mode=subtitle_mode,
                 badge_label=badge_label,
                 badge_shape=badge_shape,
+                title_color=title_color,
+                title_halo=title_halo,
+                badge_fill=badge_fill,
+                badge_text=badge_text,
             ),
         ),
         GENERATE_FLAGS,
@@ -1238,6 +1272,9 @@ def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) 
             subtitle_mode=cover.subtitle_mode,
             badge_label=cover.badge_label,
             badge_shape=cover.badge_shape,
+            title_halo=cover.title_halo,
+            badge_fill=cover.badge_fill,
+            badge_text=cover.badge_text,
         )
     )
     problems = badge_problems(config, spec.market, spec.age, setup.subtitle_mode)
@@ -1436,12 +1473,16 @@ def cover(
     badge_label: BadgeLabelOpt = None,
     badge_shape: BadgeShapeOpt = None,
     title_color: TitleColorOpt = None,
+    title_halo: TitleHaloOpt = None,
+    badge_fill: BadgeFillOpt = None,
+    badge_text: BadgeTextOpt = None,
     new_images: Annotated[
         bool,
         typer.Option(
             "--new-images",
             help="Nowe grafiki z modelu nawet wtedy, gdy zmieniają się tylko napisy przodu "
-            "(--subtitle-mode, --badge-label, --badge-shape, --title-color); bez tej flagi "
+            "(--subtitle-mode, --badge-label, --badge-shape, --badge-fill, --badge-text, "
+            "--title-color, --title-halo); bez tej flagi "
             "okładka powstaje wtedy z zapisanych grafik, bez kosztu (FR-31).",
         ),
     ] = False,
@@ -1478,9 +1519,12 @@ def cover(
                 back_text=back_text,
                 spine_band=spine_band,
                 title_color=title_color,
+                title_halo=title_halo,
                 subtitle_mode=subtitle_mode,
                 badge_label=badge_label,
                 badge_shape=badge_shape,
+                badge_fill=badge_fill,
+                badge_text=badge_text,
                 new_images=new_images or None,
                 qa=qa,
                 image_quality=image_quality,

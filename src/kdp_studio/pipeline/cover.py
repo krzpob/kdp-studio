@@ -25,7 +25,14 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from kdp_studio.config import BadgeCorner, BadgeShape, CoverSettings, SubtitleMode, TitleColorMode
+from kdp_studio.config import (
+    TITLE_COLOR_MODES,
+    BadgeCorner,
+    BadgeShape,
+    CoverSettings,
+    SubtitleMode,
+    parse_color,
+)
 from kdp_studio.pipeline.age_badge import box_size, shape_mask, text_center
 from kdp_studio.pipeline.cover_band import (
     RGB,
@@ -36,6 +43,7 @@ from kdp_studio.pipeline.cover_band import (
     choose_title_colors,
     config_title_colors,
     main_palette,
+    manual_title_colors,
     sample_pixels,
 )
 from kdp_studio.pipeline.cover_colors import band_colors, hex_color, to_lab
@@ -254,14 +262,22 @@ class _Text:
     ink: np.ndarray  # True = litera
     outline: np.ndarray  # True = litera albo obrys
     letter_height: int  # wysokość liter bez obrysu (kontrola czytelności)
+    halo: np.ndarray | None = None  # True = litera, obrys albo biała otoczka wokół obrysu
 
 
-def _outlined(text: str, font: ImageFont.FreeTypeFont, radius: int) -> _Text:
-    mask = _text_mask(text, font)
-    ink = np.pad(np.asarray(mask) == BLACK, radius)
+def _dilated(mask: np.ndarray, radius: int) -> np.ndarray:
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
-    outline = cv2.dilate(ink.astype(np.uint8), kernel) > 0 if radius else ink
-    return _Text(ink=ink, outline=np.asarray(outline), letter_height=mask.height)
+    return np.asarray(cv2.dilate(mask.astype(np.uint8), kernel) > 0)
+
+
+def _outlined(text: str, font: ImageFont.FreeTypeFont, radius: int, halo: int = 0) -> _Text:
+    """Litery z czarnym obrysem `radius` px i opcjonalną białą otoczką `halo` px wokół niego;
+    maski mają margines na obrys i otoczkę."""
+    mask = _text_mask(text, font)
+    ink = np.pad(np.asarray(mask) == BLACK, radius + halo)
+    outline = _dilated(ink, radius) if radius else ink
+    ring = _dilated(outline, halo) if halo else None
+    return _Text(ink=ink, outline=outline, letter_height=mask.height, halo=ring)
 
 
 def _resized(text: _Text, scale: float) -> _Text:
@@ -275,17 +291,33 @@ def _resized(text: _Text, scale: float) -> _Text:
             cv2.resize(mask.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
         )
 
-    return _Text(shrink(text.ink), shrink(text.outline), max(1, round(text.letter_height * scale)))
+    return _Text(
+        shrink(text.ink),
+        shrink(text.outline),
+        max(1, round(text.letter_height * scale)),
+        None if text.halo is None else shrink(text.halo),
+    )
 
 
 def _paste_text(
     layers: CoverLayers, text: _Text, origin: tuple[int, int], fill: tuple[int, int, int]
 ) -> RectPx:
-    """Obrys do warstwy K100, wnętrze liter w kolorze `fill` do warstwy koloru."""
+    """Obrys do warstwy K100, wnętrze liter w kolorze `fill` do warstwy koloru, otoczka
+    (jeśli jest) jako sam papier: biała, bez farby i bez konturów grafiki pod nią."""
     x, y = origin
     h, w = text.outline.shape
     rect = (x, y, x + w, y + h)
+    if text.halo is not None:
+        ring = text.halo & ~text.outline
+        paper = np.asarray(layers.paper.crop(rect)).copy()
+        paper[ring] = BLACK  # 0 = sam papier K0
+        layers.paper.paste(Image.fromarray(paper), (x, y))
+        under = np.asarray(layers.color.crop(rect)).copy()
+        under[ring] = (255, 255, 255)
+        layers.color.paste(Image.fromarray(under), (x, y))
     black = np.asarray(layers.black.crop(rect)).copy()
+    if text.halo is not None:
+        black[text.halo] = WHITE
     black[text.outline] = BLACK
     black[text.ink] = WHITE
     layers.black.paste(Image.fromarray(black), (x, y))
@@ -324,24 +356,27 @@ def _title_blocks(
     trim_width = round(geometry.trim_in[0] * geometry.dpi)
     reference = round(settings.title_font_pt / POINTS_PER_INCH * geometry.dpi)
     radius = round(settings.title_outline_pt / POINTS_PER_INCH * geometry.dpi)
-    max_width = min(width, round(trim_width * settings.title_width)) - 2 * radius
+    halo = title_halo_px(geometry, settings)
+    max_width = min(width, round(trim_width * settings.title_width)) - 2 * (radius + halo)
     extra = 0.3 + settings.subtitle_scale * 1.3 if subtitle else 0.0  # odstępy i podtytuł
     lines = _title_lines(settings, title, max(1, max_width), band - top, extra)
     size = int(lines[0][1].size)
     if size < reference * MIN_TITLE_SCALE:
         raise CoverError("tytuł nie mieści się na przodzie okładki (za długi)")
-    texts = [_outlined(line, font, radius) for line, font in lines]
+    texts = [_outlined(line, font, radius, halo) for line, font in lines]
     sub_text = None
     sub_lines = 0
     if subtitle:
         sub_radius = max(1, round(radius * settings.subtitle_scale))
+        sub_halo = round(halo * settings.subtitle_scale)
         # Od większego z rozmiarów: długi tytuł maleje do title_width, a podtytuł nie musi.
         sub_size = round(max(size, reference) * settings.subtitle_scale)
         nominal = load_font(settings.title_font_path, sub_size, settings.title_font_variation)
-        wrapped = wrap_words(subtitle.split(), nominal, width - 2 * sub_radius)
+        room = width - 2 * (sub_radius + sub_halo)
+        wrapped = wrap_words(subtitle.split(), nominal, room)
         sub_lines = len(wrapped) if wrapped is not None else len(subtitle.split())
-        sub_font = _fit_font(settings, subtitle, sub_size, width - 2 * sub_radius)
-        sub_text = _outlined(subtitle, sub_font, sub_radius)
+        sub_font = _fit_font(settings, subtitle, sub_size, room)
+        sub_text = _outlined(subtitle, sub_font, sub_radius, sub_halo)
     line_gap = round(0.1 * size)
 
     def total() -> int:
@@ -366,6 +401,13 @@ def subtitle_fit(
     blocks = _title_blocks(geometry, settings, title, subtitle)
     assert blocks.sub_text is not None
     return blocks.sub_text.letter_height * thumbnail_scale(geometry, settings), blocks.sub_lines
+
+
+def title_halo_px(geometry: CoverGeometry, settings: CoverSettings) -> int:
+    """Szerokość białej otoczki liter tytułu w px (0 bez `title_halo`)."""
+    if not settings.title_halo:
+        return 0
+    return max(1, round(settings.title_halo_pt / POINTS_PER_INCH * geometry.dpi))
 
 
 def thumbnail_scale(geometry: CoverGeometry, settings: CoverSettings) -> float:
@@ -461,6 +503,8 @@ class BadgeRequest:
     lines: tuple[str, str]
     shape: BadgeShape
     seed: int = 0
+    fill: RGB | None = None  # --badge-fill z kolorem; None: z palety przodu
+    text: RGB | None = None  # --badge-text; None: cover.age_badge.text_rgb
 
 
 @dataclass(frozen=True)
@@ -473,7 +517,7 @@ class AgeBadge:
     rect: RectPx
     fill: RGB
     text: RGB
-    fill_source: str  # palette albo config
+    fill_source: str  # palette, config albo manual
     contrast: float  # kontrast WCAG tekstu z wypełnieniem
     background_delta_e: float  # różnica wypełnienia od tła pod plakietką
     letter_heights_px: tuple[int, int]  # wysokość liter obu linii na okładce
@@ -561,6 +605,7 @@ def _badge_fill(
     settings: CoverSettings,
     background: np.ndarray,
     print_delta: PrintDelta | None,
+    text_rgb: RGB,
 ) -> tuple[RGB, str]:
     """Wypełnienie z palety (najpierw kolor tytułu, potem najbardziej nasycone): kontrast
     z tekstem ≥ `title_min_contrast`, różnica od tła pod plakietką ≥ `title_palette.min_delta_e`
@@ -574,7 +619,7 @@ def _badge_fill(
     for color in sorted((c.rgb for c in build.palette), key=_chroma, reverse=True):
         if color not in candidates:
             candidates.append(color)
-    text = np.array(badge.text_rgb)
+    text = np.array(text_rgb)
     fitting = [
         c
         for c in candidates
@@ -627,7 +672,12 @@ def place_age_badge(
     rect = _corner_rect(corner, area, canvas)
     under = np.asarray(flatten(layers, rect))[outline]
     background = np.median(under, axis=0) if under.size else np.array([255.0, 255.0, 255.0])
-    fill, source = _badge_fill(build, settings, background, print_delta)
+    text_rgb = badge.text_rgb if request.text is None else request.text
+    if request.fill is not None:
+        fill, source = request.fill, "manual"
+        build.warnings += _manual_badge_warnings(fill, text_rgb, background, settings)
+    else:
+        fill, source = _badge_fill(build, settings, background, print_delta, text_rgb)
 
     x, y = rect[:2]
     color = np.asarray(layers.color.crop(rect)).copy()
@@ -647,9 +697,7 @@ def place_age_badge(
     top = round(y + layout.pad + cy - tall / 2)
     for text, offset in ((first, 0), (second, first.outline.shape[0] + layout.gap)):
         w = text.outline.shape[1]
-        _paste_text(
-            layers, text, (round(x + layout.pad + cx - w / 2), top + offset), badge.text_rgb
-        )
+        _paste_text(layers, text, (round(x + layout.pad + cx - w / 2), top + offset), text_rgb)
     heights = (first.letter_height, second.letter_height)
     return AgeBadge(
         shape=request.shape,
@@ -657,14 +705,36 @@ def place_age_badge(
         lines=request.lines,
         rect=rect,
         fill=fill,
-        text=badge.text_rgb,
+        text=text_rgb,
         fill_source=source,
-        contrast=round(contrast_ratio(np.array(fill), np.array(badge.text_rgb)), 2),
+        contrast=round(contrast_ratio(np.array(fill), np.array(text_rgb)), 2),
         background_delta_e=round(_delta_e(fill, background), 2),
         letter_heights_px=heights,
         thumb_px=round(min(heights) * scale, 1),
         seed=request.seed,
     )
+
+
+def _manual_badge_warnings(
+    fill: RGB, text: RGB, background: np.ndarray, settings: CoverSettings
+) -> list[str]:
+    """Kolory plakietki podane przez użytkownika wygrywają; słabe miejsca to ostrzeżenia."""
+    warnings = []
+    contrast = contrast_ratio(np.array(fill), np.array(text))
+    if contrast < settings.title_min_contrast:
+        warnings.append(
+            f"plakietka z wiekiem: słaby kontrast napisu {hex_color(text)} z wypełnieniem "
+            f"{hex_color(fill)} ({contrast:.1f}:1, zalecane ≥ {settings.title_min_contrast:g}:1); "
+            "litery mają czarny obrys, sprawdź czytelność w cover/thumb.png"
+        )
+    delta = _delta_e(fill, background)
+    if delta < settings.title_palette.min_delta_e:
+        warnings.append(
+            f"plakietka z wiekiem: wypełnienie {hex_color(fill)} podobne do grafiki pod nią "
+            f"(ΔE {delta:.0f}, zalecane ≥ {settings.title_palette.min_delta_e:g}); kształt "
+            "odcina od tła tylko czarny obrys"
+        )
+    return warnings
 
 
 def _badge_area(
@@ -1032,10 +1102,11 @@ def build_cover(
     paint_back: PaintBack | None = None,
     back_text: str | None = None,
     spine_band: Callable[[], SpineBand | None] | None = None,
-    title_color: TitleColorMode = "config",
+    title_color: str = "config",
     print_delta: PrintDelta | None = None,
     subtitle_mode: SubtitleMode = "text",
     badge: BadgeRequest | None = None,
+    title_halo: bool | None = None,
 ) -> CoverBuild:
     """Okładka w warstwach. `colorize(szkic przodu) -> obraz RGB` to kolor z modelu (etap 2);
     bez niego przód zostaje szkicem na białym tle. `paint_back(gotowy przód) -> tył z
@@ -1043,7 +1114,10 @@ def build_cover(
     `spine_band` (po `paint_back`): pas na grzbiecie albo None, gdy styk jest dobry lub
     wygładzony. `title_color`: kolor tytułu z palety pokolorowanego przodu (`palette`, ze
     zmianą w druku z `print_delta`) albo z ustawień. `subtitle_mode` i `badge` (FR-31):
-    podtytuł, plakietka z wiekiem zamiast niego albo oba."""
+    podtytuł, plakietka z wiekiem zamiast niego albo oba. `title_color` może też być kolorem
+    `#RRGGBB` (wygrywa z paletą), a `title_halo` dodaje białą otoczkę liter (None: z ustawień)."""
+    if title_halo is not None and title_halo != settings.title_halo:
+        settings = settings.model_copy(update={"title_halo": title_halo})
     layers = CoverLayers.blank(geometry.size_px)
     with Image.open(front_page) as img:
         front = img.convert("L")
@@ -1135,14 +1209,20 @@ def _title_colors(
     build: CoverBuild,
     geometry: CoverGeometry,
     settings: CoverSettings,
-    mode: TitleColorMode,
+    mode: str,
     print_delta: PrintDelta | None,
 ) -> TitleColors:
     """Paleta pokolorowanego przodu (przed tytułem) i kolory tytułu (#135).
 
-    Bez koloru z modelu przód to szkic na białym tle: palety nie ma, kolory z ustawień."""
+    Bez koloru z modelu przód to szkic na białym tle: palety nie ma, kolory z ustawień.
+    Kolor podany wprost (`#RRGGBB`) tytuł ma zawsze, także na szkicu bez koloru."""
+    manual = None if mode in TITLE_COLOR_MODES else parse_color(mode)
     if not build.colorized:
-        return config_title_colors(settings)
+        return (
+            config_title_colors(settings)
+            if manual is None
+            else manual_title_colors(settings, manual)
+        )
     front = np.asarray(flatten(build.layers, geometry.px(geometry.front_panel)))
     pixels = sample_pixels(front)
     build.palette = main_palette(pixels, settings.palette_min_share, settings.palette_merge_delta_e)
@@ -1153,6 +1233,8 @@ def _title_colors(
         )
     if mode == "config":
         return config_title_colors(settings)
+    if manual is not None:
+        return manual_title_colors(settings, manual)
     left, top, right, bottom = geometry.px(geometry.key_front)
     band = top + round((bottom - top) * settings.title_band)
     region = np.asarray(flatten(build.layers, (left, top, right, band)))
