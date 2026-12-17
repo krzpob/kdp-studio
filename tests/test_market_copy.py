@@ -195,6 +195,30 @@ def test_cover_is_rebuilt_from_saved_images(book: Path, capsys: pytest.CaptureFi
         assert old.tobytes() != new.tobytes()  # inny tytuł
 
 
+def test_copy_draws_the_age_badge_of_its_market(book: Path) -> None:
+    """FR-31: plakietka z wiekiem w języku kopii, z tymi samymi opcjami napisów. Zmiana
+    samego trybu podtytułu w oryginale też nie woła modelu obrazu."""
+    assert main(["cover", ARG, "--subtitle-mode", "badge"]) == ExitCode.OK
+    assert main(DE) == ExitCode.OK
+    source, cover = _manifest(book)["cover"], _manifest()["cover"]
+    assert source["subtitle_mode"] == cover["subtitle_mode"] == "badge"
+    assert source["age_badge"]["lines"] == ["AGES", "3-5"]
+    assert cover["age_badge"]["lines"] == ["ALTER", "3-5 JAHRE"]
+    assert cover["age_badge"]["shape"] == source["age_badge"]["shape"]
+    assert cover["text_options"] == source["text_options"]
+
+
+def test_cover_from_before_fr31_keeps_the_subtitle_in_the_copy(book: Path) -> None:
+    path = book / "manifest.json"
+    data = _json(path)
+    for key in ("text_options", "age_badge", "subtitle_mode", "subtitle_thumb_px"):
+        data["cover"].pop(key)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert main(DE) == ExitCode.OK
+    cover = _manifest()["cover"]
+    assert cover["subtitle_mode"] == "text" and cover["age_badge"] is None
+
+
 def test_chosen_back_try_is_used(book: Path) -> None:
     """Odrzucone próby tyłu zostają w oryginale: kopia bierze tę, którą wybrał program."""
     path = book / "manifest.json"

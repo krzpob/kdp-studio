@@ -189,3 +189,26 @@ def test_generate_cover_counts_toward_max_cost(
 
 def test_generate_cover_is_off_by_default(repo_config: AppConfig) -> None:
     assert repo_config.settings.cover.in_generate is False
+
+
+def test_generate_cover_takes_the_age_badge_flags(
+    providers: tuple[PagesAndCover, CoverVision], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-31: tryb podtytułu i plakietka także w `generate --cover`; zły tryb to kod 1."""
+    flags = ["--subtitle-mode", "badge", "--badge-shape", "circle", "--badge-label", "kids"]
+    assert main([*GENERATE, "--pages", "6", "--cover", *flags]) == ExitCode.OK
+    cover = _manifest()["cover"]
+    assert cover["subtitle_mode"] == "badge"
+    assert cover["age_badge"]["shape"] == "circle"
+    assert cover["age_badge"]["lines"][0] == "FOR KIDS"
+
+
+def test_generate_cover_refuses_a_badge_for_adults(
+    providers: tuple[PagesAndCover, CoverVision], capsys: pytest.CaptureFixture[str]
+) -> None:
+    images, responder = providers
+    args = ["generate", "--theme", "Mandale", "--age", "dorosli", "--style", "realistic"]
+    code = main([*args, "--pages", "6", "--cover", "--subtitle-mode", "badge"])
+    assert code == ExitCode.VALIDATION_ERROR
+    assert "jest dla dorosłych i nie ma plakietki" in capsys.readouterr().err
+    assert responder.calls == [] and images.cover.requests == []

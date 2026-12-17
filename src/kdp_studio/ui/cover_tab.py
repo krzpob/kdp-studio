@@ -35,8 +35,26 @@ FREE = "Okładka bez koloru: program składa szkic bez wywołań API, bez kosztu
 COVER = RedoKind("cover", "cover", "cover", NOUN, "Okładka", "z ponowieniami", free=FREE)
 AUTO = "auto"  # strona przodu, którą wybierze program albo model z wizją
 TITLE_COLORS = {"palette": "z grafiki", "config": "z ustawień"}  # --title-color
+SUBTITLE_MODES = {  # --subtitle-mode (FR-31)
+    "auto": "auto",
+    "text": "podtytuł",
+    "badge": "plakietka",
+    "badge_small_subtitle": "plakietka i mały podtytuł",
+}
+BADGE_LABELS = {"ages": "AGES 6-8", "kids": "FOR KIDS 6-8"}  # --badge-label, w języku rynku
+BADGE_SHAPES = {  # --badge-shape
+    "auto": "z motywu",
+    "starburst": "gwiazda",
+    "cloud": "chmurka",
+    "circle": "koło",
+    "snowflake": "płatek śniegu",
+    "heart": "serce",
+    "egg": "jajko",
+    "splat": "plama",
+}
 THUMB_KEY = "cover_thumb"
 PALETTE_KEY = "cover_palette"
+SUBTITLE_KEY = "cover_subtitle"
 
 
 def ready_pages(state: BookState) -> list[str]:
@@ -65,8 +83,8 @@ def cover_options(
     kind: RedoKind, config: AppConfig, state: BookState, busy: bool
 ) -> tuple[Any, ...]:
     """Opcje polecenia `cover`; zwraca (qa, jakość, kolor, wybór modelem, przód, miniatury,
-    tekst na tyle, pas na grzbiecie, szablon, kolor tytułu, zgoda na okładkę opublikowanej
-    książki)."""
+    tekst na tyle, pas na grzbiecie, szablon, kolor tytułu, napisy przodu (FR-31), zgoda na
+    okładkę opublikowanej książki)."""
     section = state.manifest.input.cover or CoverInput()
     settings = config.settings.cover
     qa, quality = image_options(
@@ -124,6 +142,7 @@ def cover_options(
         "Z ustawień: cover.title_fill_rgb i subtitle_fill_rgb. Obrys liter zawsze czarny.",
         disabled=busy,
     )
+    badge_values = _badge_options(kind, section, settings, state, busy)
     template_key = kind.key("template")
     st.session_state.setdefault(template_key, section.template or "")
     st.text_input(
@@ -155,12 +174,75 @@ def cover_options(
         values["spine_band"],
         template,
         str(st.session_state[title_key]),
+        badge_values,
         force,
     )
 
 
+def _badge_options(
+    kind: RedoKind, section: CoverInput, settings: CoverSettings, state: BookState, busy: bool
+) -> tuple[str, str, str, bool]:
+    """Podtytuł albo plakietka z wiekiem (FR-31): tryb, napis, kształt i nowe grafiki."""
+    starts = {
+        "subtitle_mode": (SUBTITLE_MODES, section.subtitle_mode or settings.subtitle),
+        "badge_label": (BADGE_LABELS, section.badge_label or settings.age_badge.label),
+        "badge_shape": (BADGE_SHAPES, section.badge_shape or settings.age_badge.shape),
+    }
+    for name, (allowed, start) in starts.items():
+        key = kind.key(name)
+        if st.session_state.get(key) not in allowed:  # także pusty stan po zmianie karty
+            st.session_state[key] = start
+    mode_key = kind.key("subtitle_mode")
+    st.segmented_control(
+        "Podtytuł na przodzie",
+        list(SUBTITLE_MODES),
+        key=mode_key,
+        format_func=SUBTITLE_MODES.__getitem__,
+        required=True,
+        help="Auto: plakietka z wiekiem, gdy podtytuł byłby nieczytelny w miniaturze Amazona. "
+        "Plakietka zastępuje podtytuł; z małym podtytułem ten zostaje na dole przodu.",
+        disabled=busy,
+    )
+    mode = str(st.session_state[mode_key])
+    with st.container(horizontal=True):
+        st.segmented_control(
+            "Napis plakietki",
+            list(BADGE_LABELS),
+            key=kind.key("badge_label"),
+            format_func=BADGE_LABELS.__getitem__,
+            required=True,
+            help="W języku rynku książki (terms.age_badge w config/markets.yaml).",
+            disabled=busy or mode == "text",
+        )
+        st.selectbox(
+            "Kształt plakietki",
+            list(BADGE_SHAPES),
+            key=kind.key("badge_shape"),
+            format_func=BADGE_SHAPES.__getitem__,
+            disabled=busy or mode == "text",
+        )
+    new_key = kind.key("new_images")
+    st.session_state.setdefault(new_key, False)
+    cover = state.manifest.cover
+    if cover is not None and cover.status != "failed":
+        st.checkbox(
+            "Nowe grafiki z modelu",
+            key=new_key,
+            help="Bez tego zmiana samych napisów przodu (podtytuł, plakietka, kolor tytułu) "
+            "składa okładkę z zapisanych grafik, bez kosztu.",
+            disabled=busy,
+        )
+    return (
+        mode,
+        str(st.session_state[kind.key("badge_label")]),
+        str(st.session_state[kind.key("badge_shape")]),
+        bool(st.session_state[new_key]),
+    )
+
+
 def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
-    qa, quality, color, select, page, thumbs, back_text, spine_band, template, title, force = values
+    qa, quality, color, select, page, thumbs, back_text, spine_band, template, title = values[:10]
+    (subtitle_mode, badge_label, badge_shape, new_images), force = values[10:]
     cover = CoverInput(
         qa=qa,
         image_quality=quality,
@@ -171,6 +253,10 @@ def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
         back_text=back_text,
         spine_band=spine_band,
         title_color=title,
+        subtitle_mode=subtitle_mode,
+        badge_label=badge_label,
+        badge_shape=badge_shape,
+        new_images=new_images or None,
         template=str(Path(template).expanduser()) if template else None,
     )
     return CoverRequest(
@@ -292,3 +378,25 @@ def cover_details(state: BookState) -> None:
         settings = CoverSettings()
     _thumbnail(state, cover)
     _title_and_palette(cover, settings.title_width_min, settings.palette_max_colors)
+    _subtitle_line(cover, settings.thumbnail_min_text_px)
+
+
+def _subtitle_line(cover: CoverInfo, min_px: float) -> None:
+    """Podtytuł albo plakietka z wiekiem (FR-31) i ich litery w miniaturze."""
+    if cover.subtitle_mode is None:
+        return
+    parts = [f"Podtytuł: {SUBTITLE_MODES.get(cover.subtitle_mode, cover.subtitle_mode)}"]
+    if cover.subtitle_thumb_px is not None:
+        parts.append(f"litery podtytułu w miniaturze {cover.subtitle_thumb_px:.1f} px")
+    badge_info = cover.age_badge
+    if badge_info is not None:
+        parts.append(
+            f"plakietka „{' '.join(badge_info.lines)}” "
+            f"({BADGE_SHAPES.get(badge_info.shape, badge_info.shape)}, "
+            f"litery w miniaturze {badge_info.thumb_px:.1f} px)"
+        )
+    sizes = [cover.subtitle_thumb_px, None if badge_info is None else badge_info.thumb_px]
+    small = [px for px in sizes if px is not None and px < min_px]
+    note = f" Poniżej {min_px:g} px trudno to przeczytać w wynikach Amazona." if small else ""
+    with st.container(key=SUBTITLE_KEY):
+        st.caption(plain("; ".join(parts) + "." + note))

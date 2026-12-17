@@ -26,10 +26,17 @@ from PIL import Image
 from kdp_studio.book_input import CoverInput
 from kdp_studio.characters import image_anchors
 from kdp_studio.config import (
+    BADGE_LABELS,
+    BADGE_SHAPES,
     CMYK_PROFILE_ENV,
+    SUBTITLE_MODES,
     AppConfig,
+    BadgeLabel,
+    BadgeShapeChoice,
     CmykSettings,
     ConfigError,
+    LogLevel,
+    SubtitleMode,
     TitleColorMode,
 )
 from kdp_studio.models import BookIdeas, BookSpec
@@ -40,9 +47,11 @@ from kdp_studio.observability import (
     log_event,
 )
 from kdp_studio.pipeline import cmyk
+from kdp_studio.pipeline.age_badge import badge_lines, choose_shape, shape_seed
 from kdp_studio.pipeline.book import BookError, find_page, load_ideas, spec_from_manifest
 from kdp_studio.pipeline.cost import CostTracker, format_usd
 from kdp_studio.pipeline.cover import (
+    BadgeRequest,
     CoverBuild,
     CoverError,
     build_cover,
@@ -79,6 +88,7 @@ from kdp_studio.pipeline.cover_vision import (
 from kdp_studio.pipeline.cover_vision import qa_instructions as cover_qa_instructions
 from kdp_studio.pipeline.fonts import FontError
 from kdp_studio.pipeline.manifest import (
+    CoverAgeBadge,
     CoverBackInfo,
     CoverCmykInfo,
     CoverFiles,
@@ -90,6 +100,7 @@ from kdp_studio.pipeline.manifest import (
     CoverSelectionInfo,
     CoverSpineBandInfo,
     CoverTemplateInfo,
+    CoverTextOptions,
     CoverTitleColors,
     Manifest,
     ManifestPage,
@@ -232,6 +243,9 @@ class CoverSetup:
     spine_band: bool
     quality: str
     title_color: TitleColorMode = "palette"
+    subtitle_mode: SubtitleMode = "auto"  # FR-31
+    badge_label: BadgeLabel = "ages"
+    badge_shape: BadgeShapeChoice = "auto"
 
     @property
     def needs_vision(self) -> bool:
@@ -262,6 +276,9 @@ def cover_setup(
     converter: Converter = cmyk.converter_from,
     manual: bool = False,
     title_color: TitleColorMode | None = None,
+    subtitle_mode: SubtitleMode | None = None,
+    badge_label: BadgeLabel | None = None,
+    badge_shape: BadgeShapeChoice | None = None,
 ) -> CoverSetup:
     """Flagi okładki (domyślnie z settings.yaml) i kontrole bez wywołań API."""
     settings = config.settings.cover
@@ -271,6 +288,15 @@ def cover_setup(
         raise DataError(
             [f"--title-color: nieznana wartość {title_color!r}; dozwolone: palette, config"]
         )
+    for flag, value, allowed in (
+        ("--subtitle-mode", subtitle_mode, SUBTITLE_MODES),
+        ("--badge-label", badge_label, BADGE_LABELS),
+        ("--badge-shape", badge_shape, ("auto", *BADGE_SHAPES)),
+    ):
+        if value not in (None, *allowed):
+            raise DataError(
+                [f"{flag}: nieznana wartość {value!r}; dozwolone: {', '.join(allowed)}"]
+            )
     band = settings.spine_band.enabled if spine_band is None else spine_band
     problem = overlap_problem(config.settings.kdp_cover, settings) if band else None
     if problem is not None:
@@ -288,7 +314,55 @@ def cover_setup(
         spine_band=band,
         quality=quality,
         title_color=settings.title_color if title_color is None else title_color,
+        subtitle_mode=settings.subtitle if subtitle_mode is None else subtitle_mode,
+        badge_label=settings.age_badge.label if badge_label is None else badge_label,
+        badge_shape=settings.age_badge.shape if badge_shape is None else badge_shape,
     )
+
+
+def badge_problems(config: AppConfig, market: str, age: str, mode: SubtitleMode) -> list[str]:
+    """Plakietka z wiekiem (FR-31) przed wywołaniem API: profil dla dorosłych jej nie ma,
+    a rynek bez `terms.age_badge` nie ma jej tekstów (kod 1)."""
+    if mode == "text":
+        return []
+    profile = config.ages.get(age)
+    if profile is None or profile.age_range is None:
+        if mode == "auto":
+            return []
+        return [
+            f"--subtitle-mode {mode}: profil {age} jest dla dorosłych i nie ma plakietki "
+            "z wiekiem; użyj text albo auto"
+        ]
+    if config.markets.markets[market].terms.age_badge is None:
+        return [
+            f"--subtitle-mode {mode}: rynek {market} nie ma tekstów plakietki z wiekiem "
+            "(terms.age_badge w config/markets.yaml); użyj --subtitle-mode text"
+        ]
+    return []
+
+
+def badge_request(
+    config: AppConfig, spec: BookSpec, ideas: BookIdeas, setup: CoverSetup
+) -> BadgeRequest | None:
+    """Linie, kształt i ziarno plakietki; None, gdy książka jej nie ma (dorośli, tryb text)."""
+    if setup.subtitle_mode == "text":
+        return None
+    terms = config.markets.markets[spec.market].terms.age_badge
+    lines = badge_lines(terms, setup.badge_label, config.ages[spec.age].age_range)
+    if lines is None:
+        return None
+    words = [*ideas.theme_anchors, ideas.book.title]
+    shape = choose_shape(config.settings.cover.age_badge, setup.badge_shape, words)
+    return BadgeRequest(lines, shape, shape_seed(ideas.book.title))
+
+
+def badge_text(config: AppConfig, spec: BookSpec, setup: CoverSetup) -> str:
+    """Linie plakietki do kontroli znaków czcionki (pusto, gdy jej nie będzie)."""
+    if setup.subtitle_mode == "text":
+        return ""
+    terms = config.markets.markets[spec.market].terms.age_badge
+    lines = badge_lines(terms, setup.badge_label, config.ages[spec.age].age_range)
+    return "" if lines is None else "\n".join(lines)
 
 
 def cover_geometry(config: AppConfig, manifest: Manifest) -> CoverGeometry:
@@ -341,6 +415,10 @@ class CoverRun:
     cost_start: float = 0.0  # wydatki uruchomienia przed okładką (generate --cover)
     title_color: TitleColorMode = "palette"
     saved: bool = False  # FR-29: grafiki z modelu odczytane z okładki oryginału
+    subtitle_mode: SubtitleMode = "text"  # FR-31
+    badge: BadgeRequest | None = None
+    badge_label: BadgeLabel = "ages"
+    badge_shape: BadgeShapeChoice = "auto"
 
 
 def _spend(costs: CostTracker, model: str, usage: Usage) -> None:
@@ -413,6 +491,10 @@ def cover_run(
         costs=costs,
         cost_start=costs.spent if costs is not None else 0.0,
         title_color=setup.title_color,
+        subtitle_mode=setup.subtitle_mode,
+        badge=badge_request(config, spec, ideas, setup),
+        badge_label=setup.badge_label,
+        badge_shape=setup.badge_shape,
     )
     if images is not None and costs is not None:
         raw_dir = target / COVER_DIR / RAW_DIR
@@ -535,12 +617,13 @@ def _cover_qa(run: CoverRun, rgb: Image.Image, build: CoverBuild, thumb: Image.I
     book = run.ideas.book
     instructions = cover_qa_instructions(
         book.title,
-        book.subtitle,
+        book.subtitle if "subtitle" in build.placements else "",
         build.spine_text,
         build.back_text,
         ideas.get(run.pick.front.idea_id),
         spine_band=build.spine_band is not None,
         thumbnail_px=thumb.width,
+        age_badge=None if build.age_badge is None else build.age_badge.lines,
     )
     run.progress.info("Sprawdzam okładkę (QA)…")
     try:
@@ -639,6 +722,8 @@ def make_cover(run: CoverRun) -> CoverResult:
             back_text=run.ideas.book.description if run.back_text else None,
             spine_band=None if painter is None else lambda: painter.band,
             title_color=run.title_color,
+            subtitle_mode=run.subtitle_mode,
+            badge=run.badge,
             print_delta=partial(
                 cmyk.print_delta_e,
                 converter=run.converter,
@@ -663,6 +748,8 @@ def make_cover(run: CoverRun) -> CoverResult:
         if costs is not None and costs.spent > run.cost_start:
             _record_failed_cover(run, e, selection_info)
         raise DataError([f"okładka: {e}"]) from e
+    for note in build.notes:
+        progress.info(note)
     out = target / COVER_DIR
     out.mkdir(exist_ok=True)
     rgb = cmyk.rgb_preview(build.layers.color, build.layers.black, build.layers.paper)
@@ -738,6 +825,10 @@ def make_cover(run: CoverRun) -> CoverResult:
         back_text=build.back_text,
         title_width=build.title_width,
         title_colors=_title_colors_info(build),
+        subtitle_mode=build.subtitle_mode,
+        text_options=text_options(run),
+        subtitle_thumb_px=build.subtitle_thumb_px,
+        age_badge=_age_badge_info(run, build),
         palette=[CoverPaletteColor(rgb=c.rgb, share=c.share) for c in build.palette],
         qa=qa.result,
         qa_error=qa.error,
@@ -781,6 +872,8 @@ def make_cover(run: CoverRun) -> CoverResult:
         spine_band=None if info.spine_band is None else info.spine_band.rgb,
         title_width=build.title_width,
         title_colors=None if info.title_colors is None else info.title_colors.model_dump(),
+        subtitle_mode=build.subtitle_mode,
+        age_badge=None if info.age_badge is None else info.age_badge.model_dump(),
         palette=[hex_color(c.rgb) for c in build.palette],
         qa_pass=qa.result.passed if qa.result is not None else None,
         cost_usd=info.cost_usd,
@@ -921,6 +1014,44 @@ def _front_info(
     return info
 
 
+def text_options(run: CoverRun | CoverSetup) -> CoverTextOptions:
+    """Opcje napisów przodu z tego uruchomienia (FR-31), do porównania przy następnym."""
+    return CoverTextOptions(
+        subtitle_mode=run.subtitle_mode,
+        badge_label=run.badge_label,
+        badge_shape=run.badge_shape,
+        title_color=run.title_color,
+    )
+
+
+def _saved_options(info: CoverInfo) -> CoverTextOptions:
+    """Opcje napisów poprzedniej okładki; okładka sprzed FR-31 miała podtytuł, a sprzed #135
+    kolory tytułu z ustawień."""
+    if info.text_options is not None:
+        return info.text_options
+    source = "config" if info.title_colors is None else info.title_colors.source
+    return CoverTextOptions(title_color="palette" if source == "palette" else "config")
+
+
+def _age_badge_info(run: CoverRun, build: CoverBuild) -> CoverAgeBadge | None:
+    badge = build.age_badge
+    if badge is None:
+        return None
+    return CoverAgeBadge(
+        label=run.badge_label,
+        shape=badge.shape,
+        corner=badge.corner,
+        lines=list(badge.lines),
+        fill_rgb=badge.fill,
+        text_rgb=badge.text,
+        fill_source=badge.fill_source,
+        contrast=badge.contrast,
+        background_delta_e=badge.background_delta_e,
+        thumb_px=badge.thumb_px,
+        seed=badge.seed,
+    )
+
+
 def _title_colors_info(build: CoverBuild) -> CoverTitleColors | None:
     colors = build.title_colors
     if colors is None:
@@ -1040,6 +1171,7 @@ def saved_cover_setup(config: AppConfig, info: CoverInfo, converter: Converter) 
     """Ustawienia zapisanej okładki: te same opcje, bez modelu z wizją. Sprawdza czcionkę
     i profil CMYK, zanim krok wyda pieniądze na teksty."""
     front = info.front
+    options = _saved_options(info)
     return cover_setup(
         config,
         color=front is not None and front.colorized,
@@ -1049,8 +1181,12 @@ def saved_cover_setup(config: AppConfig, info: CoverInfo, converter: Converter) 
         spine_band=info.spine_band is not None,
         quality=(front.quality if front is not None else None) or config.settings.image_quality,
         converter=converter,
-        # Okładki sprzed #135 nie mają wpisu: ich tytuł ma kolory z ustawień.
-        title_color="config" if info.title_colors is None else info.title_colors.source,
+        # Te same opcje napisów; kopia (FR-29) rysuje plakietkę w języku swojego rynku,
+        # a tryb auto mierzy jej nowy podtytuł.
+        title_color=options.title_color,
+        subtitle_mode=options.subtitle_mode,
+        badge_label=options.badge_label,
+        badge_shape=options.badge_shape,
     )
 
 
@@ -1062,12 +1198,16 @@ def make_saved_cover(
     writer: ManifestWriter,
     setup: CoverSetup,
     progress: Progress,
+    vision: VisionProvider | None = None,
+    costs: CostTracker | None = None,
 ) -> CoverResult:
-    """Okładka książki `target` z grafik modelu okładki `info` z katalogu `source` (FR-29).
+    """Okładka książki `target` z grafik modelu okładki `info` z katalogu `source` (FR-29,
+    a dla tej samej książki FR-31: nowe napisy na zapisanych grafikach).
 
     Program przechodzi tę samą drogę co przy nowej okładce, tylko „model” oddaje zapisane
-    pliki, więc tytuł, podtytuł i grzbiet są rysowane od nowa, a nic nie kosztuje. Wynik QA
-    zostaje z oryginału, bo grafiki są te same. `config` już dla rynku książki."""
+    pliki, więc tytuł, podtytuł i grzbiet są rysowane od nowa, a nic nie kosztuje. Bez
+    `vision` wynik QA zostaje z `info`, bo grafiki są te same; z nim (`setup.qa`) QA ocenia
+    nową okładkę. `config` już dla rynku książki."""
     by_name = {page.name: page for page in writer.manifest.pages}
     geometry = cover_geometry(config, writer.manifest)
     pick = CoverPick(
@@ -1087,8 +1227,8 @@ def make_saved_cover(
         setup,
         pick,
         None,
-        None,
-        None,
+        vision,
+        costs,
         progress,
         template if template is not None and template.is_file() else None,
         info.template,
@@ -1128,10 +1268,13 @@ def make_saved_cover(
         cover.front.prompt = front.prompt  # prompt, z którego grafika naprawdę powstała
     if cover.back is not None and back is not None:
         cover.back.prompt = back.prompt
+    if vision is not None:
+        writer.save()
+        return result
     cover.status, cover.qa, cover.qa_error = info.status, info.qa, info.qa_error
     writer.save()
     if info.status == "qa_failed":
-        warn(progress, ["QA odrzuciła okładkę oryginału, więc kopia ma te same grafiki i wynik"])
+        warn(progress, ["QA odrzuciła poprzednią okładkę z tymi samymi grafikami"])
     return replace(result, status=info.status)
 
 
@@ -1162,6 +1305,7 @@ class _Setup:
     template_info: CoverTemplateInfo | None
     given: float | None  # limit podany w tym uruchomieniu (zostaje limitem książki)
     limit: float  # limit kosztu kroku (FR-10, #128)
+    reuse: CoverInfo | None = None  # FR-31: nowe napisy na zapisanych grafikach tej okładki
 
 
 def _setup(
@@ -1220,8 +1364,21 @@ def _setup(
         converter,
         manual=bool(cover_page and thumbnails),
         title_color=section.title_color,
+        subtitle_mode=section.subtitle_mode,
+        badge_label=section.badge_label,
+        badge_shape=section.badge_shape,
     )
-    check_glyphs(config, manifest.input.market, "cover", cover_texts(book, setup.back_text))
+    spec = spec_from_manifest(manifest)
+    problems = badge_problems(config, spec.market, spec.age, setup.subtitle_mode)
+    if problems:
+        raise DataError(problems)
+    texts = cover_texts(book, setup.back_text) + "\n" + badge_text(config, spec, setup)
+    check_glyphs(config, manifest.input.market, "cover", texts)
+    reuse = _reusable(config, request.book, manifest, geometry, section, setup)
+    if reuse is not None:
+        pick = cover_pages(
+            book, manifest, reuse.front_page, ",".join(reuse.thumbnails), settings.cover.thumbnails
+        )
     if manifest.status != "completed":
         warn(
             progress,
@@ -1239,7 +1396,53 @@ def _setup(
         template_info,
         given,
         book_limit(config, manifest, given, "cover"),
+        reuse,
     )
+
+
+def _reusable(
+    config: AppConfig,
+    book: Path,
+    manifest: Manifest,
+    geometry: CoverGeometry,
+    section: CoverInput,
+    setup: CoverSetup,
+) -> CoverInfo | None:
+    """Poprzednia okładka, gdy to uruchomienie zmienia jej opcje napisów (FR-31: tryb
+    podtytułu, plakietka, kolor tytułu), a jej grafiki z modelu są aktualne: te same strony,
+    jakość i prompt kolorowania przodu. Bez `--new-images`; None: grafiki powstają
+    od nowa, jak przy każdym uruchomieniu bez zmiany napisów."""
+    info = manifest.cover
+    if section.new_images or info is None or info.front is None or not info.front.colorized:
+        return None
+    if text_options(setup) == _saved_options(info):
+        return None
+    if not setup.color or saved_cover_problem(book, manifest, geometry) is not None:
+        return None
+    front = info.front
+    if front.quality != setup.quality:
+        return None
+    if section.page is not None and _page_name(manifest, section.page) != info.front_page:
+        return None
+    if section.thumbnails is not None:
+        names = [_page_name(manifest, v) for v in section.thumbnails]
+        if names != info.thumbnails:
+            return None
+    try:
+        ideas = load_ideas(book)
+    except BookError:
+        return None
+    scenes = {idea.id: idea.scene for idea in ideas.pages}
+    front_page = next(p for p in manifest.pages if p.name == info.front_page)
+    scene = scenes.get(front_page.idea_id or "")
+    if front.prompt != color_prompt(spec_from_manifest(manifest), config, scene):
+        return None
+    return info
+
+
+def _page_name(manifest: Manifest, value: str | int) -> str | None:
+    found = find_page(manifest, str(value))
+    return None if found is None else found.name
 
 
 def cover_book(
@@ -1255,6 +1458,10 @@ def cover_book(
     resolved = request.resolve(config)
     level = check_log_level(config, resolved.input.log_level)
     s = _setup(config, request, progress, converter)
+    if s.reuse is not None:
+        result = _redraw_cover(s, request, progress, factory, level)
+        _published_note(s.writer.manifest, result, request, progress)
+        return result
     settings = s.config.settings
     images: ImageProvider | None = None
     vision: VisionProvider | None = None
@@ -1293,6 +1500,13 @@ def cover_book(
             raise ProviderFailedError(result.errors)
         if result.budget_exceeded:
             raise BudgetExceededError(result.errors)
+    _published_note(manifest, result, request, progress)
+    return result
+
+
+def _published_note(
+    manifest: Manifest, result: CoverResult, request: CoverRequest, progress: Progress
+) -> None:
     if manifest.published is not None and result.pdf is not None:
         warn(
             progress,
@@ -1302,6 +1516,94 @@ def cover_book(
                 f"--asin {manifest.published.asin}"
             ],
         )
+
+
+def _reuse_setup(s: _Setup) -> CoverSetup:
+    """Ustawienia okładki z zapisanych grafik: opcje grafik z poprzedniej okładki, napisy,
+    tekst na tyle, pas na grzbiecie i QA z tego uruchomienia."""
+    assert s.reuse is not None
+    saved = saved_cover_setup(s.config, s.reuse, lambda _: s.setup.converter)
+    return replace(
+        saved,
+        qa=s.setup.qa,
+        back_text=s.setup.back_text,
+        spine_band=s.setup.spine_band,
+        title_color=s.setup.title_color,
+        subtitle_mode=s.setup.subtitle_mode,
+        badge_label=s.setup.badge_label,
+        badge_shape=s.setup.badge_shape,
+    )
+
+
+def _redraw_plan(s: _Setup, request: CoverRequest) -> StepPlan:
+    """Plan okładki z zapisanych grafik: najwyżej QA."""
+    settings = s.config.settings
+    vision = settings.models.vision if s.setup.qa else None
+    limit = cost_limit(s.config, s.limit, [vision] if vision is not None else [])
+    estimator = Estimator(settings.api_pricing, settings.cost_estimate)
+    items = cover_items(
+        estimator,
+        image=None,
+        vision=vision,
+        quality=s.setup.quality,
+        select=False,
+        qa=s.setup.qa,
+        outpaint=settings.cover.outpaint,
+        max_retries=settings.cover.max_retries,
+    )
+    thumbs = ", ".join(p.name for p in s.pick.thumbs)
+    return StepPlan(
+        step="cover",
+        book=str(request.book),
+        items=items,
+        notes=[
+            f"Strony: przód {s.pick.front.name}, miniatury {thumbs} (jak w poprzedniej okładce).",
+            "Zmieniają się tylko napisy (tryb podtytułu, plakietka z wiekiem, kolor tytułu): "
+            "okładka z zapisanych grafik, bez modelu obrazu. Nowe grafiki: --new-images.",
+        ],
+        book_cost_usd=s.writer.manifest.cost_usd,
+        limit_usd=limit,
+    )
+
+
+def _redraw_cover(
+    s: _Setup,
+    request: CoverRequest,
+    progress: Progress,
+    factory: ProviderFactory,
+    level: LogLevel,
+) -> CoverResult:
+    """FR-31: nowe napisy (tryb podtytułu, plakietka, kolor tytułu) na zapisanych grafikach
+    modelu, bez modelu obrazu; model z wizją tylko do QA (`--qa`)."""
+    assert s.reuse is not None
+    settings = s.config.settings
+    setup = _reuse_setup(s)
+    vision: VisionProvider | None = None
+    if setup.qa:
+        try:
+            vision = factory.vision(settings.providers.vision, settings.models.vision)
+        except ConfigError as e:
+            raise DataError([str(e)]) from e
+    manifest = s.writer.manifest
+    costs = None
+    if vision is not None:
+        costs = cost_tracker(s.config, s.limit, [vision.model], manifest.cost_usd)
+        vision = LoggedVisionProvider(vision, settings.api_pricing.models.get(vision.model))
+    progress.info(
+        "Zmieniają się tylko napisy okładki: składam ją z zapisanych grafik (bez modelu "
+        "obrazu; nowe grafiki: --new-images)."
+    )
+    with book_session(request.book, level):
+        save_limit(s.config, s.writer, s.given, progress, "cover")
+        with run_step(progress, StepTimer(), "cover", costs):
+            result = make_saved_cover(
+                s.config, request.book, s.reuse, request.book, s.writer, setup, progress,
+                vision, costs,
+            )  # fmt: skip
+        if result.fatal:
+            raise ProviderFailedError(result.errors)
+        if result.budget_exceeded:
+            raise BudgetExceededError(result.errors)
     return result
 
 
@@ -1316,6 +1618,8 @@ def cover_plan(
     s = _setup(config, request, progress, converter)
     setup, pick = s.setup, s.pick
     settings = s.config.settings
+    if s.reuse is not None:
+        return _redraw_plan(s, request)
     image = settings.models.image if setup.color else None
     vision = settings.models.vision if setup.needs_vision else None
     limit = cost_limit(s.config, s.limit, [m for m in (image, vision) if m is not None])

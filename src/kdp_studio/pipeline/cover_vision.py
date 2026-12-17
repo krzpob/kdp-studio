@@ -274,8 +274,8 @@ resembles.
 on the front, illustration covering the title).
 
 Calibration: the black-and-white framed thumbnails of inner pages on the back are intended.\
-{band} A typical good cover passes; do not reject for matters of taste. When it fails, list every \
-problem, each detail in Polish, briefly, pointing to where it is.
+{band}{badge} A typical good cover passes; do not reject for matters of taste. \
+When it fails, list every problem, each detail in Polish, briefly, pointing to where it is.
 """
 
 QA_THUMBNAIL = """\
@@ -287,6 +287,12 @@ is not part of the printed cover: judge all other criteria on the full cover onl
 """
 THUMBNAIL_GAP_PX = 24  # biały pas między okładką a miniaturką w obrazie do QA
 
+QA_AGE_BADGE = (
+    " The colored badge with the age range in a corner of the front (a cloud, star, circle, "
+    "snowflake, heart, egg or splat with a black outline) is intended too: it may cover part of "
+    "the illustration. In the thumbnail criterion, also reject when its age range cannot be "
+    "read."
+)
 QA_SPINE_BAND = (
     " The plain solid-color vertical band over the spine is intended too: its sharp edges and "
     "the break in the background behind it are not a seam or color jump."
@@ -301,12 +307,15 @@ def qa_instructions(
     idea: PageIdea | None,
     spine_band: bool = False,
     thumbnail_px: int | None = None,
+    age_badge: tuple[str, str] | None = None,
 ) -> str:
     """Instrukcje QA okładki; `thumbnail_px`: pod okładką leży miniaturka przodu tej szerokości
-    (kryterium `thumbnail`, #135)."""
+    (kryterium `thumbnail`, #135). `age_badge`: linie plakietki z wiekiem (FR-31)."""
     allowed = [f'the title "{title}" on the front']
     if subtitle:
         allowed.append(f'the subtitle "{subtitle}" on the front')
+    if age_badge is not None:
+        allowed.append(f'the age badge "{age_badge[0]} {age_badge[1]}" on the front')
     if spine_text:
         allowed.append(f'the title "{title}" on the spine')
     if back_text:
@@ -315,7 +324,11 @@ def qa_instructions(
     band = QA_SPINE_BAND if spine_band else ""
     thumbnail = "" if thumbnail_px is None else QA_THUMBNAIL.format(width=thumbnail_px)
     return QA_INSTRUCTIONS.format(
-        allowed="; ".join(allowed), scene=scene, band=band, thumbnail=thumbnail
+        allowed="; ".join(allowed),
+        scene=scene,
+        band=band,
+        badge=QA_AGE_BADGE if age_badge is not None else "",
+        thumbnail=thumbnail,
     )
 
 

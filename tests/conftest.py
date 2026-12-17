@@ -377,9 +377,11 @@ class CoverVision:
         self.verdict: dict[str, Any] = {"passed": True, "issues": []}
         self.calls: list[str] = []
         self.images: list[bytes] = []
+        self.instructions: list[str] = []
 
     def __call__(self, image_png: bytes, instructions: str) -> dict[str, Any]:
         self.images.append(image_png)
+        self.instructions.append(instructions)
         if "contact sheet" in instructions:
             self.calls.append("select")
             return self.selection

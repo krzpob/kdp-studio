@@ -189,6 +189,32 @@ def test_cover_without_color_runs_without_cost(book: Path, open_tab: Open, job: 
     assert cover["title_color"] == "config"
 
 
+def test_cover_age_badge_options_go_into_the_request(book: Path, open_tab: Open, job: Job) -> None:
+    """FR-31: tryb podtytułu, napis i kształt plakietki; „Nowe grafiki” dopiero przy okładce."""
+    sent = job()
+    kind = cover_tab.COVER
+    app = open_tab(book_page.COVER_TAB)
+    assert app.segmented_control(key=kind.key("subtitle_mode")).value == "auto"
+    assert app.segmented_control(key=kind.key("badge_label")).value == "ages"
+    assert app.selectbox(key=kind.key("badge_shape")).value == "auto"
+    assert kind.key("new_images") not in _keys(app)  # okładki jeszcze nie ma
+    app.segmented_control(key=kind.key("subtitle_mode")).set_value("text")
+    app = app.run()
+    assert app.selectbox(key=kind.key("badge_shape")).disabled  # bez plakietki
+    app.toggle(key=kind.key("color")).set_value(False)
+    app.toggle(key=kind.key("select")).set_value(False)
+    app.segmented_control(key=kind.key("subtitle_mode")).set_value("badge_small_subtitle")
+    app = app.run()
+    app.segmented_control(key=kind.key("badge_label")).set_value("kids")
+    app.selectbox(key=kind.key("badge_shape")).set_value("heart")
+    app = _click(app.run(), kind.key("plan"))
+    _click(app, kind.key("confirm"))
+    cover = _sent(sent)["request"]["values"]["cover"]
+    assert cover["subtitle_mode"] == "badge_small_subtitle"
+    assert (cover["badge_label"], cover["badge_shape"]) == ("kids", "heart")
+    assert cover["new_images"] is None
+
+
 def test_cover_plan_errors_are_in_the_box(book: Path, open_tab: Open) -> None:
     kind = cover_tab.COVER
     app = open_tab(book_page.COVER_TAB)
@@ -459,5 +485,6 @@ def test_cover_summary_shows_thumbnail_title_and_palette(book: Path, open_tab: O
     assert [image.captions for image in app.image][:2] == [["160 px"], ["2×"]]
     assert "Tak okładka wygląda w wynikach wyszukiwania Amazona." in text
     assert "Tytuł zajmuje 62% szerokości przodu. Zalecane co najmniej 70%." in text
+    assert "Podtytuł: " in text and "w miniaturze" in text  # FR-31
     html = " ".join(str(h.proto.body) for h in app.get("html"))
     assert "#78B4F0 50%" in html and "Kolory tytułu (z ustawień)" in html
