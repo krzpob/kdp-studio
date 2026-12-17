@@ -66,7 +66,7 @@ from kdp_studio.ui.new_book_page import CHECK_KEY, CONFIRM_KEY, FIELDS, FORM_KEY
 from kdp_studio.ui.price_tab import MARKETS_KEY, market_key
 from kdp_studio.ui.published import force_key
 from kdp_studio.ui.redo import PAGES
-from kdp_studio.ui.step_panel import CLOSE_KEY, FINALIZE_KEY, OUTCOME_KEY, PANEL_KEY
+from kdp_studio.ui.step_panel import CLOSE_KEY, FINALIZE_KEY, OUTCOME_KEY, PANEL_KEY, STOP_KEY
 from kdp_studio.ui.story_form import ADD_KEY, SCENES_ON, SCENES_UPLOAD, SECTION_KEY, row_key
 from kdp_studio.ui.wizard import COVER, DONE_KEY, FRONT, IMAGES
 from kdp_studio.ui.wizard import FINALIZE_KEY as WIZARD_FINALIZE_KEY
@@ -198,8 +198,8 @@ class UiDriver(CliDriver):
 
     def _create_book(self) -> Result:
         """Plan, potwierdzenie i kreator krok po kroku do gotowej książki."""
-        self._click(f"{_css(CHECK_KEY)} button")
-        self._click(f"{_css(CONFIRM_KEY)} button")
+        self._show_plan(CHECK_KEY, CONFIRM_KEY)
+        self._confirm(CONFIRM_KEY)
         outputs = []
         while True:
             result = self._outcome()
@@ -224,10 +224,12 @@ class UiDriver(CliDriver):
         css = self._wait(shown, "następny krok kreatora")
         if css == _css(DONE_KEY):
             return False
-        self._click(css)
-        if css != finalize:
+        if css == finalize:
+            self._click(css)
+        else:
             kind = plans[css.removesuffix(" button")]
-            self._click(f"{_css(kind.key('confirm'))} button")
+            self._show_plan(kind.key("plan"), kind.key("confirm"))
+            self._confirm(kind.key("confirm"))
         return True
 
     def _profile(self, name: str, key: str) -> None:
@@ -295,8 +297,8 @@ class UiDriver(CliDriver):
                     raise RuntimeError("plan okładki opublikowanej książki bez potwierdzenia")
                 return Result(ExitCode.VALIDATION_ERROR, self._text(_css(COVER_BOX.prefix)))
             self._check(_css(force_key(COVER_BOX.prefix)))
-        self._click(f"{_css(COVER_BOX.key('plan'))} button")
-        self._click(f"{_css(COVER_BOX.key('confirm'))} button")
+        self._show_plan(COVER_BOX.key("plan"), COVER_BOX.key("confirm"))
+        self._confirm(COVER_BOX.key("confirm"))
         return self._outcome()
 
     def mark_published(self, asin: str) -> Result:
@@ -337,8 +339,8 @@ class UiDriver(CliDriver):
             f"rynek {market}",
         )
         kind = market_copy.COPY
-        self._click(f"{_css(kind.key('plan'))} button")
-        self._click(f"{_css(kind.key('confirm'))} button")
+        self._show_plan(kind.key("plan"), kind.key("confirm"))
+        self._confirm(kind.key("confirm"))
         return self._outcome()
 
     def make_aplus(self, layout: str | None = None) -> Result:
@@ -351,8 +353,8 @@ class UiDriver(CliDriver):
             name = next(text for key, text in LAYOUTS.items() if key == layout)
             self._click(f"{_css(LAYOUT_KEY)} button", lambda option: option.text.strip() == name)
         self._toggle(_css(APLUS.key("qa")), on=False)
-        self._click(f"{_css(APLUS.key('plan'))} button")
-        self._click(f"{_css(APLUS.key('confirm'))} button")
+        self._show_plan(APLUS.key("plan"), APLUS.key("confirm"))
+        self._confirm(APLUS.key("confirm"))
         return self._outcome()
 
     def edit_aplus_headline(self, headline: str) -> Result:
@@ -404,7 +406,7 @@ class UiDriver(CliDriver):
         self._number(add_pages.COUNT_KEY, str(count))
         kind = add_pages.ADD_PAGES
         self._show_plan(kind.key("plan"), kind.key("confirm"))
-        self._click(f"{_css(kind.key('confirm'))} button")
+        self._confirm(kind.key("confirm"))
         return self._outcome()
 
     def _committed(self, css: str, value: str, since: list[float]) -> bool | None:
@@ -429,6 +431,24 @@ class UiDriver(CliDriver):
                 continue
         raise RuntimeError(f"po {PLAN_TRIES} kliknięciach {plan} nie ma {confirm}")
 
+    def _confirm(self, confirm: str) -> None:
+        """„Potwierdź”, aż krok ruszy (panel z „Stop” albo z wynikiem). Klik w przebiegu, który
+        Streamlit przerwał, bywa zgubiony mimo kontroli bezczynności, tak jak przy planie: wtedy
+        nic nie rusza, a `_outcome()` czekałby na wynik do końca STEP_TIMEOUT_S (CI #168)."""
+        button = f"{_css(confirm)} button"
+        started = f"{_css(STOP_KEY)} button, {_css(CLOSE_KEY)} button"
+        for _ in range(PLAN_TRIES):
+            self._click(button)
+            try:
+                self._wait(
+                    lambda: self._all(started) or None, f"krok po {confirm}", NUMBER_TIMEOUT_S
+                )
+                return
+            except RuntimeError:
+                if not self._all(button):
+                    return  # przycisku już nie ma, więc krok ruszył; wynik sprawdzi _outcome()
+        raise RuntimeError(f"po {PLAN_TRIES} kliknięciach {confirm} krok nie ruszył")
+
     def continue_book(self) -> Result:
         """UI-6: kreator od bieżącego kroku (po nowych stronach: grafiki) do gotowej książki."""
         self._open_book()
@@ -446,7 +466,7 @@ class UiDriver(CliDriver):
     def redo_pages(self, pages: list[int]) -> Result:
         """UI-4: zaznaczone strony w galerii, plan z kosztem, potwierdzenie."""
         self._plan_pages(pages)
-        self._click(f"{_css(PAGES.key('confirm'))} button")
+        self._confirm(PAGES.key("confirm"))
         return self._outcome()
 
     def plan_redo_pages(self, pages: list[int]) -> Plan:
@@ -489,7 +509,7 @@ class UiDriver(CliDriver):
         ids = self._idea_ids(pages)
         self._fakes.answer("_LLMMoreIdeas", new_ideas_response(len(ids)))
         self._plan_ideas(ids)
-        self._click(f"{_css(IDEAS.key('confirm'))} button")
+        self._confirm(IDEAS.key("confirm"))
         return self._outcome()
 
     def plan_redo_ideas(self, pages: list[int]) -> IdeasPlan:
