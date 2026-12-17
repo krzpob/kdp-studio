@@ -238,7 +238,10 @@ cover:
     outline_pt: 2.5             # obrys K100 kształtu i liter
     fill_rgb: [205, 32, 44]     # wypełnienie bez palety (przód bez koloru albo żaden kolor nie pasuje)
     fallback_rgb: [[30, 90, 200], [20, 120, 60], [110, 40, 160]]  # gdy fill_rgb jest jak tło
-    text_rgb: [255, 255, 255]
+    text_rgb: [255, 255, 255]   # napis plakietki (--badge-text)
+    # --badge-fill: auto (kolor z palety, jak wyżej) albo kolor (#RRGGBB, R,G,B, white,
+    # light-blue, red), który wygrywa z paletą; słaby kontrast to wtedy tylko ostrzeżenie.
+    fill: auto
   title_font_pt: 64             # odniesienie: start tekstu grzbietu; tytuł przodu ≥ 35% tego
   # Okładka pod miniaturkę (#135). Tytuł zajmuje title_width szerokości przodu po przycięciu
   # (rozmiar w obie strony, granicą jest wysokość pasa tytułu); poniżej title_width_min
@@ -248,7 +251,7 @@ cover:
   # Kolor tytułu: palette = z palety pokolorowanego przodu (nasycony, inny niż tło pasa tytułu,
   # stabilny w druku; podtytuł drugi taki kolor albo biel), config = title_fill_rgb
   # i subtitle_fill_rgb. Bez kandydata z palety kolory z ustawień i ostrzeżenie.
-  title_color: palette
+  title_color: palette          # palette, config albo kolor (#RRGGBB, R,G,B, white, light-blue, red)
   title_palette:
     min_chroma: 35              # nasycenie w Lab
     min_share: 0.01             # udział koloru na przodzie
@@ -271,6 +274,10 @@ cover:
   title_fill_rgb: [255, 255, 255]   # tytuł przy title_color: config (obrys zawsze czarny K100)
   subtitle_fill_rgb: [255, 230, 120]
   title_outline_pt: 3.0
+  # Biała otoczka (sam papier K0) wokół czarnego obrysu liter tytułu i podtytułu; odcina napis
+  # od ruchliwej grafiki pod nim (--title-halo/--no-title-halo).
+  title_halo: false
+  title_halo_pt: 6.0
   thumbnail_min_text_px: 6      # min. wysokość liter tytułu w miniaturze thumbnail_check_px
   title_min_contrast: 3.0       # kontrast WCAG tytułu z tłem (lepszy z wypełnienia i obrysu)
   # Etap 2: model obrazu koloruje szkic przodu (reference_image); --no-color zostawia szkic.

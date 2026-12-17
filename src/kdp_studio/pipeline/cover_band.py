@@ -249,13 +249,20 @@ class TitleColors:
 
     title: RGB
     subtitle: RGB
-    source: Literal["palette", "config"]
+    source: Literal["palette", "config", "manual"]  # manual: --title-color z kolorem
     title_delta_e: float | None = None  # różnica od tła pasa tytułu
     title_share: float | None = None  # udział koloru tytułu na przodzie
 
 
 def config_title_colors(settings: CoverSettings) -> TitleColors:
     return TitleColors(settings.title_fill_rgb, settings.subtitle_fill_rgb, "config")
+
+
+def manual_title_colors(settings: CoverSettings, title: RGB) -> TitleColors:
+    """Tytuł w kolorze podanym przez użytkownika (--title-color #RRGGBB); podtytuł biały,
+    a przy białym tytule `subtitle_fill_rgb`."""
+    subtitle = settings.subtitle_fill_rgb if title == WHITE_RGB else WHITE_RGB
+    return TitleColors(title, subtitle, "manual")
 
 
 def choose_title_colors(
