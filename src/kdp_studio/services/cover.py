@@ -58,6 +58,7 @@ from kdp_studio.pipeline.cover import (
     BadgeRequest,
     CoverBuild,
     CoverError,
+    badge_font_variation,
     build_cover,
     front_crop,
     preview,
@@ -90,7 +91,7 @@ from kdp_studio.pipeline.cover_vision import (
     select_instructions,
 )
 from kdp_studio.pipeline.cover_vision import qa_instructions as cover_qa_instructions
-from kdp_studio.pipeline.fonts import FontError
+from kdp_studio.pipeline.fonts import FontError, load_font
 from kdp_studio.pipeline.manifest import (
     CoverAgeBadge,
     CoverBackInfo,
@@ -382,6 +383,12 @@ def badge_problems(config: AppConfig, market: str, age: str, mode: SubtitleMode)
             f"--subtitle-mode {mode}: rynek {market} nie ma tekstów plakietki z wiekiem "
             "(terms.age_badge w config/markets.yaml); użyj --subtitle-mode text"
         ]
+    cover = config.settings.cover
+    variation = badge_font_variation(cover)
+    try:
+        load_font(cover.title_font_path, 10, variation)
+    except FontError as e:
+        return [f"plakietka z wiekiem: {e} (cover.age_badge.font_variation)"]
     return []
 
 

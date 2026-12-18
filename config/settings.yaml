@@ -236,6 +236,13 @@ cover:
     max_width: 0.45             # najwyżej tyle szerokości przodu po przycięciu
     padding: 0.15               # margines tekstu w kształcie (względem wysokości tekstu)
     outline_pt: 2.5             # obrys K100 kształtu i liter
+    # Krój napisu: wariant czcionki tytułu (Fredoka; na innych rynkach Baloo 2). Obrys wchodzi też
+    # do środka liter, więc w Bold szczeliny E, S i dziurka w 9 zalewają się czernią, a SemiBold
+    # zlewa A; Medium zostawia je otwarte. null: wariant tytułu (title_font_variation).
+    font_variation: Medium
+    # Odstęp między literami: ułamek rozmiaru czcionki ponad dwie grubości obrysu liter (te są
+    # zawsze, więc obrysy sąsiednich liter się nie stykają).
+    letter_spacing: 0.08
     fill_rgb: [205, 32, 44]     # wypełnienie bez palety (przód bez koloru albo żaden kolor nie pasuje)
     fallback_rgb: [[30, 90, 200], [20, 120, 60], [110, 40, 160]]  # gdy fill_rgb jest jak tło
     text_rgb: [255, 255, 255]   # napis plakietki (--badge-text)
