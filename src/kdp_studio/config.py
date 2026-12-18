@@ -634,6 +634,13 @@ class AgeBadgeSettings(_Strict):
     max_width: Annotated[float, Field(gt=0, le=0.6)] = 0.45  # część szerokości przodu po cięciu
     padding: Annotated[float, Field(ge=0, lt=1)] = 0.15  # margines tekstu w kształcie
     outline_pt: Annotated[float, Field(ge=0)] = 2.5  # czarny obrys K100 kształtu i liter
+    # Krój napisu: wariant czcionki tytułu (cover.title_font albo czcionka rynku). Obrys wchodzi
+    # też do środka liter, więc w grubym kroju szczeliny E, S i dziurka w 9 zalewają się czernią;
+    # Medium zostawia je otwarte. None: wariant tytułu (title_font_variation).
+    font_variation: str | None = "Medium"
+    # Odstęp między literami: ułamek rozmiaru czcionki, dodany do dwóch grubości obrysu liter,
+    # więc obrysy sąsiednich liter nigdy się nie stykają. 0 = tylko te dwa obrysy.
+    letter_spacing: Annotated[float, Field(ge=0, le=0.5)] = 0.08
     fill_rgb: tuple[ColorChannel, ColorChannel, ColorChannel] = (205, 32, 44)  # bez palety
     # Gdy fill_rgb jest za bliski tłu pod plakietką: pierwszy z tych, który się od niego różni.
     fallback_rgb: list[tuple[ColorChannel, ColorChannel, ColorChannel]] = [

@@ -164,14 +164,27 @@ def _paste_line_art(layers: CoverLayers, art: Image.Image, rect: RectPx) -> None
     layers.black.paste(Image.fromarray(np.minimum(np.asarray(region), np.asarray(ink))), rect[:2])
 
 
-def _text_mask(text: str, font: ImageFont.FreeTypeFont) -> Image.Image:
-    """Napis jako maska L (0 = tusz) przycięta do liter."""
+def _text_mask(text: str, font: ImageFont.FreeTypeFont, spacing: int = 0) -> Image.Image:
+    """Napis jako maska L (0 = tusz) przycięta do liter. `spacing`: dodatkowe px między
+    literami (pozycje z `getlength()` początku napisu, więc pary kerningu zostają)."""
     x0, y0, x1, y1 = font.getbbox(text)
-    mask = Image.new("L", (max(1, round(x1 - x0)), max(1, round(y1 - y0))), WHITE)
-    draw = ImageDraw.Draw(mask)
+    if not spacing or len(text) < 2:
+        mask = Image.new("L", (max(1, round(x1 - x0)), max(1, round(y1 - y0))), WHITE)
+        draw = ImageDraw.Draw(mask)
+        draw.fontmode = "1"
+        draw.text((-x0, -y0), text, font=font, fill=BLACK)
+        return mask
+    width = round(x1 - x0 + spacing * (len(text) - 1) + font.size)
+    wide = Image.new("L", (max(1, width), max(1, round(y1 - y0))), WHITE)
+    draw = ImageDraw.Draw(wide)
     draw.fontmode = "1"
-    draw.text((-x0, -y0), text, font=font, fill=BLACK)
-    return mask
+    for index, char in enumerate(text):
+        x = -x0 + font.getlength(text[:index]) + spacing * index
+        draw.text((x, -y0), char, font=font, fill=BLACK)
+    ink = np.flatnonzero((np.asarray(wide) == BLACK).any(axis=0))
+    if not ink.size:
+        return wide
+    return wide.crop((int(ink[0]), 0, int(ink[-1]) + 1, wide.height))
 
 
 def _paste_mask(layers: CoverLayers, mask: Image.Image, origin: tuple[int, int]) -> RectPx:
@@ -270,10 +283,12 @@ def _dilated(mask: np.ndarray, radius: int) -> np.ndarray:
     return np.asarray(cv2.dilate(mask.astype(np.uint8), kernel) > 0)
 
 
-def _outlined(text: str, font: ImageFont.FreeTypeFont, radius: int, halo: int = 0) -> _Text:
+def _outlined(
+    text: str, font: ImageFont.FreeTypeFont, radius: int, halo: int = 0, spacing: int = 0
+) -> _Text:
     """Litery z czarnym obrysem `radius` px i opcjonalną białą otoczką `halo` px wokół niego;
-    maski mają margines na obrys i otoczkę."""
-    mask = _text_mask(text, font)
+    maski mają margines na obrys i otoczkę. `spacing`: dodatkowe px między literami."""
+    mask = _text_mask(text, font, spacing)
     ink = np.pad(np.asarray(mask) == BLACK, radius + halo)
     outline = _dilated(ink, radius) if radius else ink
     ring = _dilated(outline, halo) if halo else None
@@ -547,15 +562,19 @@ def _badge_layout(
     badge = settings.age_badge
     radius = max(1, round(badge.outline_pt / POINTS_PER_INCH * dpi))
     text_radius = max(1, round(radius * 0.6))
+    variation = badge_font_variation(settings)
 
     def build(height: float) -> tuple[tuple[_Text, _Text], int, tuple[int, int]]:
         texts = []
         for line, scale in zip(request.lines, (1.0, badge.range_scale), strict=True):
-            probe = load_font(settings.title_font_path, 100, settings.title_font_variation)
+            probe = load_font(settings.title_font_path, 100, variation)
             measured = max(1, _text_mask(line, probe).height)
             size = max(1, math.ceil(100 * height * scale / measured))
-            font = load_font(settings.title_font_path, size, settings.title_font_variation)
-            texts.append(_outlined(line, font, text_radius))
+            font = load_font(settings.title_font_path, size, variation)
+            # Dwie grubości obrysu: obrysy sąsiednich liter się nie stykają, a do tego
+            # letter_spacing rozmiaru czcionki, żeby litery w miniaturze się nie zlewały.
+            spacing = 2 * text_radius + round(badge.letter_spacing * size)
+            texts.append(_outlined(line, font, text_radius, spacing=spacing))
         first, second = texts
         gap = round(0.15 * first.outline.shape[0])
         width = max(first.outline.shape[1], second.outline.shape[1])
@@ -572,6 +591,12 @@ def _badge_layout(
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
     ring = (cv2.dilate(mask.astype(np.uint8), kernel) > 0) & ~mask
     return _BadgeLayout(texts, gap, box, radius, mask, np.asarray(ring))
+
+
+def badge_font_variation(settings: CoverSettings) -> str | None:
+    """Wariant czcionki napisu plakietki: `age_badge.font_variation` albo wariant tytułu."""
+    variation = settings.age_badge.font_variation
+    return settings.title_font_variation if variation is None else variation
 
 
 def _corner_rect(corner: BadgeCorner, area: RectPx, size: tuple[int, int]) -> RectPx:
