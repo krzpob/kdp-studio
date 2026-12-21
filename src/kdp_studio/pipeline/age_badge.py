@@ -41,7 +41,7 @@ BOXES: dict[BadgeShape, ShapeBox] = {
     "circle": ShapeBox(1.0, 0.5, 0.5, 0.5, 0.5),
     "starburst": ShapeBox(1.0, 0.5, 0.5, 0.4, 0.4),
     "cloud": ShapeBox(1.4, 0.5, 0.56, 0.36, 0.32),
-    "snowflake": ShapeBox(1.0, 0.5, 0.5, 0.33, 0.33),
+    "snowflake": ShapeBox(1.0, 0.5, 0.5, 0.25, 0.23),
     "heart": ShapeBox(1.1, 0.5, 0.42, 0.33, 0.26),
     "egg": ShapeBox(0.8, 0.5, 0.56, 0.42, 0.36),
     "splat": ShapeBox(1.0, 0.5, 0.5, 0.33, 0.33),
@@ -155,33 +155,28 @@ def _cloud(draw: ImageDraw.ImageDraw, w: int, h: int) -> None:
 
 
 def _snowflake(draw: ImageDraw.ImageDraw, w: int, h: int) -> None:
-    """Płatek śniegu: duży sześciokąt w środku (na tekst) i 6 ramion z odgałęzieniami."""
+    """Płatek śniegu: mały sześciokąt w środku (na tekst) i 6 jednakowych ramion z jego
+    narożników, każde z parą gałązek. Końce ramion i gałązek są zaokrąglone i nie wychodzą
+    poza ramkę."""
     cx, cy = (w - 1) / 2, (h - 1) / 2
     radius = min(w, h) / 2 - 1
-    hexagon = [
-        (
-            cx + 0.8 * radius * math.cos(math.pi / 3 * i),
-            cy + 0.8 * radius * math.sin(math.pi / 3 * i),
-        )
-        for i in range(6)
-    ]
-    draw.polygon(hexagon, fill=255)
-    stroke = max(1, round(0.1 * radius))
-    for i in range(6):
-        angle = math.pi / 3 * i + math.pi / 6
-        dx, dy = math.cos(angle), math.sin(angle)
-        tip = (cx + 0.97 * radius * dx, cy + 0.97 * radius * dy)
-        draw.line((cx, cy, *tip), fill=255, width=stroke)
-        _circle(draw, tip[0], tip[1], stroke * 0.6)
-        for along, length in ((0.86, 0.2), (0.96, 0.1)):
-            base = (cx + along * radius * dx, cy + along * radius * dy)
-            for side in (-1, 1):
-                branch = angle + side * math.pi / 3
-                end = (
-                    base[0] + length * radius * math.cos(branch),
-                    base[1] + length * radius * math.sin(branch),
-                )
-                draw.line((*base, *end), fill=255, width=max(1, round(stroke * 0.8)))
+    stroke = max(1, round(0.11 * radius))
+
+    def point(origin: tuple[float, float], angle: float, length: float) -> tuple[float, float]:
+        x, y = origin
+        return x + length * radius * math.cos(angle), y + length * radius * math.sin(angle)
+
+    def bar(start: tuple[float, float], end: tuple[float, float]) -> None:
+        draw.line((*start, *end), fill=255, width=stroke)
+        _circle(draw, *end, stroke / 2)
+
+    angles = [math.pi / 3 * i - math.pi / 2 for i in range(6)]  # pierwsze pionowo w górę
+    draw.polygon([point((cx, cy), angle, 0.55) for angle in angles], fill=255)
+    for angle in angles:
+        bar((cx, cy), point((cx, cy), angle, 0.94))
+        base = point((cx, cy), angle, 0.74)
+        for side in (-1, 1):
+            bar(base, point(base, angle + side * math.pi / 3, 0.19))
 
 
 def _heart(draw: ImageDraw.ImageDraw, w: int, h: int) -> None:
