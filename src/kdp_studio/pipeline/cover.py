@@ -518,6 +518,7 @@ class BadgeRequest:
     lines: tuple[str, str]
     shape: BadgeShape
     seed: int = 0
+    corner: BadgeCorner | None = None  # --badge-corner; None: róg z najmniejszą liczbą krawędzi
     fill: RGB | None = None  # --badge-fill z kolorem; None: z palety przodu
     text: RGB | None = None  # --badge-text; None: cover.age_badge.text_rgb
 
@@ -675,8 +676,9 @@ def place_age_badge(
     area: RectPx,
     print_delta: PrintDelta | None = None,
 ) -> AgeBadge:
-    """Plakietka w rogu `area` (część przodu pod pasem tytułu) z najmniejszą gęstością
-    krawędzi pod kształtem; kształt i litery w warstwie koloru, obrysy K100."""
+    """Plakietka w rogu `area` (część przodu pod pasem tytułu): wskazanym w `request.corner`
+    albo tym z najmniejszą gęstością krawędzi pod kształtem; kształt i litery w warstwie koloru,
+    obrysy K100."""
     layers = build.layers
     badge = settings.age_badge
     scale = thumbnail_scale(geometry, settings)
@@ -689,11 +691,13 @@ def place_age_badge(
     layout = _badge_layout(request, settings, letter_px, max_box, geometry.dpi)
     canvas = (layout.mask.shape[1], layout.mask.shape[0])
     outline = layout.mask | layout.ring
-    scores = [
-        (_edge_density(layers, _corner_rect(c, area, canvas), outline), index, c)
-        for index, c in enumerate(badge.corners)
-    ]
-    _, _, corner = min(scores)
+    corner = request.corner
+    if corner is None:
+        scores = [
+            (_edge_density(layers, _corner_rect(c, area, canvas), outline), index, c)
+            for index, c in enumerate(badge.corners)
+        ]
+        _, _, corner = min(scores)
     rect = _corner_rect(corner, area, canvas)
     under = np.asarray(flatten(layers, rect))[outline]
     background = np.median(under, axis=0) if under.size else np.array([255.0, 255.0, 255.0])

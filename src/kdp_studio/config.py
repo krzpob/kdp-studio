@@ -605,6 +605,8 @@ BadgeShapeChoice = Literal[
     "auto", "cloud", "starburst", "circle", "snowflake", "heart", "egg", "splat"
 ]
 BadgeCorner = Literal["top_right", "bottom_right", "bottom_left", "top_left"]
+# --badge-corner: auto wybiera z age_badge.corners, inne wartości wskazują róg wprost.
+BadgeCornerChoice = Literal["auto", "top_right", "bottom_right", "bottom_left", "top_left"]
 
 
 class ThemeShape(_Strict):
