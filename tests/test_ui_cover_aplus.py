@@ -215,6 +215,50 @@ def test_cover_age_badge_options_go_into_the_request(book: Path, open_tab: Open,
     assert cover["new_images"] is None
 
 
+def test_cover_colors_go_into_the_request(book: Path, open_tab: Open, job: Job) -> None:
+    """UI-7c: wybrane kolory i otoczka idą do żądania; bez wyboru zostają ustawienia."""
+    app = open_tab(book_page.COVER_TAB)
+    kind = cover_tab.COVER
+    assert app.segmented_control(key=kind.key("title_color")).value == "palette"
+    assert app.segmented_control(key=kind.key("badge_fill")).value == "auto"
+    assert app.segmented_control(key=kind.key("badge_text")).value == "config"
+    assert app.toggle(key=kind.key("title_halo")).value is False
+    app.toggle(key=kind.key("color")).set_value(False)
+    app.segmented_control(key=kind.key("title_color")).set_value("pick")
+    app.segmented_control(key=kind.key("badge_fill")).set_value("pick")
+    app.toggle(key=kind.key("title_halo")).set_value(True)
+    app.run()
+    app.color_picker(key=kind.key("title_color_pick")).set_value("#fd5ea5")
+    app.run()
+    # Próbka białego wpisuje kolor do pola; biały napis na niej ma za mały kontrast.
+    _click(app, kind.key("badge_fill_swatch_0"))
+    assert app.color_picker(key=kind.key("badge_fill_pick")).value == "#ffffff"
+    assert any("Kontrast napisu plakietki" in w.value for w in app.warning)
+    path = job()
+    _click(app, kind.key("plan"))
+    _click(app, kind.key("confirm"))
+    cover = _sent(path)["request"]["values"]["cover"]
+    assert cover["title_color"] == "#FD5EA5"
+    assert cover["title_halo"] is True
+    assert cover["badge_fill"] == "#FFFFFF"
+    assert cover["badge_text"] is None
+
+
+def test_cover_colors_start_from_the_last_cover(book: Path, open_tab: Open) -> None:
+    """UI-7c: kolory ustawione w CLI są w kontrolkach, więc okładka z UI ich nie cofa."""
+    args = ["cover", str(BOOK_DIR), "--no-color", "--no-select-pages"]
+    colors = ["--title-color", "#FD5EA5", "--title-halo", "--badge-fill", "white"]
+    assert main([*args, *colors, "--badge-text", "#FD5EA5"]) == ExitCode.OK
+    app = open_tab(book_page.COVER_TAB)
+    kind = cover_tab.COVER
+    for name in ("title_color", "badge_fill", "badge_text"):
+        assert app.segmented_control(key=kind.key(name)).value == "pick"
+    assert app.color_picker(key=kind.key("title_color_pick")).value == "#fd5ea5"
+    assert app.color_picker(key=kind.key("badge_fill_pick")).value == "#ffffff"
+    assert app.color_picker(key=kind.key("badge_text_pick")).value == "#fd5ea5"
+    assert app.toggle(key=kind.key("title_halo")).value is True
+
+
 def test_cover_plan_errors_are_in_the_box(book: Path, open_tab: Open) -> None:
     kind = cover_tab.COVER
     app = open_tab(book_page.COVER_TAB)

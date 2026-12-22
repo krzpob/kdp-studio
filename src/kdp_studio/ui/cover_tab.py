@@ -1,6 +1,7 @@
 """Okładka z opcjami (FR-25, UI-7; FR-15): strony, kolor, tekst na tyle, pas na grzbiecie,
-kolor tytułu, szablon KDP, QA i jakość, potem plan z kosztem i „Potwierdź”. Pod ramką
-podsumowanie z miniaturką jak w wynikach Amazona, szerokością tytułu i paletą (UI-7a, #135).
+kolory napisów i otoczka tytułu (UI-7c), szablon KDP, QA i jakość, potem plan z kosztem
+i „Potwierdź”. Pod ramką podsumowanie z miniaturką jak w wynikach Amazona, szerokością tytułu
+i paletą (UI-7a, #135).
 
 Te same widżety ma karta „Okładka” i krok okładki w kreatorze (UI-6), każde z własnym
 przedrostkiem kluczy. Wartości startowe są z parametrów książki (`manifest.input.cover`),
@@ -26,16 +27,20 @@ from kdp_studio.services.common import read_config
 from kdp_studio.services.cover import CoverRequest, cover_plan
 from kdp_studio.services.errors import DataError
 from kdp_studio.services.state import BookState
+from kdp_studio.ui import cover_color_form
+from kdp_studio.ui.cover_color_form import TITLE_COLORS
 from kdp_studio.ui.labels import COVER_STATUS, badge, plain
 from kdp_studio.ui.published import FORCE_LABEL, force_box
 from kdp_studio.ui.redo import NoteProgress, RedoKind, image_options, plan_box
 
 NOUN = ("okładkę", "okładki", "okładek")
-FREE = "Okładka bez koloru: program składa szkic bez wywołań API, bez kosztu."
+FREE = (
+    "Plan bez wywołań API: program sam składa okładkę (szkic bez koloru albo z zapisanych "
+    "grafik), bez kosztu."
+)
 COVER = RedoKind("cover", "cover", "cover", NOUN, "Okładka", "z ponowieniami", free=FREE)
 AUTO = "auto"  # strona przodu, którą wybierze program albo model z wizją
-TITLE_COLORS = {"palette": "z grafiki", "config": "z ustawień"}  # --title-color
-# Skąd kolor tytułu narysowanej okładki; „podany ręcznie” to --title-color z kolorem (CLI).
+# Skąd kolor tytułu narysowanej okładki; „podany ręcznie” to --title-color z kolorem.
 COLOR_SOURCES = {**TITLE_COLORS, "manual": "podany ręcznie"}
 SUBTITLE_MODES = {  # --subtitle-mode (FR-31)
     "auto": "auto",
@@ -85,8 +90,8 @@ def cover_options(
     kind: RedoKind, config: AppConfig, state: BookState, busy: bool
 ) -> tuple[Any, ...]:
     """Opcje polecenia `cover`; zwraca (qa, jakość, kolor, wybór modelem, przód, miniatury,
-    tekst na tyle, pas na grzbiecie, szablon, kolor tytułu, napisy przodu (FR-31), zgoda na
-    okładkę opublikowanej książki)."""
+    tekst na tyle, pas na grzbiecie, szablon, kolor tytułu, napisy przodu (FR-31), otoczka
+    tytułu i kolory plakietki (UI-7c), zgoda na okładkę opublikowanej książki)."""
     section = state.manifest.input.cover or CoverInput()
     settings = config.settings.cover
     qa, quality = image_options(
@@ -130,23 +135,12 @@ def cover_options(
             placeholder="wybierze program",
             disabled=busy,
         )
-    title_key = kind.key("title_color")
-    # Także None: Streamlit potrafi zostawić pusty stan kontrolki, która znikła z karty.
-    if st.session_state.get(title_key) not in TITLE_COLORS:
-        start = section.title_color or settings.title_color
-        # Kolor podany wprost (#RRGGBB) ustawia na razie tylko CLI i plik parametrów.
-        st.session_state[title_key] = start if start in TITLE_COLORS else "palette"
-    st.segmented_control(
-        "Kolor tytułu",
-        list(TITLE_COLORS),
-        key=title_key,
-        format_func=TITLE_COLORS.__getitem__,
-        required=True,
-        help="Z grafiki: nasycony kolor z pokolorowanego przodu, inny niż tło za tytułem. "
-        "Z ustawień: cover.title_fill_rgb i subtitle_fill_rgb. Obrys liter zawsze czarny.",
-        disabled=busy,
-    )
+    cover_color_form.prepare(kind, section, settings, state)
+    title, halo = cover_color_form.title_controls(kind, state, busy)
     badge_values = _badge_options(kind, section, settings, state, busy)
+    badge_colors = cover_color_form.badge_controls(
+        kind, settings, state, busy or badge_values[0] == "text"
+    )
     template_key = kind.key("template")
     st.session_state.setdefault(template_key, section.template or "")
     st.text_input(
@@ -177,8 +171,9 @@ def cover_options(
         values["back_text"],
         values["spine_band"],
         template,
-        str(st.session_state[title_key]),
+        title,
         badge_values,
+        (halo, *badge_colors),
         force,
     )
 
@@ -232,7 +227,7 @@ def _badge_options(
         st.checkbox(
             "Nowe grafiki z modelu",
             key=new_key,
-            help="Bez tego zmiana samych napisów przodu (podtytuł, plakietka, kolor tytułu) "
+            help="Bez tego zmiana samych napisów przodu (podtytuł, plakietka, kolory, otoczka) "
             "składa okładkę z zapisanych grafik, bez kosztu.",
             disabled=busy,
         )
@@ -246,7 +241,8 @@ def _badge_options(
 
 def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
     qa, quality, color, select, page, thumbs, back_text, spine_band, template, title = values[:10]
-    (subtitle_mode, badge_label, badge_shape, new_images), force = values[10:]
+    (subtitle_mode, badge_label, badge_shape, new_images) = values[10]
+    (title_halo, badge_fill, badge_text), force = values[11:]
     cover = CoverInput(
         qa=qa,
         image_quality=quality,
@@ -257,6 +253,9 @@ def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
         back_text=back_text,
         spine_band=spine_band,
         title_color=title,
+        title_halo=title_halo,
+        badge_fill=badge_fill,
+        badge_text=badge_text,
         subtitle_mode=subtitle_mode,
         badge_label=badge_label,
         badge_shape=badge_shape,
