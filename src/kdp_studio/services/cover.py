@@ -33,6 +33,8 @@ from kdp_studio.config import (
     SUBTITLE_MODES,
     TITLE_COLOR_MODES,
     AppConfig,
+    BadgeCorner,
+    BadgeCornerChoice,
     BadgeLabel,
     BadgeShapeChoice,
     CmykSettings,
@@ -251,6 +253,7 @@ class CoverSetup:
     subtitle_mode: SubtitleMode = "auto"  # FR-31
     badge_label: BadgeLabel = "ages"
     badge_shape: BadgeShapeChoice = "auto"
+    badge_corner: BadgeCornerChoice = "auto"
     title_halo: bool = False
     badge_fill: str = "auto"  # auto albo #RRGGBB
     badge_text: str | None = None  # #RRGGBB; None: cover.age_badge.text_rgb
@@ -290,6 +293,7 @@ def cover_setup(
     title_halo: bool | None = None,
     badge_fill: str | None = None,
     badge_text: str | None = None,
+    badge_corner: BadgeCornerChoice | None = None,
 ) -> CoverSetup:
     """Flagi okładki (domyślnie z settings.yaml) i kontrole bez wywołań API."""
     settings = config.settings.cover
@@ -300,6 +304,7 @@ def cover_setup(
         ("--subtitle-mode", subtitle_mode, SUBTITLE_MODES),
         ("--badge-label", badge_label, BADGE_LABELS),
         ("--badge-shape", badge_shape, ("auto", *BADGE_SHAPES)),
+        ("--badge-corner", badge_corner, ("auto", *get_args(BadgeCorner))),
     ):
         if value not in (None, *allowed):
             raise DataError(
@@ -328,6 +333,7 @@ def cover_setup(
         title_halo=settings.title_halo if title_halo is None else title_halo,
         badge_fill=settings.age_badge.fill if colors.badge_fill is None else colors.badge_fill,
         badge_text=colors.badge_text,
+        badge_corner="auto" if badge_corner is None else badge_corner,
     )
 
 
@@ -408,6 +414,7 @@ def badge_request(
         lines,
         shape,
         shape_seed(ideas.book.title),
+        corner=None if setup.badge_corner == "auto" else setup.badge_corner,
         fill=None if setup.badge_fill == "auto" else parse_color(setup.badge_fill),
         text=None if setup.badge_text is None else parse_color(setup.badge_text),
     )
@@ -476,6 +483,7 @@ class CoverRun:
     badge: BadgeRequest | None = None
     badge_label: BadgeLabel = "ages"
     badge_shape: BadgeShapeChoice = "auto"
+    badge_corner: BadgeCornerChoice = "auto"
     title_halo: bool = False
     badge_fill: str = "auto"
     badge_text: str | None = None
@@ -555,6 +563,7 @@ def cover_run(
         badge=badge_request(config, spec, ideas, setup),
         badge_label=setup.badge_label,
         badge_shape=setup.badge_shape,
+        badge_corner=setup.badge_corner,
         title_halo=setup.title_halo,
         badge_fill=setup.badge_fill,
         badge_text=setup.badge_text,
@@ -1086,6 +1095,7 @@ def text_options(run: CoverRun | CoverSetup) -> CoverTextOptions:
         subtitle_mode=run.subtitle_mode,
         badge_label=run.badge_label,
         badge_shape=run.badge_shape,
+        badge_corner=run.badge_corner,
         title_color=run.title_color,
         title_halo=run.title_halo,
         badge_fill=run.badge_fill,
@@ -1256,6 +1266,7 @@ def saved_cover_setup(config: AppConfig, info: CoverInfo, converter: Converter) 
         subtitle_mode=options.subtitle_mode,
         badge_label=options.badge_label,
         badge_shape=options.badge_shape,
+        badge_corner=options.badge_corner,
         title_halo=options.title_halo,
         badge_fill=options.badge_fill,
         badge_text=options.badge_text,
@@ -1439,6 +1450,7 @@ def _setup(
         subtitle_mode=section.subtitle_mode,
         badge_label=section.badge_label,
         badge_shape=section.badge_shape,
+        badge_corner=section.badge_corner,
         title_halo=section.title_halo,
         badge_fill=section.badge_fill,
         badge_text=section.badge_text,
@@ -1607,6 +1619,7 @@ def _reuse_setup(s: _Setup) -> CoverSetup:
         subtitle_mode=s.setup.subtitle_mode,
         badge_label=s.setup.badge_label,
         badge_shape=s.setup.badge_shape,
+        badge_corner=s.setup.badge_corner,
         title_halo=s.setup.title_halo,
         badge_fill=s.setup.badge_fill,
         badge_text=s.setup.badge_text,

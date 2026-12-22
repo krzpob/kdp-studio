@@ -22,6 +22,7 @@ from kdp_studio import __version__
 from kdp_studio.book_input import BookInput, ConfigFileInfo
 from kdp_studio.config import (
     BadgeCorner,
+    BadgeCornerChoice,
     BadgeLabel,
     BadgeShape,
     BadgeShapeChoice,
@@ -398,6 +399,7 @@ class CoverTextOptions(_Model):
     subtitle_mode: SubtitleMode = "text"  # okładki sprzed FR-31 mają podtytuł
     badge_label: BadgeLabel = "ages"
     badge_shape: BadgeShapeChoice = "auto"
+    badge_corner: BadgeCornerChoice = "auto"
     title_color: str = "config"  # palette, config albo #RRGGBB
     title_halo: bool = False  # biała otoczka liter tytułu
     badge_fill: str = "auto"  # auto albo #RRGGBB

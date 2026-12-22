@@ -22,6 +22,7 @@ from kdp_studio.config import (
     AplusComparisonBook,
     AplusLayout,
     AppConfig,
+    BadgeCornerChoice,
     BadgeFillChoice,
     BadgeLabel,
     BadgeShapeChoice,
@@ -86,6 +87,7 @@ class CoverInput(_Input):
     subtitle_mode: SubtitleMode | None = None
     badge_label: BadgeLabel | None = None
     badge_shape: BadgeShapeChoice | None = None
+    badge_corner: BadgeCornerChoice | None = None
     badge_fill: BadgeFillChoice | None = None  # auto albo kolor
     badge_text: ColorChoice | None = None
     new_images: bool | None = None

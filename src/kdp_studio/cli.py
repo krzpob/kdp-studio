@@ -422,6 +422,15 @@ TitleHaloOpt = Annotated[
         "odcina tytuł od ruchliwej grafiki pod nim. Domyślnie cover.title_halo.",
     ),
 ]
+BadgeCornerOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--badge-corner",
+        help="Róg przodu na plakietkę z wiekiem (FR-31): auto, top_right, bottom_right, "
+        "bottom_left albo top_left, gdy wybór programu zasłania postać. auto (domyślnie): róg "
+        "z najspokojniejszą grafiką spośród cover.age_badge.corners.",
+    ),
+]
 BadgeFillOpt = Annotated[
     str | None,
     typer.Option(
@@ -1084,6 +1093,7 @@ def generate(
     subtitle_mode: SubtitleModeOpt = None,
     badge_label: BadgeLabelOpt = None,
     badge_shape: BadgeShapeOpt = None,
+    badge_corner: BadgeCornerOpt = None,
     title_color: TitleColorOpt = None,
     title_halo: TitleHaloOpt = None,
     badge_fill: BadgeFillOpt = None,
@@ -1129,6 +1139,7 @@ def generate(
                 subtitle_mode=subtitle_mode,
                 badge_label=badge_label,
                 badge_shape=badge_shape,
+                badge_corner=badge_corner,
                 title_color=title_color,
                 title_halo=title_halo,
                 badge_fill=badge_fill,
@@ -1272,6 +1283,7 @@ def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) 
             subtitle_mode=cover.subtitle_mode,
             badge_label=cover.badge_label,
             badge_shape=cover.badge_shape,
+            badge_corner=cover.badge_corner,
             title_halo=cover.title_halo,
             badge_fill=cover.badge_fill,
             badge_text=cover.badge_text,
@@ -1472,6 +1484,7 @@ def cover(
     subtitle_mode: SubtitleModeOpt = None,
     badge_label: BadgeLabelOpt = None,
     badge_shape: BadgeShapeOpt = None,
+    badge_corner: BadgeCornerOpt = None,
     title_color: TitleColorOpt = None,
     title_halo: TitleHaloOpt = None,
     badge_fill: BadgeFillOpt = None,
@@ -1481,8 +1494,8 @@ def cover(
         typer.Option(
             "--new-images",
             help="Nowe grafiki z modelu nawet wtedy, gdy zmieniają się tylko napisy przodu "
-            "(--subtitle-mode, --badge-label, --badge-shape, --badge-fill, --badge-text, "
-            "--title-color, --title-halo); bez tej flagi "
+            "(--subtitle-mode, --badge-label, --badge-shape, --badge-corner, --badge-fill, "
+            "--badge-text, --title-color, --title-halo); bez tej flagi "
             "okładka powstaje wtedy z zapisanych grafik, bez kosztu (FR-31).",
         ),
     ] = False,
@@ -1523,6 +1536,7 @@ def cover(
                 subtitle_mode=subtitle_mode,
                 badge_label=badge_label,
                 badge_shape=badge_shape,
+                badge_corner=badge_corner,
                 badge_fill=badge_fill,
                 badge_text=badge_text,
                 new_images=new_images or None,

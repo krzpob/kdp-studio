@@ -298,6 +298,7 @@ def test_cover_records_the_badge_and_the_options(book: CoverVision) -> None:
         "subtitle_mode": "badge",
         "badge_label": "kids",
         "badge_shape": "heart",
+        "badge_corner": "auto",
         "title_color": "palette",
         "title_halo": False,
         "badge_fill": "auto",
