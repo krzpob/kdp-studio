@@ -50,7 +50,7 @@ Każdy etap przydaje się sam, nawet gdyby następnego nie było. Najpierw tylko
 | UI-7 ✅ | Okładka, strony wstępne i A+ z opcjami i podglądami | #94 | tak |
 | UI-7a ✅ | Okładka pod miniaturkę, część 1 (FR-15 #135): kolor tytułu, podgląd miniaturki w rozmiarze z wyników Amazona, paleta i szerokość tytułu | #135 | tak |
 | UI-7b | Okładka pod miniaturkę, część 2 (FR-15 #137): układ przodu `full`, `partial`, `grid` w karcie okładki i kroku 5 kreatora | #137 | tak |
-| UI-7c | Kolory napisów okładki (FR-31 #167): kolor tytułu z próbek palety albo dowolny, kolory plakietki z wiekiem, biała otoczka tytułu; zmiana składa okładkę z zapisanych grafik bez kosztu | #166 | nie (tylko QA przy `--qa`) |
+| UI-7c ✅ | Kolory napisów okładki (FR-31 #167): kolor tytułu z próbek palety albo dowolny, kolory plakietki z wiekiem, biała otoczka tytułu; zmiana składa okładkę z zapisanych grafik bez kosztu | #166 | nie (tylko QA przy `--qa`) |
 | UI-8 ✅ | Opublikowana książka (FR-28): przycisk „Opublikowano” z formularzem ASIN i ISBN, znacznik „w sprzedaży”, blokady tytułu, podtytułu, okładki i druku na stronach UI; po usłudze i poleceniu `published` (PR #145) | #119 | tak (`published`) |
 | UI-9 ✅ | Kopia na inny rynek (FR-29): przycisk na stronie książki, wybór rynku o innym języku, plan z kosztem, po kroku przejście do kopii (PR #147) | #140 | tak (`market-copy`) |
 | UI-10 ✅ | Bohaterowie (FR-27) i własne sceny (FR-26) w formularzu nowej książki, z biblioteką bohaterów do serii (PR #161) | #149 | tak (krok pomysłów) |
@@ -147,6 +147,18 @@ Część GUI zgłoszenia #135 (FR-15, „Okładka pod miniaturkę”, punkty 1�
 - **Opcje** (karta „Okładka” i krok 5 kreatora, w `cover_options()`): „Podtytuł na przodzie” (`auto`, „podtytuł”, „plakietka”, „plakietka i mały podtytuł”), „Napis plakietki” (AGES albo FOR KIDS, w języku rynku) i „Kształt plakietki” („z motywu” albo jeden z siedmiu kształtów); napis i kształt są wyłączone przy samym podtytule. Gdy książka ma już okładkę, pole „Nowe grafiki z modelu”: bez niego zmiana samych napisów (podtytuł, plakietka, kolor tytułu) składa okładkę z zapisanych grafik, a plan pokazuje ją bez kosztu.
 - **Podsumowanie:** linia z użytym trybem, literami podtytułu w miniaturze i plakietką (napis, kształt, litery w miniaturze), z ostrzeżeniem poniżej `thumbnail_min_text_px`.
 - **Klucze widżetów (NFR-14):** `<ramka>_subtitle_mode`, `<ramka>_badge_label`, `<ramka>_badge_shape`, `<ramka>_new_images`, podsumowanie `cover_subtitle`.
+
+### UI-7c: kolory tytułu i plakietki, otoczka tytułu (zrobione, #166)
+
+Część GUI zgłoszenia #167 (FR-31, „Kolory napisów podane wprost”). Opcje to te same pola `CoverInput` co flagi CLI (`title_color`, `title_halo`, `badge_fill`, `badge_text`), w karcie „Okładka” i kroku okładki w kreatorze (`ui/cover_color_form.py`).
+
+- **Kolor tytułu:** „z grafiki”, „z ustawień” albo „wybierz kolor”: próbki palety przodu z ostatniej okładki (`manifest.cover.palette`) do kliknięcia i pole `st.color_picker` na dowolny kolor. Bez okładki jest samo pole.
+- **Biała otoczka tytułu:** przełącznik.
+- **Plakietka z wiekiem:** wypełnienie „auto” albo kolor, napis „z ustawień” albo kolor; próbki to paleta przodu, biały i jasnoniebieski. Przy podanym wypełnieniu pod wyborem jest kontrast napisu, z ostrzeżeniem poniżej `title_min_contrast`, jak w CLI. Przy samym podtytule kontrolki są wyłączone.
+- **Wartości startowe:** z ostatniej okładki (`cover.text_options`), bez niej z `manifest.input.cover`, potem z `settings.yaml`, żeby okładka złożona z UI nie cofała kolorów z CLI. Zmiana książki albo tych wartości ustawia kontrolki od nowa.
+- **Koszt:** zmiana samych kolorów i otoczki składa okładkę z zapisanych grafik; plan pokazuje ją bez kosztu (QA tylko przy włączonym).
+- **Klucze widżetów (NFR-14):** `<ramka>_title_color`, `<ramka>_title_color_pick`, `<ramka>_title_halo`, `<ramka>_badge_fill`, `<ramka>_badge_fill_pick`, `<ramka>_badge_text`, `<ramka>_badge_text_pick`, próbki `<ramka>_<pole>_swatch_<n>`.
+- **Testy:** `tests/test_ui_cover_aplus.py`.
 
 ### UI-7b: układy przodu okładki (plan, #137)
 
