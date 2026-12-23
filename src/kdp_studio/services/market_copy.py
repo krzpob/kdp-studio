@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import shutil
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from kdp_studio.config import AppConfig
@@ -251,6 +251,13 @@ def check_market_copy(
         problem = saved_cover_problem(source, manifest, cover_geometry(market_config, manifest))
         if problem is None:
             setup = saved_cover_setup(market_config, cover, converter)
+            language = config.markets.markets[manifest.input.market].language
+            if setup.tagline and market_config.markets.markets[request.market].language != language:
+                notes.append(
+                    f"kopia bez hasła „{setup.tagline}” (nie jest tłumaczone); dodasz je: "
+                    f"kdp-studio cover {target} --tagline …"
+                )
+                setup = replace(setup, tagline=None)
         else:
             notes.append(f"kopia bez okładki: {problem}; zrobi ją kdp-studio cover {target}")
             cover = None

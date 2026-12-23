@@ -41,6 +41,7 @@ class BookState:
     description: str | None = None  # description.html; None: nie ma pliku
     cover_front: str | None = None  # strona na przodzie okładki; None: okładki nie ma
     cover_thumb_px: int | None = None  # szerokość cover/thumb.png (#135); None: nie ma pliku
+    cover_phrase: str | None = None  # wyróżniona fraza tytułu na okładce (#159)
     aplus_headline: str | None = None  # nagłówek modułu z okładkami w manifeście (FR-24)
     aplus_layout: str | None = None  # układ A+ w manifeście
     aplus_modules: tuple[str, ...] = ()  # moduły A+ z grafikami

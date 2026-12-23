@@ -28,6 +28,7 @@ from kdp_studio.config import (
     BadgeShapeChoice,
     CopyrightVariant,
     SubtitleMode,
+    TitleStyle,
 )
 from kdp_studio.pipeline.aplus_models import AplusInfo
 from kdp_studio.pipeline.belongs_to import FRONT_NAME, BelongsToOutcome, Layout
@@ -305,6 +306,18 @@ class CoverTitleColors(_Model):
     title_share: float | None = None  # udział koloru tytułu na przodzie
 
 
+class CoverTitleLayout(_Model):
+    """Tytuł podzielony według frazy rodzaju książki (#159)."""
+
+    style: TitleStyle  # ribbon, band albo color
+    before: str
+    phrase: str
+    after: str
+    position: Literal["band", "bottom"]  # w pasie tytułu albo u dołu przodu
+    fill_rgb: tuple[int, int, int]  # wstążka, pasek albo (color) linia frazy
+    text_rgb: tuple[int, int, int]
+
+
 class CoverFrontInfo(_Model):
     """Przód okładki: kolorowanie modelem (etap 2) i czytelność tytułu."""
 
@@ -402,6 +415,8 @@ class CoverTextOptions(_Model):
     badge_corner: BadgeCornerChoice = "auto"
     title_color: str = "config"  # palette, config albo #RRGGBB
     title_halo: bool = False  # biała otoczka liter tytułu
+    title_style: TitleStyle = "none"  # okładki sprzed #159 mają cały tytuł bez wyróżnienia
+    tagline: str | None = None
     badge_fill: str = "auto"  # auto albo #RRGGBB
     badge_text: str | None = None  # #RRGGBB; None: cover.age_badge.text_rgb
 
@@ -444,6 +459,8 @@ class CoverInfo(_Model):
     back_text: bool = False
     title_width: float | None = None  # szerokość tytułu / szerokość przodu (#135)
     title_colors: CoverTitleColors | None = None
+    title_layout: CoverTitleLayout | None = None  # None: tytuł bez wyróżnionej frazy
+    tagline: str | None = None
     # FR-31: użyty tryb podtytułu (text, badge, badge_small_subtitle); None: okładka sprzed FR-31
     subtitle_mode: SubtitleMode | None = None
     text_options: CoverTextOptions | None = None  # None: okładka sprzed FR-31

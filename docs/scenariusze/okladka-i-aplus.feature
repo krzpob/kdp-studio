@@ -12,6 +12,13 @@ Funkcja: Okładka i A+ Content
     Oraz okładka ma miniaturkę z wyników wyszukiwania szerokości 160 px
     Oraz poprawka nic nie kosztowała
 
+  Scenariusz: Fraza rodzaju książki w tytule jest wyróżniona na okładce
+    Zakładając, że mam gotową książkę z 24 grafikami
+    Kiedy zmieniam tytuł książki na „Dinosaurs Coloring Book”
+    Oraz robię okładkę bez koloru z przodem ze strony 5
+    Wtedy wynik to „gotowe”
+    Oraz okładka wyróżnia w tytule frazę „Coloring Book”
+
   Scenariusz: Poprawiony tekst A+ zostaje, gdy A+ powstaje jeszcze raz
     Zakładając, że mam gotową książkę z 24 grafikami
     Oraz książka ma okładkę i A+ Content

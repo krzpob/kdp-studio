@@ -422,6 +422,23 @@ TitleHaloOpt = Annotated[
         "odcina tytuł od ruchliwej grafiki pod nim. Domyślnie cover.title_halo.",
     ),
 ]
+TitleStyleOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--title-style",
+        help="Wyróżnienie frazy rodzaju książki („Coloring Book”) w tytule na przodzie: ribbon "
+        "(wstążka), band (pasek), color (linia w innym kolorze) albo none. Kolejność słów zostaje "
+        "jak w metadanych. Domyślnie cover.title_layout.type_style.",
+    ),
+]
+TaglineOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--tagline",
+        help='Hasło po łuku nad dolną krawędzią przodu, np. "An ABC Adventure" ("" bez hasła). '
+        "To tekst spoza tytułu, który KDP może zakwestionować. Domyślnie cover.tagline.",
+    ),
+]
 BadgeCornerOpt = Annotated[
     str | None,
     typer.Option(
@@ -1096,6 +1113,8 @@ def generate(
     badge_corner: BadgeCornerOpt = None,
     title_color: TitleColorOpt = None,
     title_halo: TitleHaloOpt = None,
+    title_style: TitleStyleOpt = None,
+    tagline: TaglineOpt = None,
     badge_fill: BadgeFillOpt = None,
     badge_text: BadgeTextOpt = None,
     max_cost: MaxCostOpt = None,
@@ -1142,6 +1161,8 @@ def generate(
                 badge_corner=badge_corner,
                 title_color=title_color,
                 title_halo=title_halo,
+                title_style=title_style,
+                tagline=tagline,
                 badge_fill=badge_fill,
                 badge_text=badge_text,
             ),
@@ -1285,6 +1306,8 @@ def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) 
             badge_shape=cover.badge_shape,
             badge_corner=cover.badge_corner,
             title_halo=cover.title_halo,
+            title_style=cover.title_style,
+            tagline=cover.tagline,
             badge_fill=cover.badge_fill,
             badge_text=cover.badge_text,
         )
@@ -1292,7 +1315,8 @@ def _generate_cover_setup(config: AppConfig, spec: BookSpec, cover: CoverInput) 
     problems = badge_problems(config, spec.market, spec.age, setup.subtitle_mode)
     if problems:
         raise _fail(problems)
-    _service(lambda: check_glyphs(config, spec.market, "cover", badge_text(config, spec, setup)))
+    texts = badge_text(config, spec, setup) + "\n" + (setup.tagline or "")
+    _service(lambda: check_glyphs(config, spec.market, "cover", texts))
     return setup
 
 
@@ -1321,7 +1345,7 @@ def _step_cover(
         return None
     try:
         # Tytuł książki jest znany dopiero po pomysłach: znaki czcionki tytułu tu, przed API.
-        texts = cover_texts(target, setup.back_text)
+        texts = cover_texts(target, setup.back_text) + "\n" + (setup.tagline or "")
         check_glyphs(config, manifest.input.market, "cover", texts)
         pick = cover_pages(target, manifest, None, None, config.settings.cover.thumbnails)
         run = cover_run(
@@ -1487,6 +1511,8 @@ def cover(
     badge_corner: BadgeCornerOpt = None,
     title_color: TitleColorOpt = None,
     title_halo: TitleHaloOpt = None,
+    title_style: TitleStyleOpt = None,
+    tagline: TaglineOpt = None,
     badge_fill: BadgeFillOpt = None,
     badge_text: BadgeTextOpt = None,
     new_images: Annotated[
@@ -1533,6 +1559,8 @@ def cover(
                 spine_band=spine_band,
                 title_color=title_color,
                 title_halo=title_halo,
+                title_style=title_style,
+                tagline=tagline,
                 subtitle_mode=subtitle_mode,
                 badge_label=badge_label,
                 badge_shape=badge_shape,

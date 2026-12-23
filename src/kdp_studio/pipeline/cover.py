@@ -18,8 +18,9 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -31,6 +32,7 @@ from kdp_studio.config import (
     BadgeShape,
     CoverSettings,
     SubtitleMode,
+    TitleStyle,
     parse_color,
 )
 from kdp_studio.pipeline.age_badge import box_size, shape_mask, text_center
@@ -48,6 +50,14 @@ from kdp_studio.pipeline.cover_band import (
 )
 from kdp_studio.pipeline.cover_colors import band_colors, hex_color, to_lab
 from kdp_studio.pipeline.cover_geometry import CoverGeometry, RectPx
+from kdp_studio.pipeline.cover_title import (
+    NOTCH,
+    TitleParts,
+    arch,
+    parts_problems,
+    ribbon_mask,
+    split_title,
+)
 from kdp_studio.pipeline.fonts import load_font
 from kdp_studio.pipeline.registration import ecc_affine, warp_back
 
@@ -60,6 +70,9 @@ CONTOUR_DARK = 110  # piksel obrazu modelu ciemniejszy niż to liczy się jako k
 CONTOUR_CHECK_PX = 800  # szerokość, przy której porównuje się kontury
 CONTOUR_BLUR_PX = 3.0  # rozmycie masek konturów przed dopasowaniem przodu (przy CONTOUR_CHECK_PX)
 TITLE_BACKGROUND_BANDS = 3  # tło pasa tytułu: mediany tylu pasów poziomych (gradient nieba)
+RIBBON_PADDING = 0.3  # margines nad i pod napisem wstążki (względem wysokości liter)
+TAGLINE_SCALE = 0.3  # hasło względem rozmiaru odniesienia title_font_pt
+TAGLINE_RISE = 0.06  # wysokość łuku hasła względem jego szerokości
 
 
 class CoverError(Exception):
@@ -83,6 +96,17 @@ class CoverLayers:
         )
 
 
+@dataclass(frozen=True)
+class TitleLayout:
+    """Tytuł podzielony na odcinki i sposób wyróżnienia frazy (manifest `cover.title_layout`)."""
+
+    style: TitleStyle
+    parts: TitleParts
+    position: Literal["band", "bottom"]
+    fill: RGB
+    text: RGB
+
+
 @dataclass
 class CoverBuild:
     layers: CoverLayers
@@ -101,6 +125,8 @@ class CoverBuild:
     spine_contrast: float | None = None  # kontrast WCAG tekstu grzbietu z pasem
     palette: list[PaletteColor] = field(default_factory=list)  # główne kolory przodu (#135)
     title_colors: TitleColors | None = None  # wypełnienie tytułu i podtytułu
+    title_layout: TitleLayout | None = None  # tytuł z wyróżnioną frazą rodzaju (#159)
+    tagline: str | None = None
     title_width: float = 0.0  # szerokość tytułu względem szerokości przodu (#135)
     subtitle_mode: SubtitleMode | None = None  # użyty tryb (FR-31): text, badge, …
     subtitle_thumb_px: float | None = None  # litery podtytułu w miniaturze; None: bez podtytułu
@@ -350,21 +376,97 @@ class TitleInfo:
     subtitle_letter_height_px: int | None = None  # podtytuł na okładce; None: bez podtytułu
     subtitle_lines: int = 0  # linie podtytułu w rozmiarze nominalnym (FR-31)
     title_size: int = 0  # rozmiar czcionki tytułu (odniesienie małego podtytułu)
+    theme_rect: RectPx | None = None  # linie tytułu tematycznego (kontrast i szerokość)
+    fills: tuple[RGB, ...] = ()  # kolory liter w `theme_rect`
+
+
+def _ribbon(
+    settings: CoverSettings, layout: TitleLayout, size: int, width: int, radius: int
+) -> _Text:
+    """Wstążka albo pasek na całą szerokość `width` z frazą: `ink` to litery, `outline` cały
+    kształt z obrysem, `halo` to samo (bez otoczki); kolor i obrysy nakłada `_paste_ribbon()`."""
+    notched = layout.style == "ribbon"
+    text_radius = max(1, round(radius * 0.6))
+    target = max(1, round(size * settings.title_layout.phrase_scale))
+    text = layout.parts.phrase
+    while True:
+        font = load_font(settings.title_font_path, target, settings.title_font_variation)
+        spacing = 2 * text_radius + round(settings.age_badge.letter_spacing * target)
+        letters = _outlined(text, font, text_radius, spacing=spacing)
+        height = round(letters.letter_height * (1 + 2 * RIBBON_PADDING))
+        room = width - 2 * radius - (round(3 * NOTCH * height) if notched else 0)
+        if letters.outline.shape[1] <= room or target <= 1:
+            break
+        target = max(1, min(target - 1, int(target * room / letters.outline.shape[1])))
+    shape = ribbon_mask((width - 2 * radius, height), notched)
+    body = np.pad(shape, radius)
+    outline = _dilated(body, radius) if radius else body
+    ink = np.zeros_like(outline)
+    inner = np.zeros_like(outline)
+    h, w = letters.outline.shape
+    h = min(h, outline.shape[0])
+    y, x = (outline.shape[0] - h) // 2, (outline.shape[1] - w) // 2
+    ink[y : y + h, x : x + w] = letters.ink[:h]
+    inner[y : y + h, x : x + w] = letters.outline[:h]
+    ring = (outline & ~body) | (inner & ~ink)
+    return _Text(ink=ink, outline=outline, letter_height=letters.letter_height, halo=ring)
+
+
+def _paste_ribbon(
+    layers: CoverLayers, ribbon: _Text, origin: tuple[int, int], layout: TitleLayout
+) -> RectPx:
+    x, y = origin
+    h, w = ribbon.outline.shape
+    rect = (x, y, x + w, y + h)
+    assert ribbon.halo is not None
+    color = np.asarray(layers.color.crop(rect)).copy()
+    black = np.asarray(layers.black.crop(rect)).copy()
+    paper = np.asarray(layers.paper.crop(rect)).copy()
+    color[ribbon.outline] = layout.fill
+    color[ribbon.ink] = layout.text
+    black[ribbon.outline] = WHITE
+    black[ribbon.halo] = BLACK
+    paper[ribbon.outline] = WHITE
+    layers.color.paste(Image.fromarray(color), (x, y))
+    layers.black.paste(Image.fromarray(black), (x, y))
+    layers.paper.paste(Image.fromarray(paper), (x, y))
+    return rect
+
+
+@dataclass(frozen=True)
+class _Line:
+    text: _Text
+    role: Literal["theme", "phrase", "rest"]  # tytuł tematyczny, fraza rodzaju, reszta
 
 
 @dataclass(frozen=True)
 class _TitleBlocks:
-    texts: list[_Text]
+    lines: list[_Line]
     sub_text: _Text | None
     line_gap: int
     size: int  # rozmiar czcionki tytułu przed zmniejszeniem do pasa
     sub_lines: int  # linie podtytułu w rozmiarze nominalnym przy szerokości przodu
 
+    @property
+    def height(self) -> int:
+        height = sum(line.text.outline.shape[0] for line in self.lines)
+        height += self.line_gap * (len(self.lines) - 1)
+        if self.sub_text is not None:
+            height += self.line_gap * 2 + self.sub_text.outline.shape[0]
+        return int(height)
+
 
 def _title_blocks(
-    geometry: CoverGeometry, settings: CoverSettings, title: str, subtitle: str
+    geometry: CoverGeometry,
+    settings: CoverSettings,
+    title: str,
+    subtitle: str,
+    layout: TitleLayout | None = None,
 ) -> _TitleBlocks:
-    """Napisy tytułu i podtytułu w rozmiarze, w jakim trafią do pasa tytułu (bez rysowania)."""
+    """Napisy tytułu i podtytułu w rozmiarze, w jakim trafią do pasa tytułu (bez rysowania).
+
+    Z `layout` największy jest tytuł tematyczny, a fraza rodzaju i reszta są mniejsze
+    (`phrase_scale`), w kolejności tytułu; fraza z `position: bottom` nie należy do pasa."""
     left, top, right, bottom = geometry.px(geometry.key_front)
     band = top + round((bottom - top) * settings.title_band)
     width = right - left
@@ -374,11 +476,29 @@ def _title_blocks(
     halo = title_halo_px(geometry, settings)
     max_width = min(width, round(trim_width * settings.title_width)) - 2 * (radius + halo)
     extra = 0.3 + settings.subtitle_scale * 1.3 if subtitle else 0.0  # odstępy i podtytuł
-    lines = _title_lines(settings, title, max(1, max_width), band - top, extra)
-    size = int(lines[0][1].size)
+    theme, rest = title, ""
+    if layout is not None:
+        parts = layout.parts
+        theme, rest = parts.before or parts.after, parts.after if parts.before else ""
+        if layout.position == "band":
+            extra += settings.title_layout.phrase_scale * (1.8 if rest == "" else 3.0)
+    fitted = _title_lines(settings, theme, max(1, max_width), band - top, extra)
+    size = int(fitted[0][1].size)
     if size < reference * MIN_TITLE_SCALE:
         raise CoverError("tytuł nie mieści się na przodzie okładki (za długi)")
-    texts = [_outlined(line, font, radius, halo) for line, font in lines]
+    lines = [_Line(_outlined(line, font, radius, halo), "theme") for line, font in fitted]
+    if layout is not None:
+        small = max(1, round(size * settings.title_layout.phrase_scale))
+        if layout.position == "band":
+            if layout.style == "color":
+                font = _fit_font(settings, layout.parts.phrase, small, max(1, max_width))
+                phrase = _outlined(layout.parts.phrase, font, radius, halo)
+            else:
+                phrase = _ribbon(settings, layout, size, width, max(1, radius))
+            lines.insert(len(lines) if layout.parts.before else 0, _Line(phrase, "phrase"))
+        if rest:
+            font = _fit_font(settings, rest, small, max(1, max_width))
+            lines.append(_Line(_outlined(rest, font, radius, halo), "rest"))
     sub_text = None
     sub_lines = 0
     if subtitle:
@@ -392,28 +512,32 @@ def _title_blocks(
         sub_lines = len(wrapped) if wrapped is not None else len(subtitle.split())
         sub_font = _fit_font(settings, subtitle, sub_size, room)
         sub_text = _outlined(subtitle, sub_font, sub_radius, sub_halo)
-    line_gap = round(0.1 * size)
+    blocks = _TitleBlocks(lines, sub_text, round(0.1 * size), size, sub_lines)
 
-    def total() -> int:
-        height = sum(t.outline.shape[0] for t in texts) + line_gap * (len(texts) - 1)
-        if sub_text is not None:
-            height += line_gap * 2 + sub_text.outline.shape[0]
-        return int(height)
-
-    scale = min(1.0, (band - top) / total())
+    scale = min(1.0, (band - top) / blocks.height)
     if scale < 1.0:  # pas za niski: zmniejsz wszystko proporcjonalnie
-        texts = [_resized(t, scale) for t in texts]
-        sub_text = _resized(sub_text, scale) if sub_text is not None else None
-        line_gap = math.floor(line_gap * scale)
-    return _TitleBlocks(texts, sub_text, line_gap, size, sub_lines)
+        blocks = _TitleBlocks(
+            [_Line(_resized(line.text, scale), line.role) for line in lines],
+            _resized(sub_text, scale) if sub_text is not None else None,
+            math.floor(blocks.line_gap * scale),
+            size,
+            sub_lines,
+        )
+    return blocks
 
 
 def subtitle_fit(
-    geometry: CoverGeometry, settings: CoverSettings, title: str, subtitle: str
+    geometry: CoverGeometry,
+    settings: CoverSettings,
+    title: str,
+    subtitle: str,
+    layout: TitleLayout | None = None,
 ) -> tuple[float, int]:
     """Podtytuł z trybu `text` (FR-31): wysokość liter w miniaturze `thumbnail_check_px`
     i liczba linii, których potrzebuje w rozmiarze nominalnym."""
-    blocks = _title_blocks(geometry, settings, title, subtitle)
+    if layout is not None:
+        layout = replace(layout, position="band")  # z podtytułem w pasie fraza też tam jest
+    blocks = _title_blocks(geometry, settings, title, subtitle, layout)
     assert blocks.sub_text is not None
     return blocks.sub_text.letter_height * thumbnail_scale(geometry, settings), blocks.sub_lines
 
@@ -431,6 +555,15 @@ def thumbnail_scale(geometry: CoverGeometry, settings: CoverSettings) -> float:
     return settings.thumbnail_check_px / (right - left)
 
 
+def _union(rects: list[RectPx]) -> RectPx:
+    return (
+        min(r[0] for r in rects),
+        min(r[1] for r in rects),
+        max(r[2] for r in rects),
+        max(r[3] for r in rects),
+    )
+
+
 def place_titles(
     layers: CoverLayers,
     geometry: CoverGeometry,
@@ -438,9 +571,12 @@ def place_titles(
     title: str,
     subtitle: str,
     fills: tuple[RGB, RGB] | None = None,
+    layout: TitleLayout | None = None,
+    alternate: bool = False,
 ) -> TitleInfo:
     """Tytuł i podtytuł w pasie u góry przodu: wypełnienie `fills` (domyślnie `title_fill_rgb`
-    i `subtitle_fill_rgb`), obrys czarny K100.
+    i `subtitle_fill_rgb`), obrys czarny K100. `alternate`: linie tytułu na zmianę w obu
+    kolorach. `layout` (#159): wyróżniona fraza rodzaju, wstążka albo osobna linia.
 
     Najszersza linia tytułu zajmuje `title_width` szerokości przodu po przycięciu (#135):
     krótki tytuł rośnie, długi maleje albo dzieli się na dwie linie. Granicą jest wysokość
@@ -449,41 +585,87 @@ def place_titles(
     band = top + round((bottom - top) * settings.title_band)
     width = right - left
     trim_width = round(geometry.trim_in[0] * geometry.dpi)
-    blocks = _title_blocks(geometry, settings, title, subtitle)
-    texts, sub_text, line_gap = blocks.texts, blocks.sub_text, blocks.line_gap
-    height = sum(t.outline.shape[0] for t in texts) + line_gap * (len(texts) - 1)
-    if sub_text is not None:
-        height += line_gap * 2 + sub_text.outline.shape[0]
+    blocks = _title_blocks(geometry, settings, title, subtitle, layout)
+    sub_text, line_gap = blocks.sub_text, blocks.line_gap
 
     placements: dict[str, RectPx] = {}
-    y = top + max(0, band - top - height) // 2
-    rects = []
+    y = top + max(0, band - top - blocks.height) // 2
+    rects, theme_rects = [], []
     title_fill, subtitle_fill = fills or (settings.title_fill_rgb, settings.subtitle_fill_rgb)
-    for text in texts:
-        w = text.outline.shape[1]
-        rects.append(_paste_text(layers, text, (left + (width - w) // 2, y), title_fill))
+    cycle = (title_fill, subtitle_fill) if alternate else (title_fill,)
+    themed = 0
+    for line in blocks.lines:
+        text = line.text
+        x = left + (width - text.outline.shape[1]) // 2
+        if line.role == "phrase":
+            assert layout is not None
+            placements["title_phrase"] = (
+                _paste_text(layers, text, (x, y), layout.fill)
+                if layout.style == "color"
+                else _paste_ribbon(layers, text, (x, y), layout)
+            )
+        else:
+            fill = title_fill
+            if line.role == "theme":
+                fill = cycle[themed % len(cycle)]
+                themed += 1
+            rect = _paste_text(layers, text, (x, y), fill)
+            rects.append(rect)
+            if line.role == "theme":
+                theme_rects.append(rect)
         y += text.outline.shape[0] + line_gap
-    placements["title"] = (
-        min(r[0] for r in rects),
-        rects[0][1],
-        max(r[2] for r in rects),
-        rects[-1][3],
-    )
+    placements["title"] = _union(rects)
     if sub_text is not None:
         y += line_gap
         w = sub_text.outline.shape[1]
         placements["subtitle"] = _paste_text(
             layers, sub_text, (left + (width - w) // 2, y), subtitle_fill
         )
-    rect = placements["title"]
+    theme = _union(theme_rects)
     return TitleInfo(
         placements=placements,
-        letter_height_px=min(t.letter_height for t in texts),
-        width_share=round((rect[2] - rect[0]) / trim_width, 3),
+        letter_height_px=min(
+            line.text.letter_height for line in blocks.lines if line.role == "theme"
+        ),
+        width_share=round((theme[2] - theme[0]) / trim_width, 3),
         subtitle_letter_height_px=None if sub_text is None else sub_text.letter_height,
         subtitle_lines=blocks.sub_lines,
         title_size=blocks.size,
+        theme_rect=theme,
+        fills=cycle,
     )
+
+
+def place_bottom_phrase(
+    layers: CoverLayers,
+    geometry: CoverGeometry,
+    settings: CoverSettings,
+    layout: TitleLayout,
+    title_size: int,
+    lower: int,
+) -> RectPx:
+    """Wstążka albo pasek z frazą kończącą tytuł, dolną krawędzią na `lower`."""
+    left, _, right, _ = geometry.px(geometry.key_front)
+    radius = max(1, round(settings.title_outline_pt / POINTS_PER_INCH * geometry.dpi))
+    ribbon = _ribbon(settings, layout, title_size, right - left, radius)
+    h, w = ribbon.outline.shape
+    return _paste_ribbon(layers, ribbon, (left + (right - left - w) // 2, lower - h), layout)
+
+
+def place_tagline(
+    layers: CoverLayers, geometry: CoverGeometry, settings: CoverSettings, tagline: str, fill: RGB
+) -> RectPx:
+    """Hasło (#159) po łuku przy dolnej krawędzi strefy przodu."""
+    left, _, right, bottom = geometry.px(geometry.key_front)
+    reference = round(settings.title_font_pt / POINTS_PER_INCH * geometry.dpi)
+    radius = max(1, round(settings.title_outline_pt / POINTS_PER_INCH * geometry.dpi * 0.6))
+    size = max(1, round(reference * TAGLINE_SCALE))
+    font = _fit_font(settings, tagline, size, right - left - 2 * radius)
+    flat = _outlined(tagline, font, radius, spacing=radius)
+    rise = round(TAGLINE_RISE * flat.outline.shape[1])
+    text = _Text(arch(flat.ink, rise), arch(flat.outline, rise), flat.letter_height)
+    h, w = text.outline.shape
+    return _paste_text(layers, text, (left + (right - left - w) // 2, bottom - h), fill)
 
 
 def place_small_subtitle(
@@ -493,6 +675,7 @@ def place_small_subtitle(
     subtitle: str,
     fill: RGB,
     title_size: int,
+    lower: int | None = None,
 ) -> tuple[RectPx, int]:
     """FR-31 `badge_small_subtitle`: cały podtytuł w jednej linii przy dolnej krawędzi strefy
     przodu, w rozmiarze `subtitle_badge_scale` tytułu (prostokąt i wysokość liter)."""
@@ -504,7 +687,8 @@ def place_small_subtitle(
     font = _fit_font(settings, subtitle, size, right - left - 2 * sub_radius)
     text = _outlined(subtitle, font, sub_radius)
     h, w = text.outline.shape
-    rect = _paste_text(layers, text, (left + (right - left - w) // 2, bottom - h), fill)
+    lower = bottom if lower is None else lower
+    rect = _paste_text(layers, text, (left + (right - left - w) // 2, lower - h), fill)
     return rect, text.letter_height
 
 
@@ -585,9 +769,14 @@ def _badge_layout(
         return (first, second), gap, box
 
     texts, gap, box = build(letter_px)
-    shrink = min(1.0, (max_box[0] - 2 * radius) / box[0], (max_box[1] - 2 * radius) / box[1])
-    if shrink < 1.0:
-        texts, gap, box = build(letter_px * shrink * 0.98)
+    # Obrysy liter nie skalują się z rozmiarem, więc jedno zmniejszenie bywa za małe (niskie
+    # miejsce nad wstążką, #159): powtarzaj, aż ramka się zmieści.
+    for _ in range(8):
+        shrink = min(1.0, (max_box[0] - 2 * radius) / box[0], (max_box[1] - 2 * radius) / box[1])
+        if shrink >= 1.0:
+            break
+        letter_px *= max(0.1, shrink) * 0.98
+        texts, gap, box = build(letter_px)
     mask = np.pad(shape_mask(request.shape, box, points=badge.points, seed=request.seed), radius)
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1, 2 * radius + 1))
     ring = (cv2.dilate(mask.astype(np.uint8), kernel) > 0) & ~mask
@@ -784,6 +973,7 @@ def resolve_subtitle_mode(
     settings: CoverSettings,
     title: str,
     subtitle: str,
+    layout: TitleLayout | None = None,
 ) -> tuple[SubtitleMode, list[str], list[str]]:
     """Tryb do narysowania, informacje i ostrzeżenia. `auto` mierzy podtytuł jak w trybie
     `text`: za małe litery w miniaturze albo za dużo linii to plakietka."""
@@ -797,7 +987,7 @@ def resolve_subtitle_mode(
         return "text", [], ["książka nie ma plakietki z wiekiem (profil dla dorosłych): podtytuł"]
     if mode != "auto":
         return mode, [], []
-    thumb, lines = subtitle_fit(geometry, settings, title, subtitle)
+    thumb, lines = subtitle_fit(geometry, settings, title, subtitle, layout)
     if thumb < settings.thumbnail_min_text_px or lines > settings.subtitle_max_lines:
         why = (
             f"litery {thumb:.1f} px w miniaturze"
@@ -896,15 +1086,19 @@ def contrast_ratio(first: np.ndarray, second: np.ndarray) -> float:
     return (max(a, b) + 0.05) / (min(a, b) + 0.05)
 
 
-def title_contrast(layers: CoverLayers, rect: RectPx, fill: tuple[int, int, int]) -> float:
-    """Kontrast tytułu z tłem: lepszy z (wypełnienie, czarny obrys) wobec średniego tła."""
+def title_contrast(layers: CoverLayers, rect: RectPx, *fills: tuple[int, int, int]) -> float:
+    """Kontrast tytułu z tłem: lepszy z (wypełnienie, czarny obrys) wobec średniego tła;
+    przy dwóch kolorach liter liczy się słabszy."""
     color = np.asarray(layers.color.crop(rect)).reshape(-1, 3)
     black = np.asarray(layers.black.crop(rect)).reshape(-1)
-    background_px = color[(black == WHITE) & np.any(color != fill, axis=1)]
-    if background_px.size == 0:
+    keep = black == WHITE
+    for fill in fills:
+        keep &= np.any(color != fill, axis=1)
+    if not keep.any():
         return 21.0
-    background = background_px.mean(axis=0)
-    return max(contrast_ratio(np.array(fill), background), contrast_ratio(np.zeros(3), background))
+    background = color[keep].mean(axis=0)
+    outline = contrast_ratio(np.zeros(3), background)
+    return min(max(contrast_ratio(np.array(f), background), outline) for f in fills)
 
 
 # --- Tył -----------------------------------------------------------------------------------
@@ -1136,6 +1330,9 @@ def build_cover(
     subtitle_mode: SubtitleMode = "text",
     badge: BadgeRequest | None = None,
     title_halo: bool | None = None,
+    title_style: TitleStyle = "none",
+    phrases: tuple[str, ...] = (),
+    tagline: str | None = None,
 ) -> CoverBuild:
     """Okładka w warstwach. `colorize(szkic przodu) -> obraz RGB` to kolor z modelu (etap 2);
     bez niego przód zostaje szkicem na białym tle. `paint_back(gotowy przód) -> tył z
@@ -1144,7 +1341,9 @@ def build_cover(
     wygładzony. `title_color`: kolor tytułu z palety pokolorowanego przodu (`palette`, ze
     zmianą w druku z `print_delta`) albo z ustawień. `subtitle_mode` i `badge` (FR-31):
     podtytuł, plakietka z wiekiem zamiast niego albo oba. `title_color` może też być kolorem
-    `#RRGGBB` (wygrywa z paletą), a `title_halo` dodaje białą otoczkę liter (None: z ustawień)."""
+    `#RRGGBB` (wygrywa z paletą), a `title_halo` dodaje białą otoczkę liter (None: z ustawień).
+    `title_style` i `phrases` (#159): fraza rodzaju z tytułu wyróżniona wstążką, paskiem albo
+    kolorem. `tagline`: hasło po łuku u dołu przodu."""
     if title_halo is not None and title_halo != settings.title_halo:
         settings = settings.model_copy(update={"title_halo": title_halo})
     layers = CoverLayers.blank(geometry.size_px)
@@ -1203,26 +1402,65 @@ def build_cover(
 
     colors = _title_colors(build, geometry, settings, title_color, print_delta)
     build.title_colors = colors
+    layout = None
+    if title_style != "none" and phrases:
+        layout = _title_layout(build, geometry, settings, title, title_style, phrases, print_delta)
     mode, notes, warnings = resolve_subtitle_mode(
-        subtitle_mode, badge, geometry, settings, title, subtitle
+        subtitle_mode, badge, geometry, settings, title, subtitle, layout
     )
     build.subtitle_mode = mode
     build.badge_possible = badge is not None
     build.notes += notes
     build.warnings += warnings
     band_subtitle = subtitle if mode == "text" else ""
+    # Fraza kończąca tytuł idzie na dół przodu; z podtytułem w pasie zostaje przed nim, żeby
+    # tytuł czytał się w całości.
+    if (
+        layout is not None
+        and layout.style != "color"
+        and not layout.parts.after
+        and not band_subtitle
+    ):
+        layout = replace(layout, position="bottom")
+    build.title_layout = layout
     titles = place_titles(
-        layers, geometry, settings, title, band_subtitle, (colors.title, colors.subtitle)
+        layers,
+        geometry,
+        settings,
+        title,
+        band_subtitle,
+        (colors.title, colors.subtitle),
+        layout,
+        alternate=layout is not None and colors.source == "palette",
     )
     build.placements.update(titles.placements)
+    # Dół przodu od krawędzi w górę: hasło, mały podtytuł, wstążka, nad nimi plakietka.
+    gap = round(GAP_IN * geometry.dpi)
+    lower = geometry.px(geometry.key_front)[3]
+    limit: int | None = None
+    if tagline:
+        rect = place_tagline(layers, geometry, settings, tagline, colors.subtitle)
+        build.placements["tagline"] = rect
+        build.tagline = tagline
+        limit = rect[1]
+        lower = limit - gap
+        build.warnings.append(
+            f"hasło „{tagline}” to tekst spoza tytułu: KDP wymaga, żeby okładka zgadzała się "
+            "z metadanymi, więc może je zakwestionować"
+        )
     small_height: int | None = None
     if mode == "badge_small_subtitle" and subtitle:
         rect, small_height = place_small_subtitle(
-            layers, geometry, settings, subtitle, colors.subtitle, titles.title_size
+            layers, geometry, settings, subtitle, colors.subtitle, titles.title_size, lower
         )
         build.placements["subtitle"] = rect
+        limit = rect[1]
+        lower = limit - gap
+    if layout is not None and layout.position == "bottom":
+        rect = place_bottom_phrase(layers, geometry, settings, layout, titles.title_size, lower)
+        build.placements["title_phrase"] = rect
+        limit = rect[1]
     if mode in ("badge", "badge_small_subtitle") and badge is not None:
-        limit = build.placements["subtitle"][1] if small_height is not None else None
         area = _badge_area(geometry, settings, limit)
         build.age_badge = place_age_badge(build, geometry, settings, badge, area, print_delta)
         build.placements["age_badge"] = build.age_badge.rect
@@ -1232,6 +1470,60 @@ def build_cover(
     check_readability(build, geometry, settings, titles)
     check_placements(build, geometry)
     return build
+
+
+def _title_layout(
+    build: CoverBuild,
+    geometry: CoverGeometry,
+    settings: CoverSettings,
+    title: str,
+    style: TitleStyle,
+    phrases: tuple[str, ...],
+    print_delta: PrintDelta | None,
+) -> TitleLayout | None:
+    """Odcinki tytułu i kolory wyróżnienia (#159); None, gdy tytuł nie ma frazy rodzaju."""
+    parts = split_title(title, phrases)
+    if parts is None:
+        build.warnings.append(
+            f"tytuł nie zawiera frazy „{phrases[0]}” razem z tematem: rysuję go bez wyróżnienia"
+        )
+        return None
+    problems = parts_problems(title, parts)
+    if problems:
+        raise CoverError("; ".join(problems))
+    rule = settings.title_layout
+    colors = build.title_colors
+    assert colors is not None
+    # Kolor z palety inny niż litery tytułu: na wstążce pod białym napisem, a jako sama linia
+    # inny też niż tło pasa tytułu. Bez kandydata `title_layout.fill_rgb`.
+    band = geometry.px(geometry.key_front)
+    bottom = band[1] + round((band[3] - band[1]) * settings.title_band)
+    background = np.median(
+        np.asarray(flatten(build.layers, (band[0], band[1], band[2], bottom))).reshape(-1, 3),
+        axis=0,
+    )
+    text = np.array(rule.text_rgb)
+    delta = settings.title_palette.min_delta_e
+    candidates = [
+        c.rgb
+        for c in sorted(build.palette, key=lambda c: -_chroma(c.rgb))
+        if _chroma(c.rgb) >= settings.title_palette.min_chroma
+        and _delta_e(c.rgb, np.array(colors.title)) >= delta
+        and (
+            _delta_e(c.rgb, background) >= delta
+            if style == "color"
+            else contrast_ratio(np.array(c.rgb), text) >= settings.title_min_contrast
+        )
+    ]
+    if print_delta is not None and candidates:
+        changes = print_delta(candidates)
+        candidates = [
+            c
+            for c, change in zip(candidates, changes, strict=True)
+            if change <= settings.cmyk.gamut_warn_delta_e
+        ]
+    fill = candidates[0] if candidates else rule.fill_rgb
+    return TitleLayout(style, parts, "band", fill, rule.text_rgb)
 
 
 def _title_colors(
@@ -1285,8 +1577,8 @@ def check_readability(
     left, _, right, _ = geometry.px(geometry.front_panel)
     scale = settings.thumbnail_check_px / (right - left)
     build.title_thumb_px = round(titles.letter_height_px * scale, 1)
-    fill = settings.title_fill_rgb if build.title_colors is None else build.title_colors.title
-    build.title_contrast = round(title_contrast(build.layers, titles.placements["title"], fill), 2)
+    assert titles.theme_rect is not None
+    build.title_contrast = round(title_contrast(build.layers, titles.theme_rect, *titles.fills), 2)
     build.title_width = titles.width_share
     if build.title_width < settings.title_width_min:
         build.warnings.append(
@@ -1345,7 +1637,7 @@ def check_placements(build: CoverBuild, geometry: CoverGeometry) -> None:
     if band is not None and _overlaps(band, barcode):
         problems.append("pas na grzbiecie wchodzi w pole kodu kreskowego")
     badge = build.placements.get("age_badge")
-    for name in ("title", "subtitle"):
+    for name in ("title", "title_phrase", "subtitle", "tagline"):
         rect = build.placements.get(name)
         if badge is not None and rect is not None and _overlaps(badge, rect):
             problems.append(f"plakietka z wiekiem zasłania {name}")

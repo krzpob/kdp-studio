@@ -317,6 +317,11 @@ class ServiceDriver(CliDriver):
             description=text_of(book / DESCRIPTION_FILE),
             cover_front=None if state.manifest.cover is None else state.manifest.cover.front_page,
             cover_thumb_px=cover_thumb_px(book, state.manifest),
+            cover_phrase=(
+                None
+                if state.manifest.cover is None or state.manifest.cover.title_layout is None
+                else state.manifest.cover.title_layout.phrase
+            ),
             aplus_headline=aplus_headline(state.manifest),
             aplus_layout=None if state.manifest.aplus is None else state.manifest.aplus.layout,
             aplus_modules=aplus_modules(state.manifest),

@@ -19,9 +19,10 @@ import streamlit as st
 from PIL import Image
 
 from kdp_studio.book_input import BookInput, CoverInput
-from kdp_studio.config import AppConfig, CoverSettings
+from kdp_studio.config import TAGLINE_MAX_CHARS, AppConfig, CoverSettings
 from kdp_studio.pipeline.book import find_page
 from kdp_studio.pipeline.cover_colors import hex_color
+from kdp_studio.pipeline.cover_title import split_title
 from kdp_studio.pipeline.manifest import CoverInfo
 from kdp_studio.services.common import read_config
 from kdp_studio.services.cover import CoverRequest, cover_plan
@@ -58,6 +59,12 @@ BADGE_SHAPES = {  # --badge-shape
     "heart": "serce",
     "egg": "jajko",
     "splat": "plama",
+}
+TITLE_STYLE_LABELS = {
+    "ribbon": "Wstążka",
+    "band": "Pasek",
+    "color": "Inny kolor",
+    "none": "Bez wyróżnienia",
 }
 THUMB_KEY = "cover_thumb"
 PALETTE_KEY = "cover_palette"
@@ -141,6 +148,7 @@ def cover_options(
     badge_colors = cover_color_form.badge_controls(
         kind, settings, state, busy or badge_values[0] == "text"
     )
+    title_layout = _title_layout_options(kind, config, section, state, busy)
     template_key = kind.key("template")
     st.session_state.setdefault(template_key, section.template or "")
     st.text_input(
@@ -174,8 +182,59 @@ def cover_options(
         title,
         badge_values,
         (halo, *badge_colors),
+        title_layout,
         force,
     )
+
+
+def _title_layout_options(
+    kind: RedoKind, config: AppConfig, section: CoverInput, state: BookState, busy: bool
+) -> tuple[str, str]:
+    """Wyróżnienie frazy rodzaju w tytule i hasło (#159), z podglądem odcinków tytułu."""
+    settings = config.settings.cover
+    cover = state.manifest.cover
+    saved = None if cover is None else cover.text_options
+    style = section.title_style or settings.title_layout.type_style
+    tagline = section.tagline if section.tagline is not None else settings.tagline
+    if saved is not None and "title_style" in saved.model_fields_set:  # nie sprzed #159
+        style, tagline = saved.title_style, saved.tagline
+    style_key, tagline_key = kind.key("title_style"), kind.key("tagline")
+    source = (str(state.path), style, tagline)
+    came_from = kind.key("title_layout_from")
+    if st.session_state.get(came_from) != source or style_key not in st.session_state:
+        st.session_state[came_from] = source
+        st.session_state[style_key] = style
+        st.session_state[tagline_key] = tagline or ""
+    st.session_state.setdefault(tagline_key, tagline or "")
+    st.segmented_control(
+        "Fraza rodzaju książki w tytule",
+        list(TITLE_STYLE_LABELS),
+        key=style_key,
+        format_func=TITLE_STYLE_LABELS.__getitem__,
+        required=True,
+        help="Fraza „Coloring Book” w języku rynku wyróżniona na przodzie; słowa zostają w "
+        "kolejności tytułu z metadanych, jak wymaga KDP.",
+        disabled=busy,
+    )
+    chosen = str(st.session_state[style_key] or style)
+    ideas = state.ideas
+    if chosen != "none" and ideas is not None:
+        phrase = config.markets.markets[state.manifest.input.market].terms.coloring_book
+        parts = split_title(ideas.book.title, [phrase])
+        if parts is None:
+            st.caption(plain(f"Tytuł nie ma frazy „{phrase}”: zostanie bez wyróżnienia."))
+        else:
+            shown = " | ".join(p for p in (parts.before, f"[{parts.phrase}]", parts.after) if p)
+            st.caption(plain(f"Odcinki tytułu: {shown}"))
+    st.text_input(
+        "Hasło po łuku u dołu (nieobowiązkowe)",
+        key=tagline_key,
+        max_chars=TAGLINE_MAX_CHARS,
+        placeholder="np. An ABC Adventure",
+        help="Tekst spoza tytułu: KDP może go zakwestionować.",
+        disabled=busy,
+    )
+    return chosen, str(st.session_state[tagline_key]).strip()
 
 
 def _badge_options(
@@ -242,7 +301,7 @@ def _badge_options(
 def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
     qa, quality, color, select, page, thumbs, back_text, spine_band, template, title = values[:10]
     (subtitle_mode, badge_label, badge_shape, new_images) = values[10]
-    (title_halo, badge_fill, badge_text), force = values[11:]
+    (title_halo, badge_fill, badge_text), (title_style, tagline), force = values[11:]
     cover = CoverInput(
         qa=qa,
         image_quality=quality,
@@ -254,6 +313,8 @@ def cover_request(state: BookState, values: tuple[Any, ...]) -> CoverRequest:
         spine_band=spine_band,
         title_color=title,
         title_halo=title_halo,
+        title_style=title_style,
+        tagline=tagline,
         badge_fill=badge_fill,
         badge_text=badge_text,
         subtitle_mode=subtitle_mode,
