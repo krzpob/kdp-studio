@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from kdp_studio.config import (
     MAX_CONCURRENCY,
+    TAGLINE_MAX_CHARS,
     AplusComparisonBook,
     AplusLayout,
     AppConfig,
@@ -33,6 +34,7 @@ from kdp_studio.config import (
     LogLevel,
     SubtitleMode,
     TitleColorChoice,
+    TitleStyle,
 )
 from kdp_studio.models import Character, UserScene
 
@@ -82,6 +84,8 @@ class CoverInput(_Input):
     spine_band: bool | None = None
     title_color: TitleColorChoice | None = None  # palette, config (#135) albo kolor
     title_halo: bool | None = None  # biała otoczka liter tytułu
+    title_style: TitleStyle | None = None  # #159: wyróżnienie frazy rodzaju książki
+    tagline: Annotated[str, Field(max_length=TAGLINE_MAX_CHARS)] | None = None
     # FR-31: podtytuł albo plakietka z wiekiem; zmiana samych napisów okładki składa ją
     # z zapisanych grafik modelu, chyba że `new_images` (--new-images)
     subtitle_mode: SubtitleMode | None = None

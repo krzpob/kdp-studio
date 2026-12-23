@@ -269,6 +269,16 @@ cover:
   palette_min_share: 0.03
   palette_merge_delta_e: 30
   palette_max_colors: 6
+  # Fraza rodzaju książki rynku (terms.coloring_book) w tytule z metadanych jest wyróżniona
+  # (#159). ribbon: wstążka w kolorze z palety; band: prostokątny pasek; color: sama linia
+  # w innym kolorze; none: cały tytuł jak dotąd. Fraza na końcu tytułu trafia na dół przodu (gdy
+  # w pasie tytułu nie ma podtytułu), w środku zostaje między liniami tytułu.
+  title_layout:
+    type_style: ribbon          # --title-style
+    phrase_scale: 0.6           # wielkość frazy względem tytułu tematycznego
+    fill_rgb: [205, 32, 44]     # wstążka, gdy paleta przodu nie ma pasującego koloru
+    text_rgb: [255, 255, 255]
+  tagline: null                 # --tagline: hasło po łuku nad dolną krawędzią (tekst spoza tytułu)
   spine_font_min_pt: 7
   seam_band_in: 0.1
   seam_max_delta_e: 10          # styk grzbiet/przód: dobre okładki ≤ ok. 7,4, szew widać od ok. 11

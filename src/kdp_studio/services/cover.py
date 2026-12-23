@@ -31,7 +31,9 @@ from kdp_studio.config import (
     CMYK_PROFILE_ENV,
     COLOR_HELP,
     SUBTITLE_MODES,
+    TAGLINE_MAX_CHARS,
     TITLE_COLOR_MODES,
+    TITLE_STYLES,
     AppConfig,
     BadgeCorner,
     BadgeCornerChoice,
@@ -42,6 +44,7 @@ from kdp_studio.config import (
     LogLevel,
     SubtitleMode,
     TitleColorMode,
+    TitleStyle,
     color_text,
     parse_color,
 )
@@ -109,6 +112,7 @@ from kdp_studio.pipeline.manifest import (
     CoverTemplateInfo,
     CoverTextOptions,
     CoverTitleColors,
+    CoverTitleLayout,
     Manifest,
     ManifestPage,
     ManifestWriter,
@@ -257,6 +261,8 @@ class CoverSetup:
     title_halo: bool = False
     badge_fill: str = "auto"  # auto albo #RRGGBB
     badge_text: str | None = None  # #RRGGBB; None: cover.age_badge.text_rgb
+    title_style: TitleStyle = "ribbon"  # #159
+    tagline: str | None = None
 
     @property
     def needs_vision(self) -> bool:
@@ -294,6 +300,8 @@ def cover_setup(
     badge_fill: str | None = None,
     badge_text: str | None = None,
     badge_corner: BadgeCornerChoice | None = None,
+    title_style: TitleStyle | None = None,
+    tagline: str | None = None,
 ) -> CoverSetup:
     """Flagi okładki (domyślnie z settings.yaml) i kontrole bez wywołań API."""
     settings = config.settings.cover
@@ -305,11 +313,16 @@ def cover_setup(
         ("--badge-label", badge_label, BADGE_LABELS),
         ("--badge-shape", badge_shape, ("auto", *BADGE_SHAPES)),
         ("--badge-corner", badge_corner, ("auto", *get_args(BadgeCorner))),
+        ("--title-style", title_style, TITLE_STYLES),
     ):
         if value not in (None, *allowed):
             raise DataError(
                 [f"{flag}: nieznana wartość {value!r}; dozwolone: {', '.join(allowed)}"]
             )
+    given = settings.tagline if tagline is None else tagline
+    tagline = " ".join((given or "").split()) or None  # --tagline "": bez hasła
+    if tagline is not None and len(tagline) > TAGLINE_MAX_CHARS:
+        raise DataError([f"--tagline: najwyżej {TAGLINE_MAX_CHARS} znaków"])
     band = settings.spine_band.enabled if spine_band is None else spine_band
     problem = overlap_problem(config.settings.kdp_cover, settings) if band else None
     if problem is not None:
@@ -334,6 +347,8 @@ def cover_setup(
         badge_fill=settings.age_badge.fill if colors.badge_fill is None else colors.badge_fill,
         badge_text=colors.badge_text,
         badge_corner="auto" if badge_corner is None else badge_corner,
+        title_style=settings.title_layout.type_style if title_style is None else title_style,
+        tagline=tagline,
     )
 
 
@@ -487,6 +502,8 @@ class CoverRun:
     title_halo: bool = False
     badge_fill: str = "auto"
     badge_text: str | None = None
+    title_style: TitleStyle = "none"
+    tagline: str | None = None
 
 
 def _spend(costs: CostTracker, model: str, usage: Usage) -> None:
@@ -567,6 +584,8 @@ def cover_run(
         title_halo=setup.title_halo,
         badge_fill=setup.badge_fill,
         badge_text=setup.badge_text,
+        title_style=setup.title_style,
+        tagline=setup.tagline,
     )
     if images is not None and costs is not None:
         raw_dir = target / COVER_DIR / RAW_DIR
@@ -696,6 +715,8 @@ def _cover_qa(run: CoverRun, rgb: Image.Image, build: CoverBuild, thumb: Image.I
         spine_band=build.spine_band is not None,
         thumbnail_px=thumb.width,
         age_badge=None if build.age_badge is None else build.age_badge.lines,
+        title_phrase=None if build.title_layout is None else build.title_layout.parts.phrase,
+        tagline=build.tagline,
     )
     run.progress.info("Sprawdzam okładkę (QA)…")
     try:
@@ -797,6 +818,9 @@ def make_cover(run: CoverRun) -> CoverResult:
             subtitle_mode=run.subtitle_mode,
             badge=run.badge,
             title_halo=run.title_halo,
+            title_style=run.title_style,
+            phrases=(config.markets.markets[run.spec.market].terms.coloring_book,),
+            tagline=run.tagline,
             print_delta=partial(
                 cmyk.print_delta_e,
                 converter=run.converter,
@@ -898,6 +922,8 @@ def make_cover(run: CoverRun) -> CoverResult:
         back_text=build.back_text,
         title_width=build.title_width,
         title_colors=_title_colors_info(build),
+        title_layout=_title_layout_info(build),
+        tagline=build.tagline,
         subtitle_mode=build.subtitle_mode,
         text_options=text_options(run),
         subtitle_thumb_px=build.subtitle_thumb_px,
@@ -947,6 +973,7 @@ def make_cover(run: CoverRun) -> CoverResult:
         title_colors=None if info.title_colors is None else info.title_colors.model_dump(),
         subtitle_mode=build.subtitle_mode,
         age_badge=None if info.age_badge is None else info.age_badge.model_dump(),
+        title_layout=None if info.title_layout is None else info.title_layout.model_dump(),
         palette=[hex_color(c.rgb) for c in build.palette],
         qa_pass=qa.result.passed if qa.result is not None else None,
         cost_usd=info.cost_usd,
@@ -1039,6 +1066,16 @@ def _report(
         f"{settings.thumbnail_check_px} px litery {build.title_thumb_px:g} px, "
         f"kontrast {build.title_contrast:g}:1."
     )
+    layout = build.title_layout
+    if layout is not None:
+        parts = " | ".join(
+            p for p in (layout.parts.before, f"[{layout.parts.phrase}]", layout.parts.after) if p
+        )
+        where = "u dołu przodu" if layout.position == "bottom" else "w pasie tytułu"
+        progress.info(
+            f"Tytuł z wyróżnioną frazą ({layout.style}, {where}): {parts}; "
+            f"kolor {hex_color(layout.fill)}."
+        )
     colors = build.title_colors
     if colors is not None:
         origin = {"palette": "z grafiki", "config": "z ustawień", "manual": "podane ręcznie"}[
@@ -1100,6 +1137,8 @@ def text_options(run: CoverRun | CoverSetup) -> CoverTextOptions:
         title_halo=run.title_halo,
         badge_fill=run.badge_fill,
         badge_text=run.badge_text,
+        title_style=run.title_style,
+        tagline=run.tagline,
     )
 
 
@@ -1110,6 +1149,21 @@ def _saved_options(info: CoverInfo) -> CoverTextOptions:
         return info.text_options
     source = "config" if info.title_colors is None else info.title_colors.source
     return CoverTextOptions(title_color="palette" if source == "palette" else "config")
+
+
+def _title_layout_info(build: CoverBuild) -> CoverTitleLayout | None:
+    layout = build.title_layout
+    if layout is None:
+        return None
+    return CoverTitleLayout(
+        style=layout.style,
+        before=layout.parts.before,
+        phrase=layout.parts.phrase,
+        after=layout.parts.after,
+        position=layout.position,
+        fill_rgb=layout.fill,
+        text_rgb=layout.text,
+    )
 
 
 def _age_badge_info(run: CoverRun, build: CoverBuild) -> CoverAgeBadge | None:
@@ -1270,6 +1324,8 @@ def saved_cover_setup(config: AppConfig, info: CoverInfo, converter: Converter) 
         title_halo=options.title_halo,
         badge_fill=options.badge_fill,
         badge_text=options.badge_text,
+        title_style=options.title_style,
+        tagline=options.tagline or "",
     )
 
 
@@ -1451,6 +1507,8 @@ def _setup(
         badge_label=section.badge_label,
         badge_shape=section.badge_shape,
         badge_corner=section.badge_corner,
+        title_style=section.title_style,
+        tagline=section.tagline,
         title_halo=section.title_halo,
         badge_fill=section.badge_fill,
         badge_text=section.badge_text,
@@ -1460,6 +1518,7 @@ def _setup(
     if problems:
         raise DataError(problems)
     texts = cover_texts(book, setup.back_text) + "\n" + badge_text(config, spec, setup)
+    texts += "\n" + (setup.tagline or "")
     check_glyphs(config, manifest.input.market, "cover", texts)
     reuse = _reusable(config, request.book, manifest, geometry, section, setup)
     if reuse is not None:
@@ -1623,6 +1682,8 @@ def _reuse_setup(s: _Setup) -> CoverSetup:
         title_halo=s.setup.title_halo,
         badge_fill=s.setup.badge_fill,
         badge_text=s.setup.badge_text,
+        title_style=s.setup.title_style,
+        tagline=s.setup.tagline,
     )
 
 

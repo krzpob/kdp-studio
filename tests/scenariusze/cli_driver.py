@@ -346,6 +346,11 @@ class CliDriver:
             saved_min_price=None if manifest.pricing is None else manifest.pricing.min_price,
             description=text_of(book / DESCRIPTION_FILE),
             cover_front=None if manifest.cover is None else manifest.cover.front_page,
+            cover_phrase=(
+                None
+                if manifest.cover is None or manifest.cover.title_layout is None
+                else manifest.cover.title_layout.phrase
+            ),
             cover_thumb_px=cover_thumb_px(book, manifest),
             aplus_headline=aplus_headline(manifest),
             aplus_layout=None if manifest.aplus is None else manifest.aplus.layout,

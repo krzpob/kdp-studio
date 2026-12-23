@@ -299,6 +299,14 @@ QA_SPINE_BAND = (
 )
 
 
+QA_TITLE_PHRASE = (
+    ' The title is intentionally split into lines and its phrase "{phrase}" is set apart '
+    "(on a ribbon or band, or in its own color), possibly at the bottom of the front: it is part "
+    "of the same title, not a second or added text, and a ribbon may cover part of the "
+    "illustration."
+)
+
+
 def qa_instructions(
     title: str,
     subtitle: str,
@@ -308,12 +316,16 @@ def qa_instructions(
     spine_band: bool = False,
     thumbnail_px: int | None = None,
     age_badge: tuple[str, str] | None = None,
+    title_phrase: str | None = None,
+    tagline: str | None = None,
 ) -> str:
     """Instrukcje QA okładki; `thumbnail_px`: pod okładką leży miniaturka przodu tej szerokości
     (kryterium `thumbnail`, #135). `age_badge`: linie plakietki z wiekiem (FR-31)."""
     allowed = [f'the title "{title}" on the front']
     if subtitle:
         allowed.append(f'the subtitle "{subtitle}" on the front')
+    if tagline is not None:
+        allowed.append(f'the tagline "{tagline}" in an arch at the bottom of the front')
     if age_badge is not None:
         allowed.append(f'the age badge "{age_badge[0]} {age_badge[1]}" on the front')
     if spine_text:
@@ -326,7 +338,7 @@ def qa_instructions(
     return QA_INSTRUCTIONS.format(
         allowed="; ".join(allowed),
         scene=scene,
-        band=band,
+        band=band + ("" if title_phrase is None else QA_TITLE_PHRASE.format(phrase=title_phrase)),
         badge=QA_AGE_BADGE if age_badge is not None else "",
         thumbnail=thumbnail,
     )

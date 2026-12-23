@@ -578,6 +578,21 @@ BadgeFillChoice = Annotated[str, AfterValidator(_badge_fill)]
 ColorChoice = Annotated[str, AfterValidator(_color)]  # konkretny kolor, zapisany jako #RRGGBB
 
 
+# #159: wyróżnienie frazy rodzaju książki („Coloring Book”) w tytule na przodzie.
+TitleStyle = Literal["ribbon", "band", "color", "none"]
+TITLE_STYLES: tuple[TitleStyle, ...] = ("ribbon", "band", "color", "none")
+TAGLINE_MAX_CHARS = 40  # hasło po łuku to kilka słów
+
+
+class TitleLayoutSettings(_Strict):
+    """Układ tytułu z frazą rodzaju książki (#159)."""
+
+    type_style: TitleStyle = "ribbon"  # --title-style
+    phrase_scale: Annotated[float, Field(gt=0, le=1)] = 0.6  # fraza względem tytułu tematycznego
+    fill_rgb: tuple[int, int, int] = (205, 32, 44)  # wstążka, gdy paleta przodu nie ma koloru
+    text_rgb: tuple[int, int, int] = (255, 255, 255)  # napis na wstążce i pasku
+
+
 class TitlePaletteSettings(_Strict):
     """Kolor tytułu z grafiki (#135): warunki koloru z palety przodu."""
 
@@ -688,6 +703,8 @@ class CoverSettings(_Strict):
     title_halo: bool = False
     title_halo_pt: Annotated[float, Field(gt=0)] = 6.0
     title_palette: TitlePaletteSettings = TitlePaletteSettings()
+    title_layout: TitleLayoutSettings = TitleLayoutSettings()
+    tagline: Annotated[str, Field(max_length=TAGLINE_MAX_CHARS)] | None = None  # --tagline
     # Paleta przodu: odcienie bliżej niż palette_merge_delta_e to jeden kolor; liczą się kolory
     # z udziałem co najmniej palette_min_share, a więcej niż palette_max_colors to ostrzeżenie.
     palette_min_share: Annotated[float, Field(gt=0, lt=1)] = 0.03

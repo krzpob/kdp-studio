@@ -517,6 +517,11 @@ def cover_front_is(driver: Driver, page: int) -> None:
     assert _book(driver).cover_front == f"page_{page:02d}"
 
 
+@then(parsers.parse("okładka wyróżnia w tytule frazę „{phrase}”"))
+def cover_phrase_is(driver: Driver, phrase: str) -> None:
+    assert _book(driver).cover_phrase == phrase
+
+
 @then(parsers.parse("okładka ma miniaturkę z wyników wyszukiwania szerokości {width:d} px"))
 def cover_thumb_is(driver: Driver, width: int) -> None:
     assert _book(driver).cover_thumb_px == width

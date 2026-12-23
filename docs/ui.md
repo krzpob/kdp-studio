@@ -160,6 +160,10 @@ Część GUI zgłoszenia #167 (FR-31, „Kolory napisów podane wprost”). Opcj
 - **Klucze widżetów (NFR-14):** `<ramka>_title_color`, `<ramka>_title_color_pick`, `<ramka>_title_halo`, `<ramka>_badge_fill`, `<ramka>_badge_fill_pick`, `<ramka>_badge_text`, `<ramka>_badge_text_pick`, próbki `<ramka>_<pole>_swatch_<n>`.
 - **Testy:** `tests/test_ui_cover_aplus.py`.
 
+### Fraza rodzaju w tytule (zrobione, #159)
+
+Opcje okładki (karta i krok kreatora) mają wybór wyróżnienia frazy rodzaju (`cover_title_style`: wstążka, pasek, inny kolor, bez wyróżnienia), podgląd odcinków tytułu z metadanych i pole hasła (`cover_tagline`).
+
 ### UI-7b: układy przodu okładki (plan, #137)
 
 Część GUI zgłoszenia #137 (FR-15, „Okładka pod miniaturkę”, punkt 5), po UI-7a.
