@@ -178,6 +178,16 @@ class KdpFiles:
     cover: KdpFile
 
 
+@dataclass(frozen=True)
+class AplusFiles:
+    """Grafiki A+ do wgrania w edytorze Amazona (FR-25, #175)."""
+
+    files: list[KdpFile]  # w kolejności modułów; puste, gdy nie da się pobrać
+    archive_name: str  # nazwa paczki, np. `<katalog książki>_aplus.zip`
+    blocked: str | None
+    warnings: list[str] = field(default_factory=list)
+
+
 BUSY_FILE = "trwa krok tej książki, plik może być w połowie zapisu: pobierzesz go po kroku"
 
 
@@ -189,6 +199,34 @@ def kdp_files(book: Path, manifest: Manifest, *, running: bool = False) -> KdpFi
     return KdpFiles(
         interior=_interior_file(book, manifest, busy), cover=_cover_file(book, manifest, busy)
     )
+
+
+def aplus_files(book: Path, manifest: Manifest, *, running: bool = False) -> AplusFiles:
+    """Grafiki modułów obecnego układu A+ (FR-24). Jak `kdp_files()`: nic nie zapisuje."""
+    archive = download_name(book, "aplus.zip")
+
+    def blocked(reason: str) -> AplusFiles:
+        return AplusFiles(files=[], archive_name=archive, blocked=reason)
+
+    if running or _busy(book):
+        return blocked(BUSY_FILE)
+    info = manifest.aplus
+    if info is None:
+        return blocked("brak A+ Content: zrób A+")
+    files, warnings = [], []
+    for module in info.modules:
+        for image in module.files:
+            path = book / image.path
+            if path.is_file():
+                name = download_name(book, path.name)
+                files.append(KdpFile(path=path, file_name=name, blocked=None))
+            else:
+                warnings.append(f"brak pliku {image.path}: zrób A+ ponownie")
+        if module.error is not None:
+            warnings.append(f"nie powstał {module.name}: {module.error}")
+    if not files:
+        return blocked("brak grafik A+: zrób A+ ponownie")
+    return AplusFiles(files=files, archive_name=archive, blocked=None, warnings=warnings)
 
 
 def download_name(book: Path, file: str) -> str:

@@ -31,6 +31,7 @@ from kdp_studio.services.state import (
     LogEvent,
     PageState,
     WizardKey,
+    aplus_files,
     book_names,
     book_state,
     kdp_files,
@@ -40,7 +41,7 @@ from kdp_studio.ui.add_pages import add_pages_box
 from kdp_studio.ui.aplus_tab import aplus_box, preview, texts_editor
 from kdp_studio.ui.book_limit import LIMIT_KEY, LIMIT_LABEL, current_limit, limit_editor
 from kdp_studio.ui.cover_tab import COVER, cover_box, cover_details, cover_summary
-from kdp_studio.ui.downloads import download_buttons
+from kdp_studio.ui.downloads import aplus_downloads, download_buttons
 from kdp_studio.ui.front_tab import front_boxes
 from kdp_studio.ui.ideas_tab import IDEAS_TAB, ideas_tab, metadata_editor
 from kdp_studio.ui.labels import BOOK_STATUS, PAGE_STATUS, badge, local_time, plain
@@ -403,6 +404,8 @@ def _aplus(state: BookState, busy: bool) -> None:
             "kdp-studio aplus."
         )
         return
+    if state.manifest.aplus is not None:
+        aplus_downloads(aplus_files(state.path, state.manifest, running=busy))
     preview(state, texts, None if path is None else inline_images(_read(path), state.path))
 
 
