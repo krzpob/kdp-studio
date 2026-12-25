@@ -145,7 +145,7 @@ Część GUI zgłoszenia #135 (FR-15, „Okładka pod miniaturkę”, punkty 1�
 
 ### Plakietka z wiekiem w karcie okładki (FR-31, #157)
 
-- **Opcje** (karta „Okładka” i krok 5 kreatora, w `cover_options()`): „Podtytuł na przodzie” (`auto`, „podtytuł”, „plakietka”, „plakietka i mały podtytuł”), „Napis plakietki” (AGES albo FOR KIDS, w języku rynku) i „Kształt plakietki” („z motywu” albo jeden z siedmiu kształtów); napis i kształt są wyłączone przy samym podtytule. Gdy książka ma już okładkę, pole „Nowe grafiki z modelu”: bez niego zmiana samych napisów (podtytuł, plakietka, kolor tytułu) składa okładkę z zapisanych grafik, a plan pokazuje ją bez kosztu.
+- **Opcje** (karta „Okładka” i krok 5 kreatora, w `cover_options()`): „Podtytuł na przodzie” (`auto`, „podtytuł”, „plakietka”, „plakietka i mały podtytuł”, „bez podtytułu” (sam tytuł, do trzech linii; napis i kształt plakietki są wtedy wyłączone)), „Napis plakietki” (AGES albo FOR KIDS, w języku rynku) i „Kształt plakietki” („z motywu” albo jeden z siedmiu kształtów); napis i kształt są wyłączone przy samym podtytule. Gdy książka ma już okładkę, pole „Nowe grafiki z modelu”: bez niego zmiana samych napisów (podtytuł, plakietka, kolor tytułu) składa okładkę z zapisanych grafik, a plan pokazuje ją bez kosztu.
 - **Podsumowanie:** linia z użytym trybem, literami podtytułu w miniaturze i plakietką (napis, kształt, litery w miniaturze), z ostrzeżeniem poniżej `thumbnail_min_text_px`.
 - **Klucze widżetów (NFR-14):** `<ramka>_subtitle_mode`, `<ramka>_badge_label`, `<ramka>_badge_shape`, `<ramka>_new_images`, podsumowanie `cover_subtitle`.
 

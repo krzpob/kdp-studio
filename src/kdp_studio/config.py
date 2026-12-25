@@ -602,8 +602,14 @@ class TitlePaletteSettings(_Strict):
 
 
 # FR-31: podtytuł na przodzie albo plakietka z wiekiem zamiast niego.
-SubtitleMode = Literal["auto", "text", "badge", "badge_small_subtitle"]
-SUBTITLE_MODES: tuple[SubtitleMode, ...] = ("auto", "text", "badge", "badge_small_subtitle")
+SubtitleMode = Literal["auto", "text", "badge", "badge_small_subtitle", "none"]
+SUBTITLE_MODES: tuple[SubtitleMode, ...] = (
+    "auto",
+    "text",
+    "badge",
+    "badge_small_subtitle",
+    "none",
+)
 BadgeLabel = Literal["kids", "ages"]  # „FOR KIDS” / „6-8” albo „AGES” / „6-8”
 BADGE_LABELS: tuple[BadgeLabel, ...] = ("kids", "ages")
 BadgeShape = Literal["cloud", "starburst", "circle", "snowflake", "heart", "egg", "splat"]

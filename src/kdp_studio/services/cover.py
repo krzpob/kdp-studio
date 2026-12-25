@@ -389,7 +389,7 @@ def _text_colors(
 def badge_problems(config: AppConfig, market: str, age: str, mode: SubtitleMode) -> list[str]:
     """Plakietka z wiekiem (FR-31) przed wywołaniem API: profil dla dorosłych jej nie ma,
     a rynek bez `terms.age_badge` nie ma jej tekstów (kod 1)."""
-    if mode == "text":
+    if mode in ("text", "none"):
         return []
     profile = config.ages.get(age)
     if profile is None or profile.age_range is None:
@@ -416,9 +416,8 @@ def badge_problems(config: AppConfig, market: str, age: str, mode: SubtitleMode)
 def badge_request(
     config: AppConfig, spec: BookSpec, ideas: BookIdeas, setup: CoverSetup
 ) -> BadgeRequest | None:
-    """Linie, kształt i ziarno plakietki; None, gdy książka jej nie ma (dorośli, tryb text)."""
-    if setup.subtitle_mode == "text":
-        return None
+    """Linie, kształt i ziarno plakietki; None, gdy książka jej nie ma (dorośli albo rynek
+    bez tekstów). Czy ją rysować, decyduje tryb podtytułu."""
     terms = config.markets.markets[spec.market].terms.age_badge
     lines = badge_lines(terms, setup.badge_label, config.ages[spec.age].age_range)
     if lines is None:
@@ -437,7 +436,7 @@ def badge_request(
 
 def badge_text(config: AppConfig, spec: BookSpec, setup: CoverSetup) -> str:
     """Linie plakietki do kontroli znaków czcionki (pusto, gdy jej nie będzie)."""
-    if setup.subtitle_mode == "text":
+    if setup.subtitle_mode in ("text", "none"):
         return ""
     terms = config.markets.markets[spec.market].terms.age_badge
     lines = badge_lines(terms, setup.badge_label, config.ages[spec.age].age_range)
