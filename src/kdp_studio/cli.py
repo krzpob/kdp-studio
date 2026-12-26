@@ -469,8 +469,9 @@ SubtitleModeOpt = Annotated[
     typer.Option(
         "--subtitle-mode",
         help="Podtytuł na przodzie (FR-31): auto (plakietka z wiekiem, gdy podtytuł jest "
-        "nieczytelny w miniaturze), text (podtytuł), badge (plakietka zamiast podtytułu) albo "
-        "badge_small_subtitle (plakietka i mały podtytuł na dole). Domyślnie cover.subtitle.",
+        "nieczytelny w miniaturze), text (podtytuł), badge (plakietka zamiast podtytułu), "
+        "badge_small_subtitle (plakietka i mały podtytuł na dole) albo none (sam tytuł, "
+        "do trzech linii). Domyślnie cover.subtitle.",
     ),
 ]
 BadgeLabelOpt = Annotated[

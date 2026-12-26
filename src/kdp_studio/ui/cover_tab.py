@@ -48,6 +48,7 @@ SUBTITLE_MODES = {  # --subtitle-mode (FR-31)
     "text": "podtytuł",
     "badge": "plakietka",
     "badge_small_subtitle": "plakietka i mały podtytuł",
+    "none": "bez podtytułu",
 }
 BADGE_LABELS = {"ages": "AGES 6-8", "kids": "FOR KIDS 6-8"}  # --badge-label, w języku rynku
 BADGE_SHAPES = {  # --badge-shape
@@ -258,7 +259,8 @@ def _badge_options(
         format_func=SUBTITLE_MODES.__getitem__,
         required=True,
         help="Auto: plakietka z wiekiem, gdy podtytuł byłby nieczytelny w miniaturze Amazona. "
-        "Plakietka zastępuje podtytuł; z małym podtytułem ten zostaje na dole przodu.",
+        "Plakietka zastępuje podtytuł; z małym podtytułem ten zostaje na dole przodu. Bez "
+        "podtytułu nie ma też plakietki, a tytuł może mieć trzy linie.",
         disabled=busy,
     )
     mode = str(st.session_state[mode_key])
@@ -270,14 +272,14 @@ def _badge_options(
             format_func=BADGE_LABELS.__getitem__,
             required=True,
             help="W języku rynku książki (terms.age_badge w config/markets.yaml).",
-            disabled=busy or mode == "text",
+            disabled=busy or mode in ("text", "none"),
         )
         st.selectbox(
             "Kształt plakietki",
             list(BADGE_SHAPES),
             key=kind.key("badge_shape"),
             format_func=BADGE_SHAPES.__getitem__,
-            disabled=busy or mode == "text",
+            disabled=busy or mode in ("text", "none"),
         )
     new_key = kind.key("new_images")
     st.session_state.setdefault(new_key, False)

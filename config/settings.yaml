@@ -212,7 +212,8 @@ cover:
   # FR-31: podtytuł albo plakietka z wiekiem (--subtitle-mode). auto: plakietka zamiast podtytułu,
   # gdy podtytuł w miniaturze ma litery niższe niż thumbnail_min_text_px albo potrzebuje więcej
   # niż subtitle_max_lines linii; text: sam podtytuł; badge: plakietka zamiast podtytułu;
-  # badge_small_subtitle: plakietka i mały podtytuł (subtitle_badge_scale) przy dolnej krawędzi.
+  # badge_small_subtitle: plakietka i mały podtytuł (subtitle_badge_scale) przy dolnej krawędzi;
+  # none: sam tytuł, bez podtytułu i plakietki, do trzech linii i aż do góry grafiki.
   # Profil bez age_range (dorośli) nie dostaje plakietki.
   subtitle: auto
   subtitle_max_lines: 2

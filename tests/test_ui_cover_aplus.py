@@ -201,6 +201,9 @@ def test_cover_age_badge_options_go_into_the_request(book: Path, open_tab: Open,
     app.segmented_control(key=kind.key("subtitle_mode")).set_value("text")
     app = app.run()
     assert app.selectbox(key=kind.key("badge_shape")).disabled  # bez plakietki
+    app.segmented_control(key=kind.key("subtitle_mode")).set_value("none")
+    app = app.run()
+    assert app.selectbox(key=kind.key("badge_shape")).disabled  # sam tytuł (FR-31)
     app.toggle(key=kind.key("color")).set_value(False)
     app.toggle(key=kind.key("select")).set_value(False)
     app.segmented_control(key=kind.key("subtitle_mode")).set_value("badge_small_subtitle")

@@ -19,6 +19,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from itertools import combinations, pairwise
 from pathlib import Path
 from typing import Literal
 
@@ -65,6 +66,7 @@ WHITE = 255
 BLACK = 0
 POINTS_PER_INCH = 72
 GAP_IN = 0.15  # odstęp między elementami (tytuł/grafika, miniatury, nad polem kodu)
+THREE_LINES_GAIN = 1.05  # trzecia linia tytułu tylko dla wyraźnie większych liter
 MIN_TITLE_SCALE = 0.35  # tytuł nie mniejszy niż 35% rozmiaru z konfiguracji
 CONTOUR_DARK = 110  # piksel obrazu modelu ciemniejszy niż to liczy się jako kontur
 CONTOUR_CHECK_PX = 800  # szerokość, przy której porównuje się kontury
@@ -253,13 +255,19 @@ def _fit_width(settings: CoverSettings, text: str, max_width: int) -> ImageFont.
 
 
 def _title_lines(
-    settings: CoverSettings, title: str, max_width: int, max_height: int, extra: float
+    settings: CoverSettings,
+    title: str,
+    max_width: int,
+    max_height: int,
+    extra: float,
+    three: bool = False,
 ) -> list[tuple[str, ImageFont.FreeTypeFont]]:
     """Tytuł w jednej linii albo w dwóch (podział przy spacji), najszersza linia na
     `max_width`. Wygrywa układ z największymi literami po zmieszczeniu w `max_height` (wysokość
     pasa; `extra`: wysokość reszty bloku względem rozmiaru liter, np. podtytuł i odstępy).
     Jedna linia zostaje, dopóki jej litery mają co najmniej 70% wielkości najlepszego podziału;
-    podział po dwukropku dostaje lekką premię, bo czyta się naturalnie."""
+    podział po dwukropku dostaje lekką premię, bo czyta się naturalnie. `three`: trzy linie,
+    gdy dają litery większe o co najmniej `THREE_LINES_GAIN` niż dwie."""
 
     def letters(lines: list[tuple[str, ImageFont.FreeTypeFont]]) -> float:
         size = float(lines[0][1].size)
@@ -272,15 +280,29 @@ def _title_lines(
     best: list[tuple[str, ImageFont.FreeTypeFont]] = []
     best_size = 0.0
     colon = next((i + 1 for i, w in enumerate(words[:-1]) if w.endswith(":")), None)
-    for cut in range(1, len(words)):
-        parts = [" ".join(words[:cut]), " ".join(words[cut:])]
-        size = int(min(_fit_width(settings, part, max_width).size for part in parts))
-        uniform = load_font(settings.title_font_path, size, settings.title_font_variation)
-        lines = [(part, uniform) for part in parts]
-        found = letters(lines) * (1.15 if cut == colon else 1.0)
-        if found > best_size:
-            best, best_size = lines, found
-    return one if not best or letters(one) >= 0.7 * best_size else best
+
+    def split(count: int) -> tuple[list[tuple[str, ImageFont.FreeTypeFont]], float]:
+        found_lines: list[tuple[str, ImageFont.FreeTypeFont]] = []
+        found_size = 0.0
+        for cuts in combinations(range(1, len(words)), count - 1):
+            edges = [0, *cuts, len(words)]
+            parts = [" ".join(words[a:b]) for a, b in pairwise(edges)]
+            size = int(min(_fit_width(settings, part, max_width).size for part in parts))
+            uniform = load_font(settings.title_font_path, size, settings.title_font_variation)
+            lines = [(part, uniform) for part in parts]
+            found = letters(lines) * (1.15 if colon in cuts else 1.0)
+            if found > found_size:
+                found_lines, found_size = lines, found
+        return found_lines, found_size
+
+    best, best_size = split(2)
+    if not best or letters(one) >= 0.7 * best_size:
+        best = one
+    if three:
+        longer, _ = split(3)
+        if longer and letters(longer) >= THREE_LINES_GAIN * letters(best):
+            return longer
+    return best
 
 
 def place_front_art(
@@ -462,13 +484,19 @@ def _title_blocks(
     title: str,
     subtitle: str,
     layout: TitleLayout | None = None,
+    lower: int | None = None,
 ) -> _TitleBlocks:
     """Napisy tytułu i podtytułu w rozmiarze, w jakim trafią do pasa tytułu (bez rysowania).
 
     Z `layout` największy jest tytuł tematyczny, a fraza rodzaju i reszta są mniejsze
-    (`phrase_scale`), w kolejności tytułu; fraza z `position: bottom` nie należy do pasa."""
+    (`phrase_scale`), w kolejności tytułu; fraza z `position: bottom` nie należy do pasa.
+
+    `lower` (tryb `none`): dolna granica tytułu poniżej pasa, góra grafiki; wtedy tytuł może
+    mieć trzy linie."""
     left, top, right, bottom = geometry.px(geometry.key_front)
     band = top + round((bottom - top) * settings.title_band)
+    if lower is not None:
+        band = max(band, lower)
     width = right - left
     trim_width = round(geometry.trim_in[0] * geometry.dpi)
     reference = round(settings.title_font_pt / POINTS_PER_INCH * geometry.dpi)
@@ -482,7 +510,9 @@ def _title_blocks(
         theme, rest = parts.before or parts.after, parts.after if parts.before else ""
         if layout.position == "band":
             extra += settings.title_layout.phrase_scale * (1.8 if rest == "" else 3.0)
-    fitted = _title_lines(settings, theme, max(1, max_width), band - top, extra)
+    fitted = _title_lines(
+        settings, theme, max(1, max_width), band - top, extra, three=lower is not None
+    )
     size = int(fitted[0][1].size)
     if size < reference * MIN_TITLE_SCALE:
         raise CoverError("tytuł nie mieści się na przodzie okładki (za długi)")
@@ -573,6 +603,7 @@ def place_titles(
     fills: tuple[RGB, RGB] | None = None,
     layout: TitleLayout | None = None,
     alternate: bool = False,
+    lower: int | None = None,
 ) -> TitleInfo:
     """Tytuł i podtytuł w pasie u góry przodu: wypełnienie `fills` (domyślnie `title_fill_rgb`
     i `subtitle_fill_rgb`), obrys czarny K100. `alternate`: linie tytułu na zmianę w obu
@@ -580,12 +611,13 @@ def place_titles(
 
     Najszersza linia tytułu zajmuje `title_width` szerokości przodu po przycięciu (#135):
     krótki tytuł rośnie, długi maleje albo dzieli się na dwie linie. Granicą jest wysokość
-    pasa tytułu: gdy blok się nie mieści, wszystko maleje proporcjonalnie."""
+    pasa tytułu: gdy blok się nie mieści, wszystko maleje proporcjonalnie. `lower` (tryb
+    `none`, FR-31): tytuł może zejść poniżej pasa, do góry grafiki, i mieć trzy linie."""
     left, top, right, bottom = geometry.px(geometry.key_front)
     band = top + round((bottom - top) * settings.title_band)
     width = right - left
     trim_width = round(geometry.trim_in[0] * geometry.dpi)
-    blocks = _title_blocks(geometry, settings, title, subtitle, layout)
+    blocks = _title_blocks(geometry, settings, title, subtitle, layout, lower)
     sub_text, line_gap = blocks.sub_text, blocks.line_gap
 
     placements: dict[str, RectPx] = {}
@@ -979,8 +1011,8 @@ def resolve_subtitle_mode(
     `text`: za małe litery w miniaturze albo za dużo linii to plakietka."""
     if not subtitle and mode in ("auto", "text", "badge_small_subtitle"):
         return ("badge" if badge is not None and mode != "text" else "text"), [], []
-    if mode == "text":
-        return "text", [], []
+    if mode in ("text", "none"):
+        return mode, [], []
     if badge is None:
         if mode == "auto":
             return "text", [], []
@@ -1432,6 +1464,8 @@ def build_cover(
         (colors.title, colors.subtitle),
         layout,
         alternate=layout is not None and colors.source == "palette",
+        # Bez podtytułu i plakietki tytuł ma miejsce aż do góry grafiki (FR-31, `none`).
+        lower=build.placements["front_art"][1] if mode == "none" else None,
     )
     build.placements.update(titles.placements)
     # Dół przodu od krawędzi w górę: hasło, mały podtytuł, wstążka, nad nimi plakietka.
@@ -1581,16 +1615,24 @@ def check_readability(
     build.title_contrast = round(title_contrast(build.layers, titles.theme_rect, *titles.fills), 2)
     build.title_width = titles.width_share
     if build.title_width < settings.title_width_min:
+        limit = (
+            "miejsce nad grafiką (krótszy tytuł byłby większy)"
+            if build.subtitle_mode == "none"
+            else "wysokość pasa tytułu (cover.title_band)"
+        )
         build.warnings.append(
             f"tytuł zajmuje {build.title_width:.0%} szerokości przodu (zalecane ≥ "
-            f"{settings.title_width_min:.0%}): ogranicza go wysokość pasa tytułu "
-            "(cover.title_band)"
+            f"{settings.title_width_min:.0%}): ogranicza go {limit}"
         )
     if build.title_thumb_px < settings.thumbnail_min_text_px:
         build.warnings.append(
             f"tytuł w miniaturze {settings.thumbnail_check_px} px ma litery wysokości "
             f"{build.title_thumb_px:g} px (zalecane ≥ {settings.thumbnail_min_text_px:g} px): "
-            "skróć tytuł albo zwiększ cover.title_band"
+            + (
+                "skróć tytuł"
+                if build.subtitle_mode == "none"
+                else "skróć tytuł albo zwiększ cover.title_band"
+            )
         )
     if build.title_contrast < settings.title_min_contrast:
         build.warnings.append(
@@ -1603,8 +1645,8 @@ def check_readability(
             hint = "to mały podtytuł obok plakietki, w miniaturze liczy się plakietka"
         elif build.badge_possible:
             hint = "plakietka z wiekiem: --subtitle-mode badge"
-        else:  # dorośli (FR-31): plakietki z wiekiem nie ma
-            hint = "skróć podtytuł; książka dla dorosłych nie ma plakietki z wiekiem"
+        else:  # dorośli albo rynek bez tekstów plakietki (FR-31)
+            hint = "skróć podtytuł; ta książka nie ma plakietki z wiekiem"
         build.warnings.append(
             f"podtytuł w miniaturze {settings.thumbnail_check_px} px ma litery wysokości "
             f"{build.subtitle_thumb_px:g} px (zalecane ≥ {minimum:g} px): {hint}"

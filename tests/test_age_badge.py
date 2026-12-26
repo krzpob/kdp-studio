@@ -111,6 +111,8 @@ def test_badge_problems_before_any_api_call(repo_config: AppConfig) -> None:
     assert badge_problems(repo_config, "US", "wczesnoszkolne", "badge") == []
     assert badge_problems(repo_config, "US", "dorosli", "auto") == []
     assert badge_problems(repo_config, "US", "wczesnoszkolne", "text") == []
+    assert badge_problems(repo_config, "US", "dorosli", "none") == []
+    assert badge_problems(repo_config, "JP", "wczesnoszkolne", "none") == []
     assert badge_problems(repo_config, "JP", "wczesnoszkolne", "text") == []
     (jp,) = badge_problems(repo_config, "JP", "wczesnoszkolne", "auto")
     assert "rynek JP nie ma tekstów plakietki" in jp and "terms.age_badge" in jp
@@ -206,6 +208,52 @@ def test_text_mode_keeps_even_a_long_subtitle_and_warns(
     assert any("--subtitle-mode badge" in w for w in build.warnings)
 
 
+def test_text_mode_hint_does_not_call_a_childrens_book_adult(
+    tmp_path: Path, repo_config: AppConfig
+) -> None:
+    build = _build(tmp_path, repo_config, mode="text", badge=None)
+    (warning,) = [w for w in build.warnings if w.startswith("podtytuł w miniaturze")]
+    assert "dorosłych" not in warning and "ta książka nie ma plakietki" in warning
+
+
+def test_none_mode_draws_only_the_title(tmp_path: Path, repo_config: AppConfig) -> None:
+    build = _build(tmp_path, repo_config, mode="none")
+    assert build.subtitle_mode == "none" and build.age_badge is None
+    assert "subtitle" not in build.placements and "age_badge" not in build.placements
+    assert build.subtitle_thumb_px is None and build.notes == []
+    assert not [w for w in build.warnings if "podtytuł" in w]
+
+
+LONG_TITLE = "Muñecas de moda y deportes de invierno"
+
+
+def _title_build(tmp_path: Path, config: AppConfig, mode: str) -> CoverBuild:
+    page = _page(tmp_path / "p.png")
+    return build_cover(
+        _geometry(),
+        config.settings.cover.model_copy(update={"title_band": 0.2}),
+        page,
+        [page] * 3,
+        LONG_TITLE,
+        "",
+        colorize=_sky_and_red,
+        subtitle_mode=mode,  # type: ignore[arg-type]
+    )
+
+
+def test_none_mode_gives_a_long_title_more_room_above_the_art(
+    tmp_path: Path, repo_config: AppConfig
+) -> None:
+    text = _title_build(tmp_path, repo_config, "text")
+    none = _title_build(tmp_path, repo_config, "none")
+    assert none.title_thumb_px is not None and text.title_thumb_px is not None
+    assert none.title_thumb_px > text.title_thumb_px
+    title, art = none.placements["title"], none.placements["front_art"]
+    assert title[3] <= art[1]  # nad grafiką, choć poniżej pasa tytułu
+    assert title[3] - title[1] > text.placements["title"][3] - text.placements["title"][1]
+    assert none.placements["front_art"] == text.placements["front_art"]  # szkic bez zmian
+
+
 def test_badge_with_a_small_subtitle_at_the_bottom(tmp_path: Path, repo_config: AppConfig) -> None:
     build = _build(tmp_path, repo_config, subtitle="for Kids", mode="badge_small_subtitle")
     assert build.subtitle_mode == "badge_small_subtitle" and build.age_badge is not None
@@ -221,7 +269,7 @@ def test_adults_keep_the_subtitle(tmp_path: Path, repo_config: AppConfig) -> Non
     auto = _build(tmp_path, repo_config, badge=None)
     assert auto.subtitle_mode == "text" and auto.age_badge is None
     (warning,) = [w for w in auto.warnings if w.startswith("podtytuł w miniaturze")]
-    assert "dla dorosłych nie ma plakietki" in warning and "--subtitle-mode" not in warning
+    assert "ta książka nie ma plakietki" in warning and "--subtitle-mode" not in warning
     build = _build(tmp_path, repo_config, mode="badge", badge=None)
     assert build.subtitle_mode == "text" and build.age_badge is None
     assert any("profil dla dorosłych" in w for w in build.warnings)
@@ -341,6 +389,13 @@ def test_new_text_options_reuse_the_saved_images(
     assert cover["front_page"] == before["cover"]["front_page"]
     assert cover["thumbnails"] == before["cover"]["thumbnails"]
     assert cover["front"]["prompt"] == before["cover"]["front"]["prompt"]
+
+    capsys.readouterr()
+    assert main(["cover", ARG, "--subtitle-mode", "none"]) == 0
+    assert "składam ją z zapisanych grafik" in capsys.readouterr().out
+    cover = _manifest()["cover"]
+    assert cover["subtitle_mode"] == "none" and cover["age_badge"] is None
+    assert _manifest()["cost_usd"] == cost
 
     # Te same opcje napisów: nowe grafiki, jak zawsze; --new-images wymusza je też przy zmianie.
     monkeypatch.setattr(cli, "create_image_provider", lambda name, model: PaletteProvider())
